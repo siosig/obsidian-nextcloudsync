@@ -11,6 +11,11 @@ and folded into the next stable entry.
 
 > A Japanese translation is available at [`CHANGELOG.ja.md`](CHANGELOG.ja.md).
 
+## [1.0.19] - 2026-12-06
+
+### Fixed
+- **An edit saved while a file is being transferred is no longer lost.** If you saved a note while the plugin was uploading or downloading it, the edit could be left behind or replaced. After an upload, a later sync could skip the newer content, and a change from another device could then overwrite it without a conflict. During a download, the fetched content could overwrite the note you had just saved. Now the plugin checks the local file again right before it writes the remote content: if the note changed in the meantime, it writes nothing and compares the two sides again at the next sync, so your edit is kept or merged as a normal conflict. There is no new setting, and no notice is shown for this check.
+
 ## [1.0.18] - 2026-11-21
 
 ### Fixed
@@ -538,6 +543,7 @@ Initial public releases (0.2.0 – 0.2.1) of the Nextcloud-specific sync engine:
 - **Clearer conflict outcomes in the dry-run** — the first-sync preview now explains what conflict resolution will produce, and each conflicted file is clickable to preview the exact merged before/after result.
 - **Faster than generic WebDAV** — by diffing content hashes against Nextcloud's `sync-token`, each sync transfers only what actually changed instead of recursively walking the entire remote tree on every run, so syncs complete noticeably faster than modification-time-based WebDAV plugins.
 
+[1.0.19]: https://github.com/siosig/obsidian-nextcloudsync/releases/tag/1.0.19
 [1.0.18]: https://github.com/siosig/obsidian-nextcloudsync/releases/tag/1.0.18
 [1.0.17]: https://github.com/siosig/obsidian-nextcloudsync/releases/tag/1.0.17
 [1.0.16]: https://github.com/siosig/obsidian-nextcloudsync/releases/tag/1.0.16
