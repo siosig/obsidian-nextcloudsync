@@ -1,4 +1,5 @@
 import { RequestUrlParam, RequestUrlResponse } from 'obsidian';
+import { downloadAttachmentRanges } from './streamAttachment';
 import { requestUrlWithTimeout } from './requestWithTimeout';
 import { parseServerUrl } from './serverUrl';
 import {
@@ -380,6 +381,10 @@ export class NextcloudClient implements IWebDAVClient {
     if (res.status === 410) throw new SyncTokenExpiredError();
     if (res.status !== 207) throw new NetworkError(res.status, res.text, 'REPORT');
     return await this.parseSyncChanges(res.text, { op: 'getChanges', path: '', status: res.status, method: 'REPORT' });
+  }
+
+  downloadAttachmentRanges(remote: RemoteFileInfo, append: (block: ArrayBuffer) => Promise<void>): Promise<string> {
+    return downloadAttachmentRanges(this.remoteUrl(remote.path), this.authHeader, remote, append, params => this.req(params));
   }
 
   async downloadFile(remotePath: string): Promise<ArrayBuffer> {

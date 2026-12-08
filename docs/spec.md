@@ -30,7 +30,7 @@ State DB (the state at the time of the previous completed sync = Base) / Local /
   - Verification: `SD-1`/`SD-2`/`SD-4`/`SD-5`/`SD-6` (layer a, case table D-1 to D-15 and the probe base URL table), `SD-3` (**layer b-4**, degraded behaviour against a real Apache `mod_dav`) and `SD-7` to `SD-10` (layer b-1, both public-share forms on a real Nextcloud).
 - When Nextcloud is detected, `oc:checksums` / `oc:fileid` / WebDAV Sync are enabled. Without Nextcloud, the standard fallback uses ETag, size and mtime.
 - Uploads go through `IUploadStrategy` (`SimpleUploadStrategy` / `ChunkedUploadStrategy`).
-- For the layer structure see docs/plan.md §19. **`requestUrl` is mandatory** (`fetch`, Node `http` and `fs` are forbidden; for mobile compatibility, I/O goes through `app.vault.adapter`).
+- For the layer structure see docs/plan.md §19. Use `requestUrl` for network access. Vault I/O goes through `app.vault.adapter`.
 - **Single source for connection values**: the WebDAV endpoint is derived from the canonical value returned by the login flow. An optional subfolder at the end of `serverUrl` is the only way to change where the vault is placed (a contract shared by `.env` / E2E env / both WebDAV clients / remotePath; in line with the project's design policy of minimising user freedom). That subfolder must already exist on the server; the plugin does not create it (§11.2).
 
 ## §4. Change detection
@@ -636,6 +636,10 @@ An atomic write (`atomicWrite` / `atomicWriteBinary`) is a "write to a temporary
 
 ### §9.4 Download size guard (`DSG-1` to `DSG-8`, issue #8)
 
+“Download large attachments in chunks” is off by default. When enabled, ordinary sync uses sequential 1 MiB WebDAV range requests for new attachments larger than 20 MiB. This option is available on desktop, iOS and Android. The normal file size limit applies first. Files in the config folder, Markdown files and configured auto-merge file types use the existing download method.
+
+Each range request uses `requestUrl` and a strong ETag with `If-Match`. The plugin checks the response range and length before it writes each block to a temporary file. It checks the final size and any available SHA-256 checksum before it gives the file its final name. If the server ignores a range request, Obsidian can run out of memory before the plugin can check the response.
+
 **The "Maximum file size" setting (`maxFileSizeMB`) applies symmetrically to downloads as well as uploads.** The judgment is centralized in the single function `isOverFileSizeLimit` (`src/util/limits.ts`) shared by upload and download, and only the consequence depends on the path. The threshold rule is the same as upload (exactly the limit is allowed; skipped if even 1 byte over; `maxFileSizeMB=0` is unlimited).
 
 - **Background (issue #8)**: download had no size check and expanded the whole remote body into memory unconditionally. On Android, Obsidian `requestUrl` Base64-encodes the whole response body before handing it to JS, so a GET of a large file (about 83MB in issue #8) caused an `OutOfMemoryError` -> an app crash.
@@ -848,6 +852,7 @@ Settings has a Maintenance category. **Vault index reset** (empties the state da
 | `syncIntervalMinutes` | `15` | Periodic sync interval (0 = manual only. Mobile stops background timers, so it is disabled there: **mobile first-run default 0**, §15.3) |
 | `networkTimeoutSeconds` | `30` | Timeout of a WebDAV request in seconds. **Applies to every request (§5.6)**. `0` = unlimited |
 | `maxFileSizeMB` | `0` | Upper limit of the file size (MB) above which a file is skipped in both directions. A manual sync ends with one notice counting the skips; automatic syncs only log them (§9.4a). 0 = unlimited. Mobile first run: 20 |
+| `downloadLargeAttachmentsInChunks` | `false` | Download new attachments larger than 20 MiB in 1 MiB blocks (§9.4). |
 | `watchOnChangeEnabled` | `true` | Auto sync after an edit. Mobile first run: false |
 | `startupSyncDelaySeconds` | `1` | Seconds to wait before the startup sync. **`0` = no startup sync / `1` to `10` = delay in seconds** (this merged the former `syncOnStartupEnabled` toggle). Default 1 = enabled |
 | `networkConcurrency` | `16` | Number of concurrent WebDAV requests. Set automatically from the device RAM on first launch (§5.4) |

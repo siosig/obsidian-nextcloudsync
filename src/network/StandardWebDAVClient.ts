@@ -1,4 +1,5 @@
 import { RequestUrlParam, RequestUrlResponse } from 'obsidian';
+import { downloadAttachmentRanges } from './streamAttachment';
 import { requestUrlWithTimeout } from './requestWithTimeout';
 import { withRetry } from '../util/retry';
 import {
@@ -207,6 +208,10 @@ export class StandardWebDAVClient implements IWebDAVClient {
   async getChanges(_syncToken: string): Promise<SyncChanges> {
     // Standard WebDAV doesn't support sync-collection
     throw new SyncTokenExpiredError();
+  }
+
+  downloadAttachmentRanges(remote: RemoteFileInfo, append: (block: ArrayBuffer) => Promise<void>): Promise<string> {
+    return downloadAttachmentRanges(this.remoteUrl(remote.path), this.authHeader, remote, append, params => this.req(params));
   }
 
   async downloadFile(remotePath: string): Promise<ArrayBuffer> {

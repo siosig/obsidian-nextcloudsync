@@ -1,3 +1,4 @@
+import { isAutoMergeFileType, isMarkdown } from '../util/mergeableExtensions';
 import { App, Notice, Platform, apiVersion } from 'obsidian';
 import { CreationTimeAligner } from './ctime/CreationTimeAligner';
 import { uploadCreationTimeMs } from '../util/creationTime';
@@ -64,7 +65,7 @@ import { sha256 } from '../util/hash';
 import { FIXED, chunkThresholdMB } from '../util/fixedSyncConfig';
 import { FileLogger } from '../util/FileLogger';
 import {
-  isCellularBlocked, MAX_HASH_SIZE,
+  isCellularBlocked, MAX_HASH_SIZE, CHUNKED_DOWNLOAD_THRESHOLD_BYTES,
   MAX_INFLIGHT_BYTES_DESKTOP, MAX_INFLIGHT_BYTES_MOBILE, effectiveMassDeleteLimit,
 } from '../util/limits';
 import { createLimiter, ByteSemaphore } from '../util/ConcurrencyLimiter';
@@ -218,6 +219,11 @@ export class SyncEngine {
       localWrite: this.plugins,
       journal: this.journal,
       mergeBase: this.mergeBase,
+      shouldDownloadInChunks: remote => this.opts.settings.downloadLargeAttachmentsInChunks
+        && remote.size > CHUNKED_DOWNLOAD_THRESHOLD_BYTES
+        && !this.configSync.isUnderConfigDir(remote.path)
+        && !isMarkdown(remote.path)
+        && !isAutoMergeFileType(remote.path, this.opts.settings.autoMergeFileTypes),
       maxFileSizeMB: () => this.opts.settings.maxFileSizeMB,
       hasFilesLocking: () => this.features?.hasFilesLocking === true,
       // Keyed on the connected client, not the server's self-report: only NextcloudClient fills in `checksum`.

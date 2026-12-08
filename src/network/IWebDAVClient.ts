@@ -47,6 +47,8 @@ export interface IWebDAVClient {
   getChanges(syncToken: string): Promise<SyncChanges>;
   /** Downloads a remote file and returns its bytes (returned, not stored in a field, so concurrent downloads cannot race). */
   downloadFile(remotePath: string): Promise<ArrayBuffer>;
+  /** This method writes the attachment in blocks. It returns the SHA-256 hash of the complete attachment. */
+  downloadAttachmentRanges(remote: RemoteFileInfo, append: (block: ArrayBuffer) => Promise<void>): Promise<string>;
   /**
    * Uploads via a single PUT.
    * @param mtime ms epoch; sent as X-OC-MTime so Nextcloud preserves the timestamp.

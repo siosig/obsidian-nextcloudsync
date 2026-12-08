@@ -99,7 +99,8 @@ const CONFLICT_STRATEGY_OPTIONS = {
 
 // Called on every render (obsidian.d.ts:6577-6583), so the row set is dynamic: one row per excluded folder, and two
 // config-category rows, the community plugin warning, one row per synced plugin and `Choose plugins…` only while the master toggle is on.
-// The count is 27 + excludedFolders.length + (syncConfigFolder ? 2 + 2 + syncedCommunityPlugins.length : 0).
+// The base count is 28 rows. Each excluded folder adds one row.
+// If folder sync is on, add four rows and one row for each selected plugin.
 export function buildSettingDefinitions(host: SettingDefinitionsHost): SettingDefinitionItem[] {
   return [
     topGroup(host),
@@ -307,6 +308,11 @@ function syncGroup(host: SettingDefinitionsHost): SettingDefinitionGroup {
       () => s.maxFileSizeMB,
       (v) => { s.maxFileSizeMB = v; },
     ),
+    {
+      name: 'Download large attachments in chunks',
+      desc: 'Download new attachments larger than 20 MiB in 1 MiB blocks. First, check that your WebDAV server returns only the requested bytes. If the server sends the entire file, Obsidian can run out of memory and close.',
+      control: { type: 'toggle', key: 'downloadLargeAttachmentsInChunks' },
+    },
   ]);
 }
 

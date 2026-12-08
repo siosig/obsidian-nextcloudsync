@@ -25,7 +25,8 @@ export interface TransferDeps {
   // Aligns the creation time of files whose body this sync left unchanged (docs/spec.md §9.7). Optional so tests
   // can omit it; the engine always passes one.
   creationTime?: CreationTimePort;
-  localAdapter: Pick<LocalAdapter, 'stat' | 'readBinary' | 'atomicWriteBinary'>;
+  shouldDownloadInChunks?(remote: RemoteFileInfo): boolean;
+  localAdapter: Pick<LocalAdapter, 'stat' | 'readBinary' | 'atomicWriteBinary' | 'importBinaryStream'>;
   stateDB: Pick<StateDB, 'getFile' | 'setFile'>;
   // Chooses the mtime of a fetched body and is told after each write (a plugin's data.json gets the write time).
   localWrite: LocalWritePort;
@@ -150,6 +151,19 @@ export class TransferService {
       });
       return;
     }
+    if ((expected.kind === 'absent' || expected.kind === 'overwrite') && this.deps.shouldDownloadInChunks?.(remote)) {
+      const mtime = this.deps.localWrite.mtimeFor(remote.path, remote.lastModified || undefined);
+      const hash = await this.deps.localAdapter.importBinaryStream(
+        remote.path, remote.size, mtime, writeCreationTimeMs(undefined, remote.creationTime),
+        append => client.downloadAttachmentRanges(remote, append), expected.kind === 'overwrite',
+      );
+      if (hash === null) {
+        deferChangedDuringTransfer(this.deps, remote.path, 'download');
+        return;
+      }
+      await this.recordDownload(client, remote, remoteId, idType, summary, hash, remote.size);
+      return;
+    }
     const data = await client.downloadFile(remote.path);
     // Refuse to overwrite local with a body whose length differs from the advertised size (0-byte or truncated
     // body from a buggy server). Local and Base stay untouched and the file is retried; an advertised size 0
@@ -192,13 +206,19 @@ export class TransferService {
     }
     const writeMtime = this.deps.localWrite.mtimeFor(remote.path, remote.lastModified || undefined);
     await this.deps.localAdapter.atomicWriteBinary(remote.path, data, writeMtime, writeCreationTimeMs(localStat?.ctime, remote.creationTime));
+    await this.recordDownload(client, remote, remoteId, idType, summary, await sha256(data), data.byteLength, data);
+  }
+
+  private async recordDownload(
+    client: IWebDAVClient, remote: RemoteFileInfo, remoteId: string, idType: FileState['idType'],
+    summary: SyncSessionSummary, localHash: string, size: number, data?: ArrayBuffer,
+  ): Promise<void> {
     this.deps.localWrite.written(remote.path);
     summary.downloadedCount++;
 
-    const localHash = await sha256(data);
     this.deps.journal.recordHistory(remote.path, 'downloaded', undefined, {
       localHash, remoteId, remoteIdType: idType,
-      localSize: data.byteLength, remoteSize: remote.size,
+      localSize: size, remoteSize: remote.size,
     });
     const mtime = remote.lastModified || (await this.deps.localAdapter.stat(remote.path))?.mtime || Date.now();
     this.deps.stateDB.setFile(await withLocalSignature(this.deps.localAdapter, {
@@ -206,8 +226,7 @@ export class TransferService {
       size: remote.size, mtime,
       remoteFileId: remote.fileId, isConflicted: false,
     }, remote.lastModified));
-    // Local now equals the remote body, so it is the new merge base.
-    this.deps.mergeBase.recordBytes(remote.path, data);
+    if (data) this.deps.mergeBase.recordBytes(remote.path, data);
     await this.deps.creationTime?.align(client, remote);
   }
 

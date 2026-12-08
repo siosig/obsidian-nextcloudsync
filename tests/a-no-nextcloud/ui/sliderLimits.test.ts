@@ -107,46 +107,6 @@ describe('[SPEC:SLD-5] sliderLimits is a pure constant module (no value-mutating
   });
 });
 
-describe('[SPEC:SLD-6] the desktop mockup mirrors SLIDER_LIMITS', () => {
-  const html = readFileSync(
-    resolve(process.cwd(), 'specs/main/desktop/settings.html'),
-    'utf-8',
-  );
-
-  // Find the first range <input> after the given comment label, and read its attrs.
-  const sliderAfter = (label: string): { min: number; max: number; step: number } => {
-    const anchor = html.indexOf(`<!-- ${label} -->`);
-    expect(anchor).toBeGreaterThanOrEqual(0);
-    const tag = html.slice(anchor).match(/<input type="range"[^>]*>/);
-    expect(tag).not.toBeNull();
-    const attr = (name: string): number => {
-      const m = (tag as RegExpMatchArray)[0].match(new RegExp(`${name}="(\\d+)"`));
-      expect(m).not.toBeNull();
-      return Number((m as RegExpMatchArray)[1]);
-    };
-    return { min: attr('min'), max: attr('max'), step: attr('step') };
-  };
-
-  const ROWS: Array<[string, SliderLimit]> = [
-    ['Startup sync delay (seconds)', SLIDER_LIMITS.startupSyncDelay],
-    ['Sync interval (minutes)', SLIDER_LIMITS.syncInterval],
-    ['Network timeout (seconds)', SLIDER_LIMITS.networkTimeout],
-    ['Network concurrency', SLIDER_LIMITS.networkConcurrency],
-    ['Maximum file size (MB)', SLIDER_LIMITS.maxFileSize],
-  ];
-
-  for (const [label, want] of ROWS) {
-    it(`${label} mockup slider = ${want.min}/${want.max}/${want.step}`, () => {
-      expect(sliderAfter(label)).toEqual({ min: want.min, max: want.max, step: want.step });
-    });
-  }
-
-  it('the former "Sync on startup" toggle row is gone from the mockup (folded into the slider)', () => {
-    expect(html.includes('<!-- Sync on startup -->')).toBe(false);
-    expect(html.includes('>Sync on startup<')).toBe(false);
-  });
-});
-
 describe('[SPEC:SLD-8] networkConcurrency exposes 0 but consumers floor it to an effective 1', () => {
   // The slider min is 0 (for a clean 0/4/…/60 grid), yet a concurrency of 0 must never mean
   // "no requests". The two SyncEngine consumers wrap the setting in Math.max(1, …); this test

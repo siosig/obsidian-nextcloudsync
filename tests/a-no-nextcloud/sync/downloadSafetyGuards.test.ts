@@ -6,6 +6,7 @@ import { DataAdapter } from 'obsidian';
 import { isAnomalousRemoteContent } from '../../../src/util/limits';
 import { LocalAdapter } from '../../../src/data/LocalAdapter';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
+import { expectPresent } from '../../../src/sync/transfer/localExpectation';
 import { StateDB } from '../../../src/data/StateDB';
 import { DEFAULT_SETTINGS, FileState, RemoteFileInfo, SyncSessionSummary } from '../../../src/types';
 
@@ -66,8 +67,7 @@ describe('[SPEC:SG-2][SPEC:SG-4] SyncEngine.downloadFile refuses an anomalous re
 
     const remote: RemoteFileInfo = { path: 'x.md', fileId: 'f', checksum: null, etag: 'e-new', size: 10, lastModified: 0 }; // …but advertises 10
     const summary = makeSummary();
-    await (engine as unknown as { downloadFile: (r: RemoteFileInfo, id: string, t: string, s: SyncSessionSummary) => Promise<void> })
-      .downloadFile(remote, 'e-new', 'etag', summary);
+    await engine['downloadFile'](remote, 'e-new', 'etag', summary, expectPresent(base.localHash));
 
     expect(client.downloadFile).toHaveBeenCalledTimes(1);
     expect(atomicWriteBinary).not.toHaveBeenCalled();          // local NOT overwritten

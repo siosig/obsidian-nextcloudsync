@@ -310,6 +310,7 @@ Request Failed. SSLHandshakeException java.security.cert.CertPathValidatorExcept
 |---|---|---|
 | ファイル変更時同期 | ON | OFF |
 | 最大ファイルサイズ | 無制限（`0`） | 20 MB |
+| 大きな添付ファイルを分割してダウンロード | オフ | オフ |
 | ネットワーク同時実行数 | RAM から自動（8GB+ で約 16） | 約 3 |
 
 ---

@@ -295,6 +295,7 @@ These are the options you can change. Most start the same on both platforms; a f
 |---|---|---|
 | Sync on file change | on | off |
 | Maximum file size | unlimited (`0`) | 20 MB |
+| Download large attachments in chunks | Off | Off |
 | Network concurrency | auto from RAM (≈ 16 on 8 GB+) | ≈ 3 |
 
 ---

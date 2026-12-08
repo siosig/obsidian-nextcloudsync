@@ -67,6 +67,7 @@ export interface DavSyncSettings {
   deviceId: string;
   /** Absolute file-size cap (MB). Files exceeding this are skipped (see docs/spec.md §9.4a). 0 = unlimited. */
   maxFileSizeMB: number;
+  downloadLargeAttachmentsInChunks: boolean;
   /** Watch mode: sync local edits immediately. */
   watchOnChangeEnabled: boolean;
   /** Startup sync delay in seconds, 0-10; 0 = no startup sync. */
@@ -119,6 +120,7 @@ export const DEFAULT_SETTINGS: DavSyncSettings = {
   syncIntervalMinutes: 15,
   networkTimeoutSeconds: 30,
   deviceId: '',
+  downloadLargeAttachmentsInChunks: false,
   maxFileSizeMB: 0, // desktop default; mobile gets a cap in loadSettings()
   watchOnChangeEnabled: true,
   startupSyncDelaySeconds: 1,
