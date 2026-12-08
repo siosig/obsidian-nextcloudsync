@@ -20,6 +20,7 @@ import {
   UI_LESS_SETTING_KEYS,
   type SettingDefinitionsHost,
 } from '../../../src/settings/settingDefinitions';
+import { SLIDER_LIMITS } from '../../../src/settings/sliderLimits';
 import { DEFAULT_SETTINGS, type DavSyncSettings } from '../../../src/types';
 
 // Expected static structure: section headings and the rows each holds.
@@ -46,6 +47,7 @@ const BASELINE: { heading: string | null; rows: string[] }[] = [
       'Sync on Wi-Fi only',
       'Sync on file change',
       'Maximum file size (MB)',
+      'Download large attachments in chunks',
     ],
   },
   {
@@ -65,7 +67,7 @@ const BASELINE: { heading: string | null; rows: string[] }[] = [
   { heading: 'Maintenance', rows: ['Reset vault index', 'Mirror from remote', 'Last session summary'] },
 ];
 
-const STATIC_ROW_COUNT = BASELINE.reduce((n, s) => n + s.rows.length, 0); // 27
+const STATIC_ROW_COUNT = BASELINE.reduce((n, s) => n + s.rows.length, 0);
 
 function makeHost(over: Partial<SettingDefinitionsHost> = {}): SettingDefinitionsHost {
   return {
@@ -155,6 +157,28 @@ describe('[SPEC:DSD-1] structure matches the pre-migration baseline', () => {
   });
 });
 
+describe('[SPEC:SLD-6] desktop settings use the specified slider limits', () => {
+  it.each([
+    ['Startup sync delay (seconds)', SLIDER_LIMITS.startupSyncDelay],
+    ['Sync interval (minutes)', SLIDER_LIMITS.syncInterval],
+    ['Network timeout (seconds)', SLIDER_LIMITS.networkTimeout],
+    ['Network concurrency', SLIDER_LIMITS.networkConcurrency],
+    ['Maximum file size (MB)', SLIDER_LIMITS.maxFileSize],
+  ] as const)('%s passes its limits to the slider', (label, limits) => {
+    const renderNumberSlider = jest.fn();
+    const host = makeHost({ renderNumberSlider });
+    const row = rowsOf(buildSettingDefinitions(host)).find(item => item.name === label);
+    const setting = {};
+    row.render(setting);
+    expect(renderNumberSlider).toHaveBeenCalledWith(setting, expect.objectContaining(limits));
+  });
+
+  it('omits the former startup toggle', () => {
+    const rows = rowsOf(buildSettingDefinitions(makeHost()));
+    expect(rows.map(row => row.name)).not.toContain('Sync on startup');
+  });
+});
+
 describe('[SPEC:DSD-2] row count is dynamic, not a constant', () => {
   // Excluded folders render one row each (two more when config sync is on), so a fixed count would pass
   // while silently dropping every dynamic row.
@@ -182,7 +206,7 @@ describe('[SPEC:DSD-2] row count is dynamic, not a constant', () => {
     { syncConfigFolder: true, syncedCommunityPlugins: [] },
     { syncConfigFolder: true, syncedCommunityPlugins: ['a', 'b'] },
     { syncConfigFolder: true, syncedCommunityPlugins: ['a', 'b'], excludedFolders: ['x', 'y', 'z'] },
-  ])('counts 27 + excluded + (master ? 4 + plugins : 0) rows for %j', (s) => {
+  ])('counts 28 + excluded + (master ? 4 + plugins : 0) rows for %j', (s) => {
     expect(countRows(s)).toBe(expected(s));
   });
 
@@ -376,6 +400,15 @@ describe('[SPEC:DSD-5] predicates reflect platform and sign-in state', () => {
     makeHost({ isMobile: true, isIosApp: false }),
     makeHost({ isMobile: true, isIosApp: true }),
   ];
+
+  it('offers chunked downloads on desktop, iOS and Android', () => {
+    for (const host of everyPlatform()) {
+      const row = rowNamed(host, 'Download large attachments in chunks');
+      expect(row.control.key).toBe('downloadLargeAttachmentsInChunks');
+      expect(row.visible?.() ?? true).toBe(true);
+      expect(isDisabled(row)).toBe(false);
+    }
+  });
 
   it('[SPEC:MWM-1] keeps "Sync on file change" enabled on every platform', () => {
     for (const host of everyPlatform()) {

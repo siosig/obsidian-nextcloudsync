@@ -1,6 +1,7 @@
 import type { DataWriteOptions } from 'obsidian';
 import type { CreationTimeSupport } from './creationTimeProbe';
 import { isValidCreationMs } from '../util/creationTime';
+import { AsyncMutex } from '../util/AsyncMutex';
 import { DataAdapter, FileView, Notice, TFile, Vault, Workspace, normalizePath } from 'obsidian';
 
 export interface LocalFileEntry { path: string; size: number; mtime: number; }
@@ -47,10 +48,10 @@ function shortHash(s: string): string {
 
 // Short, fixed-length hidden temp name in the target's own directory: hash-derived so it stays within NAME_MAX even for
 // near-limit targets, and same-directory so the final rename stays atomic.
-export function tmpPathFor(targetPath: string): string {
+export function tmpPathFor(targetPath: string, suffix = TMP_SUFFIX): string {
   const lastSlash = targetPath.lastIndexOf('/');
   const dir = lastSlash >= 0 ? targetPath.slice(0, lastSlash) : '';
-  const tmpName = `.${shortHash(targetPath)}${TMP_SUFFIX}`;
+  const tmpName = `.${shortHash(targetPath)}${suffix}`;
   return dir ? `${dir}/${tmpName}` : tmpName;
 }
 
@@ -75,6 +76,7 @@ export function isSyncTmpPath(path: string): boolean {
 // Uses the Adapter API rather than the Vault API: it gives tmp-write -> rename atomicity, reaches paths the Vault index
 // does not track (state/log files), and reads raw bytes. Remote->local paths go through normalizePath() at the boundary.
 export class LocalAdapter {
+  private readonly streamedWrites = new AsyncMutex();
   private ignoreList: Map<string, number> = new Map();
   private creationTimeSupportPromise: Promise<CreationTimeSupport> | undefined = undefined;
 
@@ -260,6 +262,33 @@ export class LocalAdapter {
       throw translateNameTooLong(err, targetPath);
     }
     await this.correctTunneling(targetPath, effCtime);
+  }
+
+  // The plugin checks the size of the temporary file before it gives the file its final name.
+  // If a local file already has that name, the plugin keeps the local file.
+  // Each new download starts with an empty temporary file.
+  async importBinaryStream(
+    path: string, size: number, mtime: number | undefined, ctime: number | undefined,
+    download: (append: (block: ArrayBuffer) => Promise<void>) => Promise<string>,
+  ): Promise<string | null> {
+    return this.streamedWrites.run(async () => {
+      const target = normalizePath(path);
+      if (await this.adapter.exists(target)) return null;
+      const tmp = tmpPathFor(target, '.download' + TMP_SUFFIX);
+      const options = writeOptionsArgs(mtime, await this.effectiveCtime(ctime));
+      await this.ensureParentDir(target);
+      try {
+        await this.adapter.writeBinary(tmp, new ArrayBuffer(0), ...options);
+        const digest = await download(block => this.adapter.appendBinary(tmp, block, ...options));
+        if ((await this.adapter.stat(tmp))?.size !== size) throw new Error('Staged attachment size mismatch.');
+        if (await this.adapter.exists(target)) return null;
+        this.ignore(target);
+        await this.adapter.rename(tmp, target);
+        return digest;
+      } finally {
+        await this.removeTmp(tmp);
+      }
+    });
   }
 
   async read(path: string): Promise<string> {

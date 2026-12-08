@@ -383,7 +383,7 @@ export const CLAUSES: Clause[] = [
   { id: 'SLD-3', source: 'specs/main/spec.md §15.1-slider (on-grid defaults reachable)', layer: 'a' },
   { id: 'SLD-4', source: 'specs/main/spec.md §15.1-slider (off-grid defaults tolerated, non-destructive)', layer: 'a' },
   { id: 'SLD-5', source: 'specs/main/spec.md §15.1-slider (sliderLimits is a pure constant module)', layer: 'a' },
-  { id: 'SLD-6', source: 'specs/main/spec.md §15.1-slider (desktop mockup mirrors SLIDER_LIMITS)', layer: 'a' },
+  { id: 'SLD-6', source: 'docs/spec.md §15.1.1 (desktop settings use SLIDER_LIMITS)', layer: 'a' },
   { id: 'SLD-7', source: 'specs/main/spec.md §15.1-slider (startup-delay 0 = off folds the toggle; migrateStartupToggleToDelay converges saved state)', layer: 'a' },
   // SLD-8's guard test greps SyncEngine.ts for raw `settings.networkConcurrency` reads. One consumer lives
   // in sync/scan/RemoteListingSource, which receives an already floored accessor and floors again (its
