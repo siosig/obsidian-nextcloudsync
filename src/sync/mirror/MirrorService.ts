@@ -21,7 +21,9 @@ import { RemoteListingSource } from '../scan/RemoteListingSource';
 import { withPreReadSignature } from '../../data/localSignature';
 import { FileLogger } from '../../util/FileLogger';
 import { sha256 } from '../../util/hash';
+import { MAX_HASH_SIZE } from '../../util/limits';
 import { partitionPluginManifestsLast } from '../plugins/pluginPaths';
+import { remoteIdOf } from '../remoteIdentity';
 
 // A port because the counters are shared with an ordinary sync; the status bar must show one notion of progress.
 export interface MirrorProgress {
@@ -109,20 +111,31 @@ export class MirrorService {
     await this.deps.remoteListing.resolveRemoteChecksums(client, remoteFiles, localStats);
 
     onPhase?.('Checking local files…');
-    // Hash only when the remote counterpart has a checksum to compare against; otherwise it is downloaded anyway.
-    const remoteChecksum = new Map(remoteFiles.map((r) => [r.path, r.checksum] as const));
+    // Reuse a previously verified convergence only while both the local signature and remote identity match.
+    const remoteByPath = new Map(remoteFiles.map((r) => [r.path, r] as const));
     const localFiles: LocalFileEntry[] = [];
     for (const [path, st] of localStats) {
       let hash = '';
-      const cs = remoteChecksum.get(path);
-      if (cs != null && !this.deps.isSystemExcluded(path)) {
+      const remote = remoteByPath.get(path);
+      const cs = remote?.checksum;
+      const base = this.deps.stateDB.getFile(path);
+      const identity = remote ? remoteIdOf(remote) : null;
+      const reliableIdentity = identity && (identity.idType === 'sha256'
+        || (identity.idType === 'etag' && !identity.remoteId.startsWith('W/')));
+      const matchesRecordedState = !!(remote && base && identity && reliableIdentity && !base.isConflicted
+        && base.localHash && base.localMtime === st.mtime && base.localSize === st.size
+        && remote.size === st.size
+        && ((!base.remoteFileId || !remote.fileId || base.remoteFileId === remote.fileId))
+        && ((base.idType === identity.idType && base.remoteId === identity.remoteId)
+          || (cs && base.localHash === cs)));
+      if (!matchesRecordedState && cs != null && st.size <= MAX_HASH_SIZE && !this.deps.isSystemExcluded(path)) {
         try {
           hash = await sha256(await this.deps.localAdapter.readBinary(path));
         } catch {
           hash = '';
         }
       }
-      localFiles.push({ path, hash, size: st.size, mtime: st.mtime });
+      localFiles.push({ path, hash, matchesRecordedState, size: st.size, mtime: st.mtime });
     }
 
     // Empty folders included, for local-only folder deletion.
@@ -238,7 +251,7 @@ export class MirrorService {
           if (!st) continue;
           let localHash = '';
           try {
-            localHash = await sha256(await this.deps.localAdapter.readBinary(path));
+            if (st.size <= MAX_HASH_SIZE) localHash = await sha256(await this.deps.localAdapter.readBinary(path));
           } catch {
             localHash = '';
           }

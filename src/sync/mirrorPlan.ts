@@ -7,6 +7,8 @@ import { RemoteDirInfo, RemoteFileInfo } from '../types';
 export interface LocalFileEntry {
   path: string;
   hash: string;
+  // A recorded matching remote identity and unchanged local signature prove prior convergence.
+  matchesRecordedState?: boolean;
   // Local stat at plan time; apply refuses to mark a skipped file converged when it has changed since.
   size: number;
   mtime: number;
@@ -80,8 +82,8 @@ export function buildMirrorPlan(
   const skipped: SkippedFile[] = [];
   for (const r of remoteEligible) {
     const local = localByPath.get(r.path);
-    // Skip only when a server checksum proves the content matches; anything else downloads (safe side).
-    if (local != null && r.checksum != null && r.checksum === local.hash) {
+    // A checksum or a still-valid recorded convergence can establish a match.
+    if (local != null && (local.matchesRecordedState || (r.checksum != null && r.checksum === local.hash))) {
       skipped.push({ path: r.path, size: local.size, mtime: local.mtime });
     } else {
       downloads.push(r);

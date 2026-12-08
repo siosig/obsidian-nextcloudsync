@@ -265,28 +265,37 @@ export class LocalAdapter {
   }
 
   // The plugin checks the size of the temporary file before it gives the file its final name.
-  // If a local file already has that name, the plugin keeps the local file.
+  // Normal sync preserves a local file that appears during download; mirror may replace it.
   // Each new download starts with an empty temporary file.
   async importBinaryStream(
     path: string, size: number, mtime: number | undefined, ctime: number | undefined,
     download: (append: (block: ArrayBuffer) => Promise<void>) => Promise<string>,
+    overwrite = false,
   ): Promise<string | null> {
     return this.streamedWrites.run(async () => {
       const target = normalizePath(path);
-      if (await this.adapter.exists(target)) return null;
+      if (!overwrite && await this.adapter.exists(target)) return null;
       const tmp = tmpPathFor(target, '.download' + TMP_SUFFIX);
       const options = writeOptionsArgs(mtime, await this.effectiveCtime(ctime));
       await this.ensureParentDir(target);
+      let targetRemoved = false;
       try {
         await this.adapter.writeBinary(tmp, new ArrayBuffer(0), ...options);
         const digest = await download(block => this.adapter.appendBinary(tmp, block, ...options));
         if ((await this.adapter.stat(tmp))?.size !== size) throw new Error('Staged attachment size mismatch.');
-        if (await this.adapter.exists(target)) return null;
+        if (await this.adapter.exists(target)) {
+          if (!overwrite) return null;
+          this.ignore(target);
+          await this.adapter.remove(target);
+          targetRemoved = true;
+        }
         this.ignore(target);
         await this.adapter.rename(tmp, target);
+        targetRemoved = false;
         return digest;
       } finally {
-        await this.removeTmp(tmp);
+        // If rename failed after removal, preserve the completed download for recovery.
+        if (!targetRemoved) await this.removeTmp(tmp);
       }
     });
   }

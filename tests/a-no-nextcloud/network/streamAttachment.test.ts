@@ -7,10 +7,10 @@ import { join } from 'node:path';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { SyncJournal } from '../../../src/sync/session/SyncJournal';
-import { EXPECT_ABSENT } from '../../../src/sync/transfer/localExpectation';
+import { EXPECT_ABSENT, EXPECT_OVERWRITE } from '../../../src/sync/transfer/localExpectation';
 import { DEFAULT_SETTINGS, type FileState, type RemoteFileInfo } from '../../../src/types';
 import { downloadAttachmentRanges } from '../../../src/network/streamAttachment';
-import { LocalAdapter } from '../../../src/data/LocalAdapter';
+import { LocalAdapter, tmpPathFor } from '../../../src/data/LocalAdapter';
 import { type DataAdapter, type RequestUrlParam, type RequestUrlResponse } from 'obsidian';
 
 const file: RemoteFileInfo = {
@@ -106,6 +106,20 @@ describe('Chunked attachment downloads', () => {
     expect(get).toHaveBeenCalledWith(path);
   });
 
+  it('uses range downloads for mirror overwrites', async () => {
+    const settings = { ...DEFAULT_SETTINGS, downloadLargeAttachmentsInChunks: true, maxFileSizeMB: 0 };
+    const engine = new SyncEngine({ settings, configDir: '.obsidian' } as never);
+    const client = new NextcloudClient(settings, () => 'test');
+    engine['client'] = client;
+    const staged = jest.fn().mockRejectedValue(new Error('staged mirror'));
+    Object.assign(engine['transfer']['deps'], { localAdapter: { importBinaryStream: staged } });
+    const ordinary = jest.spyOn(client, 'downloadFile');
+    await expect(engine['downloadFile'](file, 'revision-1', 'etag',
+      new SyncJournal({}).newSummary(), EXPECT_OVERWRITE)).rejects.toThrow('staged mirror');
+    expect(staged.mock.calls[0][5]).toBe(true);
+    expect(ordinary).not.toHaveBeenCalled();
+  });
+
   it('rejects full responses, wrong ranges, short bodies, and changed revisions', async () => {
     const remote = { ...file, size: 8 };
     const valid = { status: 206, headers: { 'Content-Range': 'bytes 0-7/8' }, arrayBuffer: new ArrayBuffer(8) };
@@ -127,6 +141,26 @@ describe('Chunked attachment downloads', () => {
       await assert.rejects(downloadAttachmentRanges(url, 'Basic test', { ...remote, etag },
         async () => {}, async () => assert.fail('unexpected request')), /strong WebDAV ETag/);
     }
+  });
+
+  it('preserves the staged replacement if rename fails after removing the old file', async () => {
+    const sizes = new Map<string, number>([[file.path, 12]]);
+    const adapter = {
+      exists: async (p: string) => sizes.has(p),
+      writeBinary: async (p: string, b: ArrayBuffer) => { sizes.set(p, b.byteLength); },
+      appendBinary: async (p: string, b: ArrayBuffer) => { sizes.set(p, sizes.get(p)! + b.byteLength); },
+      stat: async (p: string) => sizes.has(p) ? { size: sizes.get(p) } : null,
+      remove: async (p: string) => { sizes.delete(p); },
+      rename: async () => { throw new Error('rename failed'); },
+    } as unknown as DataAdapter;
+    const vault = new LocalAdapter(adapter);
+    try {
+      await expect(vault.importBinaryStream(file.path, 3, 1, undefined, async append => {
+        await append(new ArrayBuffer(3));
+        return 'digest';
+      }, true)).rejects.toThrow('rename failed');
+      expect(sizes.get(tmpPathFor(file.path, '.download.ncs.tmp'))).toBe(3);
+    } finally { vault.dispose(); }
   });
 
   it('cleans up an interrupted write, retries, and preserves a local file created mid-download', async () => {
@@ -154,6 +188,17 @@ describe('Chunked attachment downloads', () => {
         return 'digest';
       }), null);
       assert.deepEqual([...sizes], [[file.path, 12]]);
+
+      await assert.rejects(vault.importBinaryStream(file.path, 3, 1, undefined, async append => {
+        await append(bytes);
+        throw new Error('interrupted overwrite');
+      }, true), /interrupted overwrite/);
+      assert.deepEqual([...sizes], [[file.path, 12]]);
+      assert.equal(await vault.importBinaryStream(file.path, 3, 1, undefined, async append => {
+        await append(bytes);
+        return 'replacement';
+      }, true), 'replacement');
+      assert.deepEqual([...sizes], [[file.path, 3]]);
 
       sizes.delete(file.path);
       assert.equal(await vault.importBinaryStream(file.path, 3, 1, undefined, async append => {

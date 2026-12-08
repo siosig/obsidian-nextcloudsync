@@ -151,11 +151,11 @@ export class TransferService {
       });
       return;
     }
-    if (expected.kind === 'absent' && this.deps.shouldDownloadInChunks?.(remote)) {
+    if ((expected.kind === 'absent' || expected.kind === 'overwrite') && this.deps.shouldDownloadInChunks?.(remote)) {
       const mtime = this.deps.localWrite.mtimeFor(remote.path, remote.lastModified || undefined);
       const hash = await this.deps.localAdapter.importBinaryStream(
         remote.path, remote.size, mtime, writeCreationTimeMs(undefined, remote.creationTime),
-        append => client.downloadAttachmentRanges(remote, append),
+        append => client.downloadAttachmentRanges(remote, append), expected.kind === 'overwrite',
       );
       if (hash === null) {
         deferChangedDuringTransfer(this.deps, remote.path, 'download');

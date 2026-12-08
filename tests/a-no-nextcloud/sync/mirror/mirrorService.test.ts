@@ -382,6 +382,49 @@ describe('MirrorService.planRemoteMirror — a plan that cannot be trusted delet
     expect(p.deleteFiles).toContain('.obsidian/bookmarks.json');
   });
 
+  it.each([
+    ['unchanged ETag', {}, {}, true],
+    ['changed local mtime', { localMtime: 2 }, {}, false],
+    ['changed local size', { localSize: 3 }, {}, false],
+    ['changed ETag', {}, { etag: 'new' }, false],
+    ['changed remote file ID', { remoteFileId: 'old-id' }, {}, false],
+    ['conflicted state', { isConflicted: true }, {}, false],
+    ['weak ETag', { remoteId: 'W/\"e\"' }, { etag: 'W/\"e\"' }, false],
+    ['no remote identity', { remoteId: '22020096', idType: 'size' }, { etag: null }, false],
+    ['matching checksum after identity upgrade', {}, { checksum: 'h' }, true],
+  ] as const)('uses the recorded state for %s', async (_label, baseChanges, remoteChanges, skip) => {
+    const size = 21 * 1024 * 1024;
+    const readBinary = jest.fn(async () => { throw new Error('unexpected large read'); });
+    const saved = { ...fstate('large.bin'), remoteId: '\"e\"', localMtime: 1, localSize: size, ...baseChanges } as FileState;
+    const { mirror } = build({
+      localAdapter: { stat: async () => ({ size, mtime: 1 }), readBinary } as unknown as MirrorDeps['localAdapter'],
+      localScanner: { collectLocalStats: async (stats: Map<string, { size: number; mtime: number }>) => {
+        stats.set('large.bin', { size, mtime: 1 });
+      } } as unknown as LocalScanner,
+      connect: async () => ({ getFiles: async () => [remote('large.bin', { size, ...remoteChanges })],
+        getDirectories: async () => [] }) as unknown as IWebDAVClient,
+    }, [saved]);
+    const result = await mirror.planRemoteMirror();
+    expect(result.skipCount).toBe(skip ? 1 : 0);
+    expect(result.downloads).toHaveLength(skip ? 0 : 1);
+    expect(readBinary).not.toHaveBeenCalled();
+  });
+
+  it('does not read large local files during mirror planning', async () => {
+    const readBinary = jest.fn(async () => { throw new Error('unexpected large read'); });
+    const { mirror } = build({
+      localAdapter: { stat: async () => null, readBinary } as unknown as MirrorDeps['localAdapter'],
+      localScanner: { collectLocalStats: async (stats: Map<string, { size: number; mtime: number }>) => {
+        stats.set('large.bin', { size: 21 * 1024 * 1024, mtime: 1 });
+      } } as unknown as LocalScanner,
+      connect: async () => ({ getFiles: async () => [remote('large.bin', { checksum: 'hash' })],
+        getDirectories: async () => [] }) as unknown as IWebDAVClient,
+    });
+    const result = await mirror.planRemoteMirror();
+    expect(readBinary).not.toHaveBeenCalled();
+    expect(result.downloads.map(f => f.path)).toContain('large.bin');
+  });
+
   it('only hashes a local file when the remote carries a checksum to compare against', async () => {
     let reads = 0;
     const { mirror } = build({
