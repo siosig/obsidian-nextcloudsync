@@ -55,6 +55,7 @@
     "yaml": "^2.9.1"
   },
   "dependencies": {
+    "@noble/hashes": "^2.5.0",
     "node-diff3": "^3.2.1",
     "reconcile-text": "^0.13.2",
     "semver": "^7.8.5"

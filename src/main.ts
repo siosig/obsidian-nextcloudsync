@@ -13,7 +13,7 @@ import { registerSyncRibbon } from './ui/syncRibbon';
 import { registerMirrorRibbon, registerStatusCommands } from './ui/statusEntryPoints';
 import { FileLogger } from './util/FileLogger';
 import { onAppResume, makeResumeSyncHandler } from './util/appResume';
-import { isSyncTmpPath, LocalAdapter } from './data/LocalAdapter';
+import { isSyncTmpPath, LocalAdapter, tmpPathFor } from './data/LocalAdapter';
 import { probeCreationTimeSupport } from './data/creationTimeProbe';
 import type { MergeBaseStore } from './data/MergeBaseStore';
 import { v4 as uuidv4 } from './util/uuid';
@@ -334,8 +334,12 @@ export default class ObsidianNextcloudsync extends Plugin {
       } else {
         // Unconfigured: no engine/StateDB instance exists, but a stale state file may remain on disk.
         const { StateDB } = await import('./data/StateDB');
+        const { CrashGuard } = await import('./sync/session/CrashGuard');
         const pluginDir = `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
         await StateDB.resetFile(this.app.vault.adapter, pluginDir, this.settings.deviceId);
+        // The crash guard keeps a per-device file as well; clear it so a stale quarantine does not outlive the reset
+        // (docs/spec.md §9.4c).
+        await CrashGuard.resetFile(this.app.vault.adapter, pluginDir, this.settings.deviceId);
       }
       new Notice('Vault index reset. The next sync will perform a full re-scan.');
     } catch (err) {
@@ -480,6 +484,7 @@ export default class ObsidianNextcloudsync extends Plugin {
         configDir: this.app.vault.configDir,
         ownId: this.manifest.id,
         isMobile: Platform.isMobile,
+        maxRequestSizeMB: () => this.settings.maxRequestSizeMB,
       });
     const confirm = (step: PluginSelectionConfirmStep): Promise<boolean> => confirmModal(this.app, step.kind === 'risk'
       ? {
@@ -521,6 +526,7 @@ export default class ObsidianNextcloudsync extends Plugin {
     this.teardownSyncEngine();
 
     const { StateDB } = await import('./data/StateDB');
+    const { CrashGuard } = await import('./sync/session/CrashGuard');
     const { MergeBaseStore } = await import('./data/MergeBaseStore');
     const { SyncHistoryStore } = await import('./data/SyncHistoryStore');
     const { StatusBarItem } = await import('./ui/StatusBarItem');
@@ -538,6 +544,16 @@ export default class ObsidianNextcloudsync extends Plugin {
     this.localAdapter = localAdapter;
     const stateDB = new StateDB(this.app.vault.adapter, pluginDir, this.settings.deviceId);
     await stateDB.load();
+    // Persisted in-flight marker for over-limit transfers: a transfer that was interrupted by a crash is counted at
+    // startup and its staging temp file is removed; load() never throws (docs/spec.md §9.4c).
+    const crashGuard = new CrashGuard({
+      adapter: this.app.vault.adapter,
+      pluginDir,
+      deviceId: this.settings.deviceId,
+      removeStagingFor: (p) => localAdapter.removeTmp(tmpPathFor(p)),
+      logger: this.logger,
+    });
+    await crashGuard.load();
     // Last-synced bodies (merge base) for 3-way conflict merges; a separate file.
     const baseStore = new MergeBaseStore(this.app.vault.adapter, pluginDir, this.settings.deviceId);
     await baseStore.load();
@@ -567,6 +583,7 @@ export default class ObsidianNextcloudsync extends Plugin {
       settings: this.settings,
       localAdapter,
       stateDB,
+      crashGuard,
       baseStore,
       cleanSideStore,
       statusBar,

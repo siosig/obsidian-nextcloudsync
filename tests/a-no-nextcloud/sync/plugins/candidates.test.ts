@@ -129,6 +129,7 @@ describe('[SPEC:CPS-11] plugin candidates', () => {
       configDir: CFG,
       ownId: 'own',
       isMobile: false,
+      maxRequestSizeMB: () => 0,
     });
 
     it('lists only local candidates with manifest data when there is no client', async () => {

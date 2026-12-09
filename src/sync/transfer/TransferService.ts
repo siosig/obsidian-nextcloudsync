@@ -3,21 +3,23 @@
 // SyncEngine creates both lazily and can replace them, so a captured one would go stale.
 import { FileState, RemoteFileInfo, SyncSessionSummary } from '../../types';
 import { FileLockedError, FeatureUnsupportedError, NetworkError } from '../../types';
-import { LocalAdapter } from '../../data/LocalAdapter';
+import { LocalAdapter, type LocalStat } from '../../data/LocalAdapter';
 import { StateDB } from '../../data/StateDB';
 import { IWebDAVClient } from '../../network/IWebDAVClient';
-import { IUploadStrategy } from '../upload/IUploadStrategy';
+import type { IUploadStrategy, UploadOutcome } from '../upload/IUploadStrategy';
 import { SyncJournal } from '../session/SyncJournal';
 import { MergeBaseRecorder } from '../session/MergeBaseRecorder';
 import { withLocalSignature, withPreReadSignature } from '../../data/localSignature';
 import { FileLogger } from '../../util/FileLogger';
 import { FIXED } from '../../util/fixedSyncConfig';
-import { isAnomalousRemoteContent, isOverFileSizeLimit } from '../../util/limits';
+import { exceedsRequestCeiling, isAnomalousRemoteContent, isOverFileSizeLimit } from '../../util/limits';
 import { sha256 } from '../../util/hash';
 import { remoteIdOf } from '../remoteIdentity';
 import { uploadCreationTimeMs, writeCreationTimeMs } from '../../util/creationTime';
 import { bytesEqual } from '../identity/contentIdentity';
 import { LocalExpectation, localStillAsDecided, deferChangedDuringTransfer } from './localExpectation';
+import { RangedIntegrityError } from './RangedDownloader';
+import type { RangedDownloader, FetchToStagingResult } from './RangedDownloader';
 import type { LocalWritePort } from '../plugins/PluginSyncCoordinator';
 import type { CreationTimePort } from '../ctime/CreationTimeAligner';
 
@@ -33,6 +35,10 @@ export interface TransferDeps {
   mergeBase: MergeBaseRecorder;
   // Read at call time: the cap is a live setting.
   maxFileSizeMB(): number;
+  // Read at call time: the request ceiling is a live setting (docs/spec.md §9.4b).
+  maxRequestSizeMB(): number;
+  // Fetches a file over the request ceiling in range blocks into a staging file; `writeRemoteRanged` finishes the write.
+  ranged: RangedDownloader;
   hasFilesLocking(): boolean;
   // Asks which client is running, not what the server said: `StandardWebDAVClient` hardcodes `checksum: null`,
   // so recording a SHA-256 against plain WebDAV would mismatch what the next sync reads back (docs/spec.md §4.1).
@@ -43,6 +49,13 @@ export interface TransferDeps {
   queueRetry(path: string): void;
   logger?: Pick<FileLogger, 'log'>;
 }
+
+// What `writeRemoteRanged` did with one file: 'written' (replaced), 'identical' (state converged, nothing written),
+// 'deferred' (the local file changed, retried), 'skipped' (could not be ranged, counted, not retried),
+// 'remote-changed' (retried) and 'failed' (an integrity or commit error, recorded and retried).
+export type RangedWriteOutcome = 'written' | 'identical' | 'deferred' | 'skipped' | 'remote-changed' | 'failed';
+
+type StagedFetch = Extract<FetchToStagingResult, { kind: 'staged' }>;
 
 export class TransferService {
   // Held locks keyed by path; only acquire/release read it.
@@ -80,7 +93,7 @@ export class TransferService {
       throw err;
     }
 
-    let outcome: 'uploaded' | 'skipped';
+    let outcome: UploadOutcome;
     try {
       // If-Match with the known remote etag makes a remote changed since our baseline return 412
       // (PreconditionFailedError, a conflict). New local files carry a null etag, so no precondition.
@@ -97,6 +110,15 @@ export class TransferService {
       // Over the size limit: recorded for the end-of-sync count (docs/spec.md §9.4a), no retry.
       this.deps.journal.recordOversizeSkip(summary, {
         path, sizeBytes: data.byteLength, limitMB: this.deps.maxFileSizeMB(), direction: 'upload',
+      });
+      return;
+    }
+    if (outcome === 'ceiling-unsupported') {
+      // Over the request ceiling and the server cannot receive it in parts: a ceiling skip with no retry; the state,
+      // the history and the merge base stay as they were (docs/spec.md §9.4b).
+      this.deps.journal.recordCeilingSkip(summary, {
+        path, sizeBytes: data.byteLength, limitMB: this.deps.maxRequestSizeMB(),
+        direction: 'upload', reason: 'chunked-upload-unavailable',
       });
       return;
     }
@@ -148,6 +170,12 @@ export class TransferService {
       this.deps.journal.recordOversizeSkip(summary, {
         path: remote.path, sizeBytes: remote.size, limitMB: this.deps.maxFileSizeMB(), direction: 'download',
       });
+      return;
+    }
+    // A file over the request ceiling is never fetched in one request: it goes through range blocks into a staging
+    // file and is replaced only after the checks (docs/spec.md §9.4b). The file size limit above is decided first.
+    if (this.isRemoteOverRequestCeiling(remote)) {
+      await this.writeRemoteRanged(client, remote, remoteId, idType, summary, expected, 'download');
       return;
     }
     const data = await client.downloadFile(remote.path);
@@ -216,6 +244,145 @@ export class TransferService {
   // it), so a large file would OOM the app (issue #8, docs/spec.md §9.4).
   isRemoteOverSizeLimit(remote: RemoteFileInfo): boolean {
     return isOverFileSizeLimit(remote.size, this.deps.maxFileSizeMB());
+  }
+
+  // True when the PROPFIND-advertised size is over `maxRequestSizeMB` (0 = no ceiling). Decided before any request, and
+  // only for files that the size limit above did not already exclude (docs/spec.md §9.4b).
+  isRemoteOverRequestCeiling(remote: RemoteFileInfo): boolean {
+    return exceedsRequestCeiling(remote.size, this.deps.maxRequestSizeMB());
+  }
+
+  // Downloads `remote` over the request ceiling in blocks and, unless the local file changed meanwhile, replaces the
+  // local file with it and records the state exactly as `downloadFile` does for a single GET. `context` says who is
+  // asking: a conflict resolution records a failed commit and moves on, a plain download lets it propagate to the
+  // caller's retry handling. The body is never held in memory, so no merge base is recorded (docs/spec.md §9.4b).
+  async writeRemoteRanged(
+    client: IWebDAVClient,
+    remote: RemoteFileInfo, remoteId: string,
+    idType: FileState['idType'], summary: SyncSessionSummary,
+    expected: LocalExpectation, context: 'download' | 'conflict',
+  ): Promise<RangedWriteOutcome> {
+    const { path } = remote;
+    const limitMB = this.deps.maxRequestSizeMB();
+    const preStat = await this.deps.localAdapter.stat(path);
+    const mtime = this.deps.localWrite.mtimeFor(path, remote.lastModified || undefined);
+    const ctime = writeCreationTimeMs(preStat?.ctime, remote.creationTime);
+    let fetched: FetchToStagingResult;
+    try {
+      fetched = await this.deps.ranged.fetchToStaging(client, remote, limitMB, path, mtime, ctime);
+    } catch (err) {
+      // A body that does not add up is this file's error; anything else (a network error) reaches the caller's retry.
+      if (!(err instanceof RangedIntegrityError)) throw err;
+      this.deps.journal.recordError(summary, path, err);
+      this.deps.queueRetry(path);
+      return 'failed';
+    }
+    if (fetched.kind === 'unsupported') {
+      // Local and Base stay untouched and nothing is queued: the skip lasts until the server answers ranges or the
+      // ceiling is raised, then the next reconcile downloads the file (docs/spec.md §9.4b).
+      this.deps.journal.recordCeilingSkip(summary, {
+        path, sizeBytes: remote.size, limitMB, direction: 'download', reason: fetched.reason,
+      });
+      return 'skipped';
+    }
+    if (fetched.kind === 'remote-changed') {
+      void this.deps.logger?.log(`range: remote changed during the transfer → retry next sync ${path}`);
+      this.deps.queueRetry(path);
+      return 'remote-changed';
+    }
+    return this.applyStaged(client, remote, remoteId, idType, summary, expected, context, fetched);
+  }
+
+  // Steps after the last block arrived: the same re-check of the local file as `downloadFile`, then the commit.
+  private async applyStaged(
+    client: IWebDAVClient,
+    remote: RemoteFileInfo, remoteId: string,
+    idType: FileState['idType'], summary: SyncSessionSummary,
+    expected: LocalExpectation, context: 'download' | 'conflict',
+    fetched: StagedFetch,
+  ): Promise<RangedWriteOutcome> {
+    const { path } = remote;
+    const { staging, sha256: streamedHash } = fetched;
+    let localStat: LocalStat | null;
+    let identical: boolean;
+    let changed: boolean;
+    try {
+      // The stat is taken BEFORE the read, so a signature recorded from it is never newer than the bytes compared.
+      localStat = await this.deps.localAdapter.stat(path);
+      const needBytes = localStat !== null && (expected.kind === 'present' || localStat.size === remote.size);
+      const localData = needBytes ? await this.deps.localAdapter.readBinary(path) : null;
+      identical = localStat !== null && localData !== null && localData.byteLength === remote.size
+        && (await sha256(localData)) === streamedHash;
+      changed = !identical && expected.kind !== 'overwrite'
+        && !(await localStillAsDecided(expected, localStat !== null, localData));
+    } catch (err) {
+      // Nothing was committed yet, so the staging file is only a leftover. (After `commit` starts it owns the file.)
+      await staging.discard();
+      throw err;
+    }
+    if (identical && localStat !== null) {
+      await staging.discard();
+      await this.convergeIdentical(client, remote, remoteId, idType, streamedHash, localStat);
+      return 'identical';
+    }
+    if (changed) {
+      await staging.discard();
+      deferChangedDuringTransfer(
+        { stateDB: this.deps.stateDB, queueRetry: (p) => this.deps.queueRetry(p), logger: this.deps.logger },
+        path, context,
+      );
+      return 'deferred';
+    }
+    try {
+      await staging.commit(remote.size);
+    } catch (err) {
+      // `commit` cleans up after itself (and must keep the temp file once the target was removed): no discard here.
+      if (context !== 'conflict') throw err;
+      this.deps.journal.recordError(summary, path, err);
+      this.deps.queueRetry(path);
+      return 'failed';
+    }
+    await this.recordRangedWrite(client, remote, remoteId, idType, summary, context, streamedHash);
+    return 'written';
+  }
+
+  // The staged body equals the local file: write nothing, keep the mtime, converge the state (docs/spec.md §5.3a).
+  private async convergeIdentical(
+    client: IWebDAVClient, remote: RemoteFileInfo, remoteId: string,
+    idType: FileState['idType'], streamedHash: string, localStat: LocalStat,
+  ): Promise<void> {
+    this.deps.stateDB.setFile(withPreReadSignature({
+      path: remote.path, localHash: streamedHash, remoteId, idType,
+      size: remote.size, mtime: remote.lastModified || localStat.mtime,
+      remoteFileId: remote.fileId, isConflicted: false,
+    }, localStat, remote.lastModified));
+    this.deps.mergeBase.drop(remote.path);
+    void this.deps.logger?.log(`range: body identical to the local file → state converged, no write → ${remote.path}`);
+    await this.deps.creationTime?.align(client, remote, localStat);
+  }
+
+  // Counts, history, state and merge base after a committed ranged write, like the tail of `downloadFile`.
+  private async recordRangedWrite(
+    client: IWebDAVClient, remote: RemoteFileInfo, remoteId: string,
+    idType: FileState['idType'], summary: SyncSessionSummary,
+    context: 'download' | 'conflict', streamedHash: string,
+  ): Promise<void> {
+    const { path } = remote;
+    this.deps.localWrite.written(path);
+    summary.downloadedCount++;
+    this.deps.journal.recordHistory(path, context === 'conflict' ? 'remote-wins' : 'downloaded', undefined, {
+      localHash: streamedHash, remoteId, remoteIdType: idType,
+      localSize: remote.size, remoteSize: remote.size,
+    });
+    const mtime = remote.lastModified || (await this.deps.localAdapter.stat(path))?.mtime || Date.now();
+    this.deps.stateDB.setFile(await withLocalSignature(this.deps.localAdapter, {
+      path, localHash: streamedHash, remoteId, idType,
+      size: remote.size, mtime,
+      remoteFileId: remote.fileId, isConflicted: false,
+    }, remote.lastModified));
+    // The body never sat in memory, so any older merge base is dropped rather than recorded.
+    this.deps.mergeBase.drop(path);
+    await this.deps.creationTime?.align(client, remote);
   }
 
   // Returns null if locking is disabled/unsupported; on 423 retries with backoff, then throws FileLockedError.

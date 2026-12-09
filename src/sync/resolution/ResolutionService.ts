@@ -15,10 +15,12 @@ import { IUploadStrategy } from '../upload/IUploadStrategy';
 import { SyncJournal } from '../session/SyncJournal';
 import { MergeBaseRecorder } from '../session/MergeBaseRecorder';
 import { TransferService } from '../transfer/TransferService';
+import type { RangedDownloader } from '../transfer/RangedDownloader';
 import { withLocalSignature, withPreReadSignature } from '../../data/localSignature';
 import { isTextEligible } from '../policy';
 import { FileLogger } from '../../util/FileLogger';
 import { sha256 } from '../../util/hash';
+import { exceedsRequestCeiling } from '../../util/limits';
 import { uploadCreationTimeMs, writeCreationTimeMs } from '../../util/creationTime';
 import type { CreationTimePort } from '../ctime/CreationTimeAligner';
 
@@ -49,6 +51,10 @@ export interface ResolutionDeps {
   transfer: TransferService;
   autoMergeFileTypes(): readonly string[];
   maxFileSizeMB(): number;
+  // Read at call time: the request ceiling is a live setting (0 = no ceiling; docs/spec.md §9.4b).
+  maxRequestSizeMB(): number;
+  // Fetches a remote file over the request ceiling block by block into a staging file (docs/spec.md §9.4b).
+  ranged: RangedDownloader;
   logger?: Pick<FileLogger, 'log'>;
   // Injected so the size guard can be exercised without an Obsidian runtime.
   notify?(message: string): void;
@@ -89,21 +95,12 @@ export class ResolutionService {
       const remote = await this.fetchRemoteInfo(client, path);
       if (!remote) return this.compareWithoutRemote(local, 'remote-missing');
 
-      // Size guard: never fetch an oversized remote body just to diff it (OOM on Android). Return the metadata
-      // comparison without a diff, like a binary file (docs/spec.md §9.4).
-      if (this.deps.transfer.isRemoteOverSizeLimit(remote)) {
-        const sizeMB = remote.size / 1024 / 1024;
-        this.notify(
-          `⚠️ File too large to preview: ${path} (${sizeMB.toFixed(1)} MB > ${this.deps.maxFileSizeMB()} MB)`,
-        );
-        return {
-          ...local, state: 'ok', remoteExists: true,
-          remoteMtime: remote.lastModified ?? null,
-          remoteChecksum: remote.checksum ?? null,
-          checksumMatch: local.localChecksum != null && remote.checksum != null && local.localChecksum === remote.checksum,
-          remoteText: null, diffAvailable: false,
-          remoteSize: remote.size ?? null,
-        };
+      // Size guards: never fetch an oversized remote body just to diff it (OOM on Android). Return the metadata
+      // comparison without a diff, like a binary file (docs/spec.md §9.4, §9.4b).
+      const tooLarge = this.previewRefusal(path, remote);
+      if (tooLarge !== null) {
+        this.notify(tooLarge);
+        return this.compareWithoutBody(local, remote);
       }
 
       const remoteBytes = await client.downloadFile(path);
@@ -123,6 +120,34 @@ export class ResolutionService {
     }
   }
 
+  // The metadata-only result for a remote whose body is not fetched: no remote text and no diff.
+  private compareWithoutBody(local: CompareLocalSide, remote: RemoteFileInfo): RemoteCompareResult {
+    return {
+      ...local, state: 'ok', remoteExists: true,
+      remoteMtime: remote.lastModified ?? null,
+      remoteChecksum: remote.checksum ?? null,
+      checksumMatch: local.localChecksum != null && remote.checksum != null && local.localChecksum === remote.checksum,
+      remoteText: null, diffAvailable: false,
+      remoteSize: remote.size ?? null,
+    };
+  }
+
+  // The notice for a remote whose body must not be fetched for a preview, or null when it may be. The "Maximum file
+  // size" guard comes first; the request ceiling is decided from the listed size before any request (docs/spec.md §9.4b).
+  private previewRefusal(path: string, remote: RemoteFileInfo): string | null {
+    const sizeMB = remote.size / 1024 / 1024;
+    if (this.deps.transfer.isRemoteOverSizeLimit(remote)) {
+      return `⚠️ File too large to preview: ${path} (${sizeMB.toFixed(1)} MB > ${this.deps.maxFileSizeMB()} MB)`;
+    }
+    if (this.isOverRequestCeiling(remote)) {
+      return `⚠️ File too large to preview: ${path} (${sizeMB.toFixed(1)} MB > ${this.deps.maxRequestSizeMB()} MB request size limit)`;
+    }
+    return null;
+  }
+
+  private isOverRequestCeiling(remote: RemoteFileInfo): boolean {
+    return exceedsRequestCeiling(remote.size, this.deps.maxRequestSizeMB());
+  }
 
   private compareWithoutRemote(
     local: CompareLocalSide, state: 'remote-missing' | 'error', errorMessage?: string,
@@ -149,6 +174,11 @@ export class ResolutionService {
         { ctime: uploadCreationTimeMs(stat.ctime, remote ? remote.creationTime : 0) },
       );
       if (outcome === 'skipped') throw new Error(`Upload skipped (over the size limit): ${path}`);
+      if (outcome === 'ceiling-unsupported') {
+        throw new Error(
+          `Upload skipped (the server cannot receive files over the ${this.deps.maxRequestSizeMB()} MB request size limit in parts): ${path}`,
+        );
+      }
     } finally {
       await this.deps.transfer.releaseLock(conn.client, path, lockToken);
     }
@@ -180,6 +210,12 @@ export class ResolutionService {
       throw new Error(`File too large to download (${sizeMB.toFixed(1)} MB > ${this.deps.maxFileSizeMB()} MB): ${path}`);
     }
 
+    // Over the request ceiling the body never travels in one request (docs/spec.md §9.4b).
+    if (this.isOverRequestCeiling(remote)) {
+      await this.pullRemoteInRanges(client, remote, path);
+      return;
+    }
+
     const remoteData = await client.downloadFile(path);
     const writeMtime = this.deps.localWrite.mtimeFor(path, remote.lastModified || undefined);
     const before = await this.deps.localAdapter.stat(path);
@@ -187,13 +223,44 @@ export class ResolutionService {
       path, remoteData, writeMtime, writeCreationTimeMs(before?.ctime, remote.creationTime),
     );
     this.deps.localWrite.written(path);
+    await this.recordPull(client, path, remote, await sha256(remoteData), remoteData.byteLength);
+  }
 
-    const localHash = await sha256(remoteData);
+  // Writes a remote file over the request ceiling block by block through a staging file, then records it like the
+  // whole-body pull, with the SHA-256 of the bytes received as the local hash. A server that cannot be ranged, or a
+  // file that changes during the transfer, is an error for the user, never a silent skip. A body that fails its
+  // length or checksum check and a network error propagate as they are. In every failure the staging file is gone
+  // (RangedDownloader discards it) and the local file and StateDB are untouched (docs/spec.md §9.4b).
+  private async pullRemoteInRanges(client: IWebDAVClient, remote: RemoteFileInfo, path: string): Promise<void> {
+    const writeMtime = this.deps.localWrite.mtimeFor(path, remote.lastModified || undefined);
+    const before = await this.deps.localAdapter.stat(path);
+    const ctime = writeCreationTimeMs(before?.ctime, remote.creationTime);
+    const r = await this.deps.ranged.fetchToStaging(
+      client, remote, this.deps.maxRequestSizeMB(), path, writeMtime, ctime,
+    );
+    if (r.kind === 'unsupported') {
+      throw new Error(
+        `Cannot download ${path} in parts (${r.reason}). Set "Maximum request size (MB)" to 0 to download it in one request (this can crash the app on mobile).`,
+      );
+    }
+    if (r.kind === 'remote-changed') {
+      throw new Error(`The remote file changed during the download: ${path}. Try again.`);
+    }
+    // `commit` cleans up after itself when it fails, so there is nothing to discard here.
+    await r.staging.commit(remote.size);
+    this.deps.localWrite.written(path);
+    await this.recordPull(client, path, remote, r.sha256, remote.size);
+  }
+
+  // History, state and creation-time alignment after the remote body was written locally (either path of a pull).
+  private async recordPull(
+    client: IWebDAVClient, path: string, remote: RemoteFileInfo, localHash: string, localSize: number,
+  ): Promise<void> {
     const remoteId = remote.checksum ?? localHash;
     const mtime = remote.lastModified || (await this.deps.localAdapter.stat(path))?.mtime || Date.now();
     this.deps.journal.recordHistory(path, 'downloaded', undefined, {
       localHash, remoteId, remoteIdType: 'sha256',
-      localSize: remoteData.byteLength, remoteSize: remote.size,
+      localSize, remoteSize: remote.size,
     });
     this.deps.stateDB.setFile(await withLocalSignature(this.deps.localAdapter, {
       path, localHash, remoteId, idType: 'sha256',
@@ -273,6 +340,11 @@ export class ResolutionService {
         conn.client, path, data, mtime, { ctime: uploadCreationTimeMs(before?.ctime, rc) },
       );
       if (outcome === 'skipped') throw new Error(`Upload skipped (over the size limit): ${path}`);
+      if (outcome === 'ceiling-unsupported') {
+        throw new Error(
+          `Upload skipped (the server cannot receive files over the ${this.deps.maxRequestSizeMB()} MB request size limit in parts): ${path}`,
+        );
+      }
     } finally {
       await this.deps.transfer.releaseLock(conn.client, path, lockToken);
     }

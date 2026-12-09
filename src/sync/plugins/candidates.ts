@@ -2,6 +2,7 @@ import type { RemoteDirInfo } from '../../types';
 import type { IWebDAVClient } from '../../network/IWebDAVClient';
 import type { LocalAdapter } from '../../data/LocalAdapter';
 import type { FileLogger } from '../../util/FileLogger';
+import { exceedsRequestCeiling } from '../../util/limits';
 import { parsePluginManifest, type PluginManifestInfo } from './pluginCatalog';
 import { isValidPluginId } from './pluginPaths';
 
@@ -78,6 +79,7 @@ export interface CandidateDeps {
   configDir: string;
   ownId: string;
   isMobile: boolean;
+  maxRequestSizeMB(): number;
   logger?: Pick<FileLogger, 'log'>;
 }
 
@@ -118,8 +120,15 @@ async function readRemoteIds(deps: CandidateDeps, client: IWebDAVClient): Promis
 }
 
 async function readRemoteManifest(deps: CandidateDeps, client: IWebDAVClient, id: string): Promise<PluginManifestInfo | null> {
+  const path = `${deps.configDir}/plugins/${id}/manifest.json`;
   try {
-    const buf = await client.downloadFile(`${deps.configDir}/plugins/${id}/manifest.json`);
+    // docs/spec.md §9.4b: no whole-body GET above the request ceiling, so the size is checked first (0 = no ceiling).
+    const ceilingMB = deps.maxRequestSizeMB();
+    if (ceilingMB > 0) {
+      const info = await client.statFile(path);
+      if (info === null || exceedsRequestCeiling(info.size, ceilingMB)) return null;
+    }
+    const buf = await client.downloadFile(path);
     return parsePluginManifest(new TextDecoder().decode(buf));
   } catch {
     return null;

@@ -9,6 +9,22 @@ export interface LocalStat { size: number; mtime: number; ctime?: number }
 
 export type CreationTimeSupportSource = () => Promise<CreationTimeSupport>;
 
+// Block-by-block writer for a ranged download (docs/spec.md §9.4b): the blocks are appended to the hidden temp file named
+// by tmpPathFor and only commit() replaces the target, so the whole body never has to sit in memory.
+export interface StagingWriter {
+  /** The temp file path (tmpPathFor(targetPath)); excluded from sync by isSyncTmpPath. */
+  readonly tmpPath: string;
+  /** Appends one block. The first call creates the temp file (overwriting a leftover), later calls append. */
+  append(block: ArrayBuffer): Promise<void>;
+  /** Removes the temp file. Never throws (logs and continues). Idempotent. */
+  discard(): Promise<void>;
+  /**
+   * Replaces the target with the temp file: remove target (when present) -> rename -> size check.
+   * Always replaces, even when the target is open in a leaf (docs/spec.md §9.5 exception for over-limit files).
+   */
+  commit(expectedSize: number): Promise<void>;
+}
+
 // Atomic-write temp suffix, kept short: the temp file lives in the target's own directory and each path component is
 // capped at NAME_MAX bytes (255 on ext4/F2FS), so the temp name must not inherit the target's length (see tmpPathFor).
 // LEGACY_TMP_SUFFIX is only recognised, never produced, so stale temp files from older versions are still ignored and cleaned up.
@@ -260,6 +276,83 @@ export class LocalAdapter {
       throw translateNameTooLong(err, targetPath);
     }
     await this.correctTunneling(targetPath, effCtime);
+  }
+
+  // Staging for a ranged download (docs/spec.md §9.4b): nothing is created until the first append (no zero-length file is
+  // left behind). Unlike atomicWriteBinary it never uses Vault.modifyBinary, which needs the whole body as one ArrayBuffer:
+  // a file over the ceiling is replaced by remove -> rename even while it is open in a leaf (docs/spec.md §9.5 exception).
+  async beginStaging(targetPath: string, mtime?: number, ctime?: number): Promise<StagingWriter> {
+    targetPath = normalizePath(targetPath);
+    const effCtime = await this.effectiveCtime(ctime);
+    const tmpPath = tmpPathFor(targetPath);
+    const adapter = this.adapter;
+    let started = false;
+    let finished = false;
+
+    const assertOpen = (): void => {
+      if (finished) throw new Error(`staging already finished: ${targetPath}`);
+    };
+    // Re-armed on every block so IGNORE_TIMEOUT_MS cannot expire in the middle of a long transfer.
+    const writeBlock = async (block: ArrayBuffer): Promise<void> => {
+      this.ignore(tmpPath);
+      try {
+        if (started) {
+          await adapter.appendBinary(tmpPath, block, ...writeOptionsArgs(mtime, effCtime));
+          return;
+        }
+        await this.ensureParentDir(targetPath);
+        // Set before the write: a first write that fails midway may still have left a partial file for discard() to remove.
+        started = true;
+        // Overwrites a temp file left by an interrupted transfer instead of appending to its stale bytes.
+        await adapter.writeBinary(tmpPath, block, ...writeOptionsArgs(mtime, effCtime));
+      } catch (err) {
+        throw translateNameTooLong(err, targetPath);
+      }
+    };
+
+    return {
+      tmpPath,
+      append: async (block: ArrayBuffer): Promise<void> => {
+        assertOpen();
+        await writeBlock(block);
+      },
+      discard: async (): Promise<void> => {
+        finished = true;
+        if (!started) return;
+        try {
+          await this.removeTmp(tmpPath);
+        } catch (err) {
+          console.warn(`staging cleanup failed for ${tmpPath}`, err);
+        }
+      },
+      commit: async (expectedSize: number): Promise<void> => {
+        assertOpen();
+        finished = true;
+        if (!started) await writeBlock(new ArrayBuffer(0));
+        this.ignore(tmpPath);
+        this.ignore(targetPath);
+        let targetRemoved = false;
+        try {
+          if (await adapter.exists(targetPath)) {
+            await adapter.remove(targetPath);
+            targetRemoved = true;
+          }
+          await adapter.rename(tmpPath, targetPath);
+          // Same read-back verification as atomicWriteBinary (docs/spec.md §9.2).
+          const written = await adapter.stat(targetPath);
+          if (!written || written.size !== expectedSize) {
+            throw new Error(`write-back verification failed for ${targetPath}: expected ${expectedSize} bytes, found ${written ? written.size : 'none'}`);
+          }
+        } catch (err) {
+          // See atomicWrite(): once remove(targetPath) has run, tmpPath may be the only copy and must not be deleted.
+          if (!targetRemoved && await adapter.exists(tmpPath)) {
+            await adapter.remove(tmpPath);
+          }
+          throw translateNameTooLong(err, targetPath);
+        }
+        await this.correctTunneling(targetPath, effCtime);
+      },
+    };
   }
 
   async read(path: string): Promise<string> {

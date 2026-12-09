@@ -94,6 +94,7 @@ Mobile is supported, with a few platform-aware differences (desktop behaviour is
 
 - **Automatic sync is off by default on mobile.** The OS suspends background timers, so periodic auto-sync is disabled (greyed out). **Sync on file change** can be turned on (it is off by default on mobile): it runs while Obsidian is open, which is when you are editing. What runs by default: **Sync on startup**, on by default on every platform (since 0.7.11), which syncs a few seconds after the app opens; **sync on returning to the app** (since 1.0.2), which covers the case where Obsidian was left running in the background rather than restarted, and runs at most once every five minutes; and **Sync now** whenever you want it.
 - **Large files are skipped on mobile** in **both directions (upload and download)** above the "Maximum file size" limit (set `0` for unlimited) to avoid out-of-memory crashes; a manual sync ends with one notice telling how many files were skipped, and automatic syncs only log them.
+- **Large files are transferred in parts on mobile.** A file above the "Maximum request size" limit (default 20 MB on mobile, `0` = no limit on desktop) is never moved in a single HTTP request, so one response no longer has to fit in the app's memory: downloads use range requests (1 MiB at a time) into a temporary file that replaces the target only after its length and SHA-256 are verified, and uploads are sent as chunks. A server that cannot answer range requests, a file without a strong ETag, or an upload target without chunked upload (a public link share, plain WebDAV) is skipped, and a manual sync ends with its own notice about it. If the app stops twice while handling the same version of such a file, that version is left out of the sync (with a notice) until the file changes. A file replaced this way can briefly close its open pane.
 - **No progress UI on mobile** — only error notices are shown.
 - **Network concurrency** is configurable; its first-run default is derived from the device's available memory — uniformly on desktop and mobile, with no platform-specific branch: **16** with 8 GB of RAM or more, **8** at 4 GB or more, **4** below that, and **3** when the device doesn't report its memory (common on mobile). Transfers run with bounded parallelism — capped both by this count and by a total in-flight-bytes budget (smaller on mobile) so large files can't exhaust memory — and uploads to the same folder are serialized to avoid server lock contention.
 - **Sync on Wi-Fi only** skips on cellular — for a full sync and for sync on file change alike. It takes effect on Android only: it is **not available on iOS** (no network-type API), where the toggle is disabled, and it has no effect on desktop, where the app cannot see the network type.
@@ -295,6 +296,7 @@ These are the options you can change. Most start the same on both platforms; a f
 |---|---|---|
 | Sync on file change | on | off |
 | Maximum file size | unlimited (`0`) | 20 MB |
+| Maximum request size | unlimited (`0`) | 20 MB |
 | Network concurrency | auto from RAM (≈ 16 on 8 GB+) | ≈ 3 |
 
 ---

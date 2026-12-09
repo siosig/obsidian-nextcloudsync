@@ -37,6 +37,7 @@ function makeRecorder(opts: { types: () => readonly string[]; withStore?: boolea
     ...(opts.withStore === false ? {} : { baseStore: { set, delete: del, requestSave } }),
     autoMergeFileTypes: opts.types,
     isPluginPath: (p: string) => p.startsWith('.obsidian/plugins/'),
+    maxRequestSizeMB: () => 0,
   });
   return { rec, map, set, requestSave };
 }

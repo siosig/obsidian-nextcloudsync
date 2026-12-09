@@ -84,6 +84,7 @@ export const RENDER_ONLY_ROWS = {
     'networkTimeoutSeconds',
     'networkConcurrency',
     'maxFileSizeMB',
+    'maxRequestSizeMB',
     'excludedFolders',         // list plus an add row with its own folder picker
     'autoMergeFileTypes',      // string[] shown comma-joined; needs a parse/format round-trip
     'syncedCommunityPlugins',  // checklist of installed plugins; needs its own render
@@ -306,6 +307,15 @@ function syncGroup(host: SettingDefinitionsHost): SettingDefinitionGroup {
       SLIDER_LIMITS.maxFileSize,
       () => s.maxFileSizeMB,
       (v) => { s.maxFileSizeMB = v; },
+    ),
+    slider(
+      host,
+      'Maximum request size (MB)',
+      'Largest file body sent or received in one request. Larger files are transferred in parts (range requests for downloads, chunked upload for uploads). 0 = no limit. On mobile, a large single request can crash the app.',
+      ['request size', 'large files', 'range', 'chunk', 'memory', 'crash'],
+      SLIDER_LIMITS.maxRequestSize,
+      () => s.maxRequestSizeMB,
+      (v) => { s.maxRequestSizeMB = v; },
     ),
   ]);
 }

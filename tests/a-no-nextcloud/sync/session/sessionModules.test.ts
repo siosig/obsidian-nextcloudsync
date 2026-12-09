@@ -4,6 +4,7 @@
 import { SyncJournal } from '../../../../src/sync/session/SyncJournal';
 import { MergeBaseRecorder } from '../../../../src/sync/session/MergeBaseRecorder';
 import { VersionService } from '../../../../src/sync/versions/VersionService';
+import type { RangedDownloader } from '../../../../src/sync/transfer/RangedDownloader';
 import { withLocalSignature } from '../../../../src/data/localSignature';
 import {
   FileState, SyncSessionSummary, SyncFileOp, SyncHistoryDetail,
@@ -76,7 +77,7 @@ describe('SyncJournal — recording errors', () => {
   function summary(): SyncSessionSummary {
     return {
       startedAt: 0, completedAt: null, uploadedCount: 0, downloadedCount: 0, deletedCount: 0,
-      mergedCount: 0, conflictedCount: 0, errorCount: 0, retriedFiles: [], pluginsNeedingRestart: [], errors: [], oversizeSkippedPaths: new Set(),
+      mergedCount: 0, conflictedCount: 0, errorCount: 0, retriedFiles: [], pluginsNeedingRestart: [], errors: [], oversizeSkippedPaths: new Set(), ceilingSkippedPaths: new Set(), quarantinedPaths: new Set(),
     };
   }
 
@@ -145,7 +146,7 @@ describe('SyncJournal.newSummary', () => {
     const s = j.newSummary();
     expect(s).toMatchObject({
       completedAt: null, uploadedCount: 0, downloadedCount: 0, deletedCount: 0,
-      mergedCount: 0, conflictedCount: 0, errorCount: 0, retriedFiles: [], pluginsNeedingRestart: [], errors: [], oversizeSkippedPaths: new Set(),
+      mergedCount: 0, conflictedCount: 0, errorCount: 0, retriedFiles: [], pluginsNeedingRestart: [], errors: [], oversizeSkippedPaths: new Set(), ceilingSkippedPaths: new Set(), quarantinedPaths: new Set(),
     });
     expect(s.startedAt).toBeGreaterThan(0);
   });
@@ -171,6 +172,7 @@ describe('MergeBaseRecorder — which files get a base', () => {
         } as never : undefined,
         autoMergeFileTypes: () => types,
         isPluginPath: noPluginPath,
+        maxRequestSizeMB: () => 0,
       }),
       store, saves,
     };
@@ -202,6 +204,7 @@ describe('MergeBaseRecorder — which files get a base', () => {
       baseStore: { set: () => { /* noop */ }, delete: () => { /* noop */ }, requestSave: () => { /* noop */ } } as never,
       autoMergeFileTypes: () => types,
       isPluginPath: noPluginPath,
+      maxRequestSizeMB: () => 0,
     });
     // A settings change between syncs must take effect without rebuilding the recorder.
     expect(() => { types = ['md']; rec.record('a.md', 'x'); }).not.toThrow();
@@ -232,6 +235,7 @@ describe('[SPEC:CPS-6] MergeBaseRecorder skips plugin files', () => {
       } as never,
       autoMergeFileTypes: () => ['js', 'md'],
       isPluginPath: (p: string) => p.startsWith('.obsidian/plugins/'),
+      maxRequestSizeMB: () => 0,
     });
     return { rec, store };
   }
@@ -302,6 +306,9 @@ describe('VersionService', () => {
         setFile: (f: FileState) => { calls.setFile = f; },
         save: async () => { calls.saves++; },
       } as never,
+      // No ceiling, so a restore is one whole-body download and the downloader is never reached.
+      maxRequestSizeMB: () => 0,
+      ranged: {} as unknown as RangedDownloader,
     });
     return { service, client, calls };
   }

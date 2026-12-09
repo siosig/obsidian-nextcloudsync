@@ -10,6 +10,9 @@ import {
   FileLockedError, FeatureUnsupportedError, NetworkError,
 } from '../../../../src/types';
 import { IWebDAVClient } from '../../../../src/network/IWebDAVClient';
+import type { StagingWriter } from '../../../../src/data/LocalAdapter';
+import { RangedDownloader, RangedIntegrityError } from '../../../../src/sync/transfer/RangedDownloader';
+import type { FetchToStagingResult } from '../../../../src/sync/transfer/RangedDownloader';
 import { IUploadStrategy } from '../../../../src/sync/upload/IUploadStrategy';
 import { sha256 } from '../../../../src/util/hash';
 import { EXPECT_ABSENT, EXPECT_OVERWRITE, expectPresent } from '../../../../src/sync/transfer/localExpectation';
@@ -18,7 +21,7 @@ import { passThroughLocalWrite } from '../../support/pluginPorts';
 function summary(): SyncSessionSummary {
   return {
     startedAt: 0, completedAt: null, uploadedCount: 0, downloadedCount: 0, deletedCount: 0,
-    mergedCount: 0, conflictedCount: 0, errorCount: 0, retriedFiles: [], pluginsNeedingRestart: [], errors: [], oversizeSkippedPaths: new Set(),
+    mergedCount: 0, conflictedCount: 0, errorCount: 0, retriedFiles: [], pluginsNeedingRestart: [], errors: [], oversizeSkippedPaths: new Set(), ceilingSkippedPaths: new Set(), quarantinedPaths: new Set(),
   };
 }
 
@@ -56,6 +59,7 @@ function build(o: Opts = {}, over: Partial<TransferDeps> = {}) {
     history: [] as string[],
     retries: [] as string[],
     mergeBase: [] as string[],
+    drops: [] as string[],
     logs: [] as string[],
     downloads: 0,
   };
@@ -118,9 +122,12 @@ function build(o: Opts = {}, over: Partial<TransferDeps> = {}) {
     mergeBase: {
       record: (p: string) => { calls.mergeBase.push(p); },
       recordBytes: (p: string) => { calls.mergeBase.push(p); },
-      drop: () => { /* noop */ },
+      drop: (p: string) => { calls.drops.push(p); },
     } as unknown as MergeBaseRecorder,
     maxFileSizeMB: () => (o.oversize ? 0.000001 : 100),
+    // The request ceiling is off here, so every file takes the single-GET path; the ranged suites below override both.
+    maxRequestSizeMB: () => 0,
+    ranged: {} as unknown as RangedDownloader,
     hasFilesLocking: () => o.hasLocking === true,
     // This suite models a Nextcloud server (checksums come back from PROPFIND), which is the branch that keeps
     // recording the local hash and makes no extra request after an upload.
@@ -665,5 +672,360 @@ describe('[SPEC:CT-4] uploadFile sends the creation time with the PUT', () => {
   it('sends ctime undefined when neither side is valid', async () => {
     const opts = await optsOf(undefined, { creationTime: 0 });
     expect(opts?.ctime).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Ranged writes (docs/spec.md §9.4b). The RangedDownloader is replaced by a fake whose result each test chooses;
+// the real one is tested in rangedDownloader.test.ts. What is checked here is what TransferService does with each
+// result: the order of the staging commit and the state write, and which side effects each outcome has.
+// ---------------------------------------------------------------------------------------------------------------
+
+const CEILING_MB = 1;
+const CEILING_BYTES = 1048576;
+const LOCAL_BODY = 'local body'; // 10 bytes: the default local content of build()
+const REMOTE_BODY = 'remote body'; // 11 bytes: remote() declares size 11
+const STREAMED_HASH = 'streamed-hash';
+
+function rangedWorld(o: Opts = {}, over: Partial<TransferDeps> = {}) {
+  const staging = {
+    tmpPath: '.note.md.tmp',
+    append: jest.fn(async (_block: ArrayBuffer): Promise<void> => undefined),
+    discard: jest.fn(async (): Promise<void> => undefined),
+    commit: jest.fn(async (_expectedSize: number): Promise<void> => undefined),
+  };
+  const fetched: { next: FetchToStagingResult | Error } = {
+    next: { kind: 'staged', staging: staging as StagingWriter, sha256: STREAMED_HASH, size: REMOTE_BODY.length },
+  };
+  const fetchToStaging = jest.fn(async (..._args: unknown[]): Promise<FetchToStagingResult> => {
+    if (fetched.next instanceof Error) throw fetched.next;
+    return fetched.next;
+  });
+  const world = build(o, {
+    maxRequestSizeMB: () => CEILING_MB,
+    ranged: { fetchToStaging } as unknown as RangedDownloader,
+    logger: { log: async (m: string) => { world.calls.logs.push(m); } },
+    ...over,
+  });
+  // The staged body replaces the local file when the commit runs, in the order the real writer does.
+  staging.commit.mockImplementation(async () => { world.calls.order.push('commit'); world.setLocal(REMOTE_BODY); });
+  return { ...world, staging, fetched, fetchToStaging };
+}
+
+const TIME_NEW = 1700000000000;
+
+describe('TransferService.isRemoteOverRequestCeiling', () => {
+  it('is false at the ceiling and true one byte over, using the live setting', () => {
+    let mb = CEILING_MB;
+    const { transfer } = build({}, { maxRequestSizeMB: () => mb });
+    expect(transfer.isRemoteOverRequestCeiling(remote({ size: CEILING_BYTES }))).toBe(false);
+    expect(transfer.isRemoteOverRequestCeiling(remote({ size: CEILING_BYTES + 1 }))).toBe(true);
+    mb = 0;
+    expect(transfer.isRemoteOverRequestCeiling(remote({ size: CEILING_BYTES * 100 }))).toBe(false);
+  });
+});
+
+describe('TransferService.downloadFile over the request ceiling', () => {
+  it('takes the ranged path and never calls downloadFile on the client', async () => {
+    const w = rangedWorld({ localContent: null });
+    const s = summary();
+    await w.transfer.downloadFile(w.client, remote({ size: CEILING_BYTES + 1 }), 'rid', 'etag', s, EXPECT_ABSENT);
+    expect(w.fetchToStaging).toHaveBeenCalledTimes(1);
+    expect(w.calls.downloads).toBe(0);
+    expect(w.staging.commit).toHaveBeenCalledWith(CEILING_BYTES + 1);
+    expect(w.calls.wrote).toEqual([]);
+    expect(s.downloadedCount).toBe(1);
+  });
+
+  it('keeps the single GET at exactly the ceiling and when the ceiling is 0', async () => {
+    const atCeiling = rangedWorld();
+    await atCeiling.transfer.downloadFile(atCeiling.client, remote({ size: CEILING_BYTES }), 'rid', 'etag', summary(), EXPECT_OVERWRITE);
+    expect(atCeiling.fetchToStaging).not.toHaveBeenCalled();
+    expect(atCeiling.calls.downloads).toBe(1);
+
+    const off = rangedWorld({}, { maxRequestSizeMB: () => 0 });
+    await off.transfer.downloadFile(off.client, remote({ size: CEILING_BYTES * 50 }), 'rid', 'etag', summary(), EXPECT_OVERWRITE);
+    expect(off.fetchToStaging).not.toHaveBeenCalled();
+    expect(off.calls.downloads).toBe(1);
+  });
+
+  it('checks the file size limit first: a file over it is skipped without any ranged request', async () => {
+    const w = rangedWorld({ oversize: true });
+    const s = summary();
+    await w.transfer.downloadFile(w.client, remote({ size: CEILING_BYTES + 1 }), 'rid', 'etag', s, EXPECT_OVERWRITE);
+    expect(w.fetchToStaging).not.toHaveBeenCalled();
+    expect(s.oversizeSkippedPaths.has('note.md')).toBe(true);
+    expect(s.ceilingSkippedPaths.size).toBe(0);
+  });
+});
+
+describe('TransferService.writeRemoteRanged: written', () => {
+  it('commits the staged body, then records the state like a single GET [SPEC:RQC-15]', async () => {
+    const localWrite = { mtimeFor: jest.fn((_p: string, _m?: number) => 5000), written: jest.fn() };
+    const align = jest.fn(async (_c: IWebDAVClient, _r: RemoteFileInfo) => undefined);
+    const w = rangedWorld({ localCtime: TIME_NEW + 5000 }, { localWrite, creationTime: { align } });
+    align.mockImplementation(async () => { w.calls.order.push('align'); });
+    const r = remote({ size: REMOTE_BODY.length, lastModified: 2000, creationTime: TIME_NEW });
+    const s = summary();
+
+    const outcome = await w.transfer.writeRemoteRanged(
+      w.client, r, 'rid', 'etag', s, expectPresent(await hashOf(LOCAL_BODY)), 'download',
+    );
+
+    expect(outcome).toBe('written');
+    // The mtime and the creation time (the earlier of the two) travel with the staging writer.
+    expect(localWrite.mtimeFor).toHaveBeenCalledWith('note.md', 2000);
+    expect(w.fetchToStaging).toHaveBeenCalledWith(w.client, r, CEILING_MB, 'note.md', 5000, TIME_NEW);
+    expect(w.staging.commit).toHaveBeenCalledWith(REMOTE_BODY.length);
+    expect(w.calls.wrote).toEqual([]);
+    expect(localWrite.written).toHaveBeenCalledWith('note.md');
+    expect(s.downloadedCount).toBe(1);
+    expect(w.calls.history).toEqual(['downloaded:note.md']);
+    expect(w.calls.order).toEqual(['commit', 'setFile', 'align']);
+    expect(w.calls.setFile).toHaveLength(1);
+    expect(w.calls.setFile[0]).toMatchObject({
+      path: 'note.md', localHash: STREAMED_HASH, remoteId: 'rid', idType: 'etag', size: REMOTE_BODY.length,
+      mtime: 2000, remoteMtime: 2000, localMtime: 1234, localSize: REMOTE_BODY.length,
+      remoteFileId: 'fid', isConflicted: false,
+    });
+    expect(w.calls.drops).toEqual(['note.md']);
+    expect(w.calls.mergeBase).toEqual([]); // the body is not in memory, so no base is recorded
+    expect(align).toHaveBeenCalledWith(w.client, r);
+    expect(align.mock.calls[0]).toHaveLength(2);
+    expect(w.staging.discard).not.toHaveBeenCalled();
+  });
+
+  it('writes the same-sized file whose SHA-256 differs from the staged one [SPEC:RQC-14]', async () => {
+    // Equal sizes are not enough: only the streamed hash against the local hash proves the bodies identical.
+    const w = rangedWorld({ localContent: 'local body!' }); // 11 bytes, like REMOTE_BODY
+    const outcome = await w.transfer.writeRemoteRanged(
+      w.client, remote({ size: REMOTE_BODY.length }), 'rid', 'etag', summary(), expectPresent(await hashOf('local body!')), 'download',
+    );
+    expect(outcome).toBe('written');
+    expect(w.staging.commit).toHaveBeenCalledTimes(1);
+  });
+
+  it('replaces a local file the user asked to overwrite without re-checking it [SPEC:RQC-14]', async () => {
+    const w = rangedWorld({ localContent: 'edited meanwhile' });
+    const outcome = await w.transfer.writeRemoteRanged(
+      w.client, remote({ size: REMOTE_BODY.length }), 'rid', 'etag', summary(), EXPECT_OVERWRITE, 'download',
+    );
+    expect(outcome).toBe('written');
+    expect(w.staging.commit).toHaveBeenCalledTimes(1);
+  });
+
+  it('records a conflict restore as remote-wins [SPEC:RQC-15]', async () => {
+    const w = rangedWorld({ localContent: null });
+    const outcome = await w.transfer.writeRemoteRanged(
+      w.client, remote({ size: REMOTE_BODY.length }), 'rid', 'etag', summary(), EXPECT_ABSENT, 'conflict',
+    );
+    expect(outcome).toBe('written');
+    expect(w.calls.history).toEqual(['remote-wins:note.md']);
+  });
+
+  it('takes the mtime from the stat after the write when the server gave none [SPEC:RQC-15]', async () => {
+    const w = rangedWorld({ localContent: null });
+    await w.transfer.writeRemoteRanged(
+      w.client, remote({ size: REMOTE_BODY.length, lastModified: 0 }), 'rid', 'etag', summary(), EXPECT_ABSENT, 'download',
+    );
+    expect(w.fetchToStaging.mock.calls[0].slice(4, 6)).toEqual([undefined, undefined]);
+    expect(w.calls.setFile[0].mtime).toBe(1234);
+  });
+});
+
+describe('TransferService.writeRemoteRanged: identical', () => {
+  it('writes nothing and converges the state when the streamed SHA-256 equals the local one [SPEC:RQC-14]', async () => {
+    const align = jest.fn(async (_c: IWebDAVClient, _r: RemoteFileInfo, _s?: unknown) => undefined);
+    const w = rangedWorld({ localCtime: TIME_NEW }, { creationTime: { align } });
+    align.mockImplementation(async () => { w.calls.order.push('align'); });
+    const sameHash = await hashOf(LOCAL_BODY);
+    w.fetched.next = { kind: 'staged', staging: w.staging as StagingWriter, sha256: sameHash, size: LOCAL_BODY.length };
+    const r = remote({ size: LOCAL_BODY.length, creationTime: TIME_NEW });
+    const s = summary();
+
+    const outcome = await w.transfer.writeRemoteRanged(w.client, r, 'rid', 'etag', s, EXPECT_OVERWRITE, 'download');
+
+    expect(outcome).toBe('identical');
+    expect(w.staging.commit).not.toHaveBeenCalled();
+    expect(w.staging.discard).toHaveBeenCalledTimes(1);
+    expect(w.calls.wrote).toEqual([]);
+    expect(s.downloadedCount).toBe(0);
+    expect(w.calls.history).toEqual([]);
+    expect(w.calls.setFile).toHaveLength(1);
+    expect(w.calls.setFile[0]).toMatchObject({
+      path: 'note.md', localHash: sameHash, remoteId: 'rid', idType: 'etag', size: LOCAL_BODY.length,
+      mtime: 2000, remoteMtime: 2000, localMtime: 1234, localSize: LOCAL_BODY.length, isConflicted: false,
+    });
+    expect(w.calls.drops).toEqual(['note.md']);
+    expect(align).toHaveBeenCalledWith(w.client, r, { size: LOCAL_BODY.length, mtime: 1234, ctime: TIME_NEW });
+    expect(w.calls.order).toEqual(['setFile', 'align']);
+  });
+
+  it('converges even when the classification expected something else [SPEC:RQC-14]', async () => {
+    // Identical content is never a reason to defer: the equality is proven by the hashes, not by the expectation.
+    const w = rangedWorld();
+    const sameHash = await hashOf(LOCAL_BODY);
+    w.fetched.next = { kind: 'staged', staging: w.staging as StagingWriter, sha256: sameHash, size: LOCAL_BODY.length };
+    const outcome = await w.transfer.writeRemoteRanged(
+      w.client, remote({ size: LOCAL_BODY.length }), 'rid', 'etag', summary(), expectPresent('some-older-hash'), 'download',
+    );
+    expect(outcome).toBe('identical');
+    expect(w.staging.commit).not.toHaveBeenCalled();
+    expect(w.calls.retries).toEqual([]);
+  });
+});
+
+describe('TransferService.writeRemoteRanged: deferred', () => {
+  const base = { path: 'note.md', localHash: 'h', localMtime: 7, localSize: 9, remoteId: 'old', idType: 'etag' } as unknown as FileState;
+
+  async function deferredCase(local: string | null, expected: Parameters<TransferService['writeRemoteRanged']>[5], context: 'download' | 'conflict' = 'download') {
+    const w = rangedWorld({ localContent: local, base });
+    const s = summary();
+    const outcome = await w.transfer.writeRemoteRanged(w.client, remote({ size: REMOTE_BODY.length }), 'rid', 'etag', s, expected, context);
+    return { w, s, outcome };
+  }
+
+  it.each([
+    ['the user edited the file [SPEC:RQC-14]', 'edited body', async () => expectPresent(await hashOf(LOCAL_BODY))],
+    ['the user deleted the file [SPEC:RQC-14]', null, async () => expectPresent(await hashOf(LOCAL_BODY))],
+    ['a file appeared where there was none [SPEC:RQC-14]', LOCAL_BODY, async () => EXPECT_ABSENT],
+  ])('discards the staged body and keeps the local state when %s', async (_name, local, expected) => {
+    const { w, s, outcome } = await deferredCase(local, await expected());
+    expect(outcome).toBe('deferred');
+    expect(w.staging.commit).not.toHaveBeenCalled();
+    expect(w.staging.discard).toHaveBeenCalledTimes(1);
+    expect(w.calls.wrote).toEqual([]);
+    expect(w.calls.retries).toEqual(['note.md']);
+    expect(s.errorCount).toBe(0);
+    expect(s.downloadedCount).toBe(0);
+    expect(w.calls.history).toEqual([]);
+    // Only the stat signature is dropped; the baseline hash and remote id stay so the next sync sees a local edit.
+    expect(w.calls.setFile).toHaveLength(1);
+    expect(w.calls.setFile[0]).toMatchObject({ localHash: 'h', remoteId: 'old', localMtime: undefined, localSize: undefined });
+    expect(w.calls.drops).toEqual([]);
+  });
+
+  it('names the conflict path in the deferral log [SPEC:RQC-14]', async () => {
+    const { w } = await deferredCase('edited body', expectPresent(await hashOf(LOCAL_BODY)), 'conflict');
+    expect(w.calls.logs).toContain('conflict: deferred — "note.md" changed locally during the transfer → re-evaluated next sync');
+  });
+});
+
+describe('TransferService.writeRemoteRanged: other results', () => {
+  it('counts an unsupported result as a skip: no retry, no error, no state change', async () => {
+    const w = rangedWorld();
+    w.fetched.next = { kind: 'unsupported', reason: 'no-partial-response' };
+    const s = summary();
+    const outcome = await w.transfer.writeRemoteRanged(w.client, remote({ size: CEILING_BYTES + 5 }), 'rid', 'etag', s, EXPECT_OVERWRITE, 'download');
+    expect(outcome).toBe('skipped');
+    expect(s.ceilingSkippedPaths.has('note.md')).toBe(true);
+    expect(s.oversizeSkippedPaths.size).toBe(0);
+    expect(s.errorCount).toBe(0);
+    expect(w.calls.logs).toContain(`request-limit: skipped download (${CEILING_BYTES + 5}B > ${CEILING_MB}MB, no-partial-response) → note.md`);
+    expect(w.calls.retries).toEqual([]);
+    expect(w.calls.setFile).toEqual([]);
+    expect(w.calls.wrote).toEqual([]);
+    expect(w.calls.history).toEqual([]);
+    expect(w.staging.commit).not.toHaveBeenCalled();
+  });
+
+  it('reports the reason the transfer gave (weak-etag, unknown)', async () => {
+    for (const reason of ['weak-etag', 'unknown'] as const) {
+      const w = rangedWorld();
+      w.fetched.next = { kind: 'unsupported', reason };
+      const s = summary();
+      await w.transfer.writeRemoteRanged(w.client, remote({ size: 20 }), 'rid', 'etag', s, EXPECT_OVERWRITE, 'download');
+      expect(w.calls.logs).toContain(`request-limit: skipped download (20B > ${CEILING_MB}MB, ${reason}) → note.md`);
+    }
+  });
+
+  it('retries a remote that changed during the transfer, without an error or a state change', async () => {
+    const w = rangedWorld();
+    w.fetched.next = { kind: 'remote-changed' };
+    const s = summary();
+    const outcome = await w.transfer.writeRemoteRanged(w.client, remote(), 'rid', 'etag', s, EXPECT_OVERWRITE, 'download');
+    expect(outcome).toBe('remote-changed');
+    expect(w.calls.logs).toContain('range: remote changed during the transfer → retry next sync note.md');
+    expect(w.calls.retries).toEqual(['note.md']);
+    expect(s.errorCount).toBe(0);
+    expect(w.calls.setFile).toEqual([]);
+    expect(w.calls.history).toEqual([]);
+    expect(w.calls.wrote).toEqual([]);
+  });
+
+  it('records an integrity failure as an error and a retry, and never marks the file conflicted', async () => {
+    const w = rangedWorld({ base: { path: 'note.md', isConflicted: false } as FileState });
+    const failure = new RangedIntegrityError('checksum', 'note.md', 'expected abc, got def');
+    w.fetched.next = failure;
+    const s = summary();
+    const outcome = await w.transfer.writeRemoteRanged(w.client, remote(), 'rid', 'etag', s, EXPECT_OVERWRITE, 'download');
+    expect(outcome).toBe('failed');
+    expect(s.errorCount).toBe(1);
+    expect(s.errors[0]).toMatchObject({ path: 'note.md', message: failure.message });
+    expect(w.calls.retries).toEqual(['note.md']);
+    expect(w.calls.setFile).toEqual([]);
+    expect(w.calls.wrote).toEqual([]);
+    expect(w.staging.commit).not.toHaveBeenCalled();
+  });
+
+  it('rethrows a network error for the caller\'s existing retry, queuing nothing itself', async () => {
+    const w = rangedWorld();
+    const failure = new NetworkError(503, '', 'GET');
+    w.fetched.next = failure;
+    const s = summary();
+    await expect(
+      w.transfer.writeRemoteRanged(w.client, remote(), 'rid', 'etag', s, EXPECT_OVERWRITE, 'download'),
+    ).rejects.toBe(failure);
+    expect(s.errorCount).toBe(0);
+    expect(w.calls.retries).toEqual([]);
+    expect(w.calls.setFile).toEqual([]);
+  });
+});
+
+describe('TransferService.writeRemoteRanged: a failing commit', () => {
+  it('is recorded as an error and a retry in the conflict context, leaving the state untouched [SPEC:RQC-15]', async () => {
+    const w = rangedWorld({ localContent: null });
+    w.staging.commit.mockRejectedValue(new Error('write-back verification failed for note.md: expected 11 bytes, found none'));
+    const s = summary();
+    const outcome = await w.transfer.writeRemoteRanged(w.client, remote({ size: REMOTE_BODY.length }), 'rid', 'etag', s, EXPECT_ABSENT, 'conflict');
+    expect(outcome).toBe('failed');
+    expect(s.errorCount).toBe(1);
+    expect(s.errors[0].message).toContain('write-back verification failed');
+    expect(w.calls.retries).toEqual(['note.md']);
+    expect(w.calls.setFile).toEqual([]);
+    expect(s.downloadedCount).toBe(0);
+    expect(w.calls.history).toEqual(['error:note.md']);
+    // A failed commit owns its temp file (it may be the only copy once the target was removed): never discard it here.
+    expect(w.staging.discard).not.toHaveBeenCalled();
+  });
+
+  it('is thrown again in the download context, with nothing recorded [SPEC:RQC-15]', async () => {
+    const w = rangedWorld({ localContent: null });
+    const failure = new Error('write-back verification failed for note.md: expected 11 bytes, found none');
+    w.staging.commit.mockRejectedValue(failure);
+    const s = summary();
+    await expect(
+      w.transfer.writeRemoteRanged(w.client, remote({ size: REMOTE_BODY.length }), 'rid', 'etag', s, EXPECT_ABSENT, 'download'),
+    ).rejects.toBe(failure);
+    expect(s.errorCount).toBe(0);
+    expect(w.calls.retries).toEqual([]);
+    expect(w.calls.setFile).toEqual([]);
+    expect(s.downloadedCount).toBe(0);
+    expect(w.calls.history).toEqual([]);
+    expect(w.staging.discard).not.toHaveBeenCalled();
+  });
+});
+
+describe('TransferService.writeRemoteRanged: cleanup of an unexpected failure before the commit', () => {
+  it('discards the staging file when reading the local file throws, and rethrows', async () => {
+    const w = rangedWorld();
+    const failure = new Error('read failed');
+    // The local file has the remote size, so the identical-body test needs its bytes.
+    w.deps.localAdapter.readBinary = async () => { throw failure; };
+    await expect(
+      w.transfer.writeRemoteRanged(w.client, remote({ size: LOCAL_BODY.length }), 'rid', 'etag', summary(), EXPECT_OVERWRITE, 'download'),
+    ).rejects.toBe(failure);
+    expect(w.staging.discard).toHaveBeenCalledTimes(1);
+    expect(w.staging.commit).not.toHaveBeenCalled();
   });
 });
