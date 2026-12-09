@@ -15,13 +15,14 @@ const onGrid = (value: number, { min, max, step }: SliderLimit): boolean =>
 
 // Expected limits straight from docs/spec.md §15.1.1, kept literal so the test fails loudly if the
 // constant drifts: startup 0/10/1 (0 = off), syncInterval 0/60/4 (0 = manual only),
-// networkConcurrency 0/60/4 (0 = 1).
+// networkConcurrency 0/60/4 (0 = 1), maxFileSize and maxRequestSize 0/2048/16 (0 = unlimited).
 const EXPECTED: Record<string, SliderLimit> = {
   startupSyncDelay: { min: 0, max: 10, step: 1 },
   syncInterval: { min: 0, max: 60, step: 4 },
   networkTimeout: { min: 15, max: 120, step: 15 },
   networkConcurrency: { min: 0, max: 60, step: 4 },
   maxFileSize: { min: 0, max: 2048, step: 16 },
+  maxRequestSize: { min: 0, max: 2048, step: 16 },
 };
 
 describe('[SPEC:SLD-1] slider limits match the contract', () => {
@@ -31,9 +32,9 @@ describe('[SPEC:SLD-1] slider limits match the contract', () => {
     });
   }
 
-  it('exposes exactly the five target sliders (no extras)', () => {
+  it('exposes exactly the six target sliders (no extras)', () => {
     expect(Object.keys(SLIDER_LIMITS).sort()).toEqual(
-      ['maxFileSize', 'networkConcurrency', 'networkTimeout', 'startupSyncDelay', 'syncInterval'],
+      ['maxFileSize', 'maxRequestSize', 'networkConcurrency', 'networkTimeout', 'startupSyncDelay', 'syncInterval'],
     );
   });
 });
@@ -133,6 +134,7 @@ describe('[SPEC:SLD-6] the desktop mockup mirrors SLIDER_LIMITS', () => {
     ['Network timeout (seconds)', SLIDER_LIMITS.networkTimeout],
     ['Network concurrency', SLIDER_LIMITS.networkConcurrency],
     ['Maximum file size (MB)', SLIDER_LIMITS.maxFileSize],
+    ['Maximum request size (MB)', SLIDER_LIMITS.maxRequestSize],
   ];
 
   for (const [label, want] of ROWS) {
@@ -144,6 +146,41 @@ describe('[SPEC:SLD-6] the desktop mockup mirrors SLIDER_LIMITS', () => {
   it('the former "Sync on startup" toggle row is gone from the mockup (folded into the slider)', () => {
     expect(html.includes('<!-- Sync on startup -->')).toBe(false);
     expect(html.includes('>Sync on startup<')).toBe(false);
+  });
+});
+
+describe('[SPEC:RQC-2] the request size slider', () => {
+  it('maxRequestSize is 0/2048/16, the same grid as maxFileSize', () => {
+    expect(SLIDER_LIMITS.maxRequestSize).toEqual({ min: 0, max: 2048, step: 16 });
+    expect(SLIDER_LIMITS.maxRequestSize).toEqual(SLIDER_LIMITS.maxFileSize);
+  });
+
+  it('maxRequestSizeMB desktop default (0 = no limit) is on the grid', () => {
+    expect(onGrid(DEFAULT_SETTINGS.maxRequestSizeMB, SLIDER_LIMITS.maxRequestSize)).toBe(true);
+  });
+
+  it('mobile maxRequestSizeMB=20 is off the 0/2048/16 grid (kept as-is until the slider is moved)', () => {
+    expect(onGrid(20, SLIDER_LIMITS.maxRequestSize)).toBe(false);
+  });
+
+  const html = readFileSync(resolve(process.cwd(), 'specs/main/desktop/settings.html'), 'utf-8');
+
+  it('the mockup places the row directly after "Maximum file size (MB)"', () => {
+    const fileAt = html.indexOf('<!-- Maximum file size (MB) -->');
+    const requestAt = html.indexOf('<!-- Maximum request size (MB) -->');
+    expect(fileAt).toBeGreaterThanOrEqual(0);
+    expect(requestAt).toBeGreaterThan(fileAt);
+    // No other setting row (comment label) sits between the two rows.
+    expect(html.slice(fileAt + 1, requestAt).match(/<!-- /g)).toBeNull();
+    expect(html.indexOf('<!-- Maximum request size (MB) -->', requestAt + 1)).toBe(-1);
+  });
+
+  it('the mockup numeric input is 0..2048 in steps of 1, starting at 0', () => {
+    const block = html.slice(html.indexOf('<!-- Maximum request size (MB) -->'));
+    const tag = block.match(/<input type="number"[^>]*>/);
+    expect(tag).not.toBeNull();
+    expect((tag as RegExpMatchArray)[0]).toContain('min="0" max="2048" step="1" value="0"');
+    expect((tag as RegExpMatchArray)[0]).toContain('aria-label="Maximum request size (MB)"');
   });
 });
 

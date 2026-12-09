@@ -21,7 +21,8 @@ import {
   AppPasswordReader,
   CredentialsNotFoundError,
 } from '../types';
-import { IWebDAVClient } from './IWebDAVClient';
+import { IWebDAVClient, RangeResponse } from './IWebDAVClient';
+import { rangeRequestHeaders, toRangeResponse } from './rangeRequest';
 import { DavSyncSettings } from '../types';
 import { toRemotePath, hrefToRelative, encodeRemoteUrl, encodeServerUrl, ensureRemoteDir, mkcolStrict, prepareMissingParentRetry, isTransportFailure } from './remotePath';
 import { RemoteDirCache } from './RemoteDirCache';
@@ -387,6 +388,18 @@ export class NextcloudClient implements IWebDAVClient {
     if (res.status !== 200) throw new NetworkError(res.status, '', 'GET');
     // Return the bytes directly (no shared field) so concurrent downloads cannot race each other.
     return res.arrayBuffer;
+  }
+
+  // One block of a ranged download (docs/spec.md §9.4b). An HTTP status never throws here: the caller (the support probe or the
+  // ranged downloader) decides what a 200, 404, 412, 416 or 500 means. A rejection (no HTTP response) retries like any read-only GET.
+  async getRange(remotePath: string, start: number, endInclusive: number, etag: string): Promise<RangeResponse> {
+    const res = await this.reqReadonly({
+      url: this.remoteUrl(remotePath),
+      method: 'GET',
+      headers: rangeRequestHeaders(this.authHeader, start, endInclusive, etag),
+      throw: false,
+    });
+    return toRangeResponse(res);
   }
 
   // A PUT or DELETE just came back 423. Always throws: ServerLockedError naming the lock owner, or the plain NetworkError.

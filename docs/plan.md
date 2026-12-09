@@ -44,6 +44,10 @@ flowchart TD
 | Rename detection | `sync/RenameTracker.ts` |
 | `.obsidian` include/exclude (category opt-in) | `sync/ConfigSyncResolver.ts` |
 | Upload selection (Simple/Chunked) | `sync/upload/*` |
+| Download of a file over the request ceiling: per-connection range-support probe, block-by-block fetch into a staging file with integrity checks, and the final write | `sync/transfer/RangeSupport.ts`, `sync/transfer/RangedDownloader.ts`, `sync/transfer/TransferService.ts` (`writeRemoteRanged`) |
+| Range GET request headers and response mapping | `network/rangeRequest.ts` |
+| Incremental SHA-256 of a received body | `util/sha256Stream.ts` |
+| Crash marker around the processing of a file over the request ceiling | `sync/session/CrashGuard.ts` |
 | Local FS + Vault cache enumeration | `data/LocalAdapter.ts` |
 | Persisted per-file state and sync token | `data/StateDB.ts` |
 | Tuning constants | `util/limits.ts` |
@@ -102,6 +106,7 @@ flowchart TD
 - First-sync check: an empty sync token **and** an empty StateDB → `initialSync()`; anything else → `incrementalSync()`.
 - `finally` always persists state and flushes history. The failure of one file never stops the whole session.
   (Per-device logging is carried by the debug log lines of each `SyncEngine` operation. The structured sync log `SyncLogWriter` has been removed; see §12.)
+- **Arming the root-ETag short circuit** (the end of `SyncEngine.incrementalSync`, docs/spec.md §8a.5): the stored root ETag is cleared when the session ended unresolved, that is when any of `summary.conflictedCount`, `summary.errorCount`, a non-empty `retryQueue`, `summary.oversizeSkippedPaths`, `summary.ceilingSkippedPaths` or `summary.quarantinedPaths` is non-zero. The last three are the skips of docs/spec.md §9.4a, §9.4b and §9.4c: State lacks the skipped file or is stale for it while the remote did not change, so a listing rebuilt from State would hide it. A conflict kept because a file is over the request ceiling is counted in `conflictedCount` (§8), so it takes the same path. A sync that quarantined a file with the crash guard (§7.4) is therefore never treated as converged.
 
 ## §4. Change-detection strategy
 
@@ -166,6 +171,15 @@ flowchart TD
   recorded hash, or right after this device's own write.
 - In the initial plan, files larger than `MAX_HASH_SIZE = 20MB` are **not** hashed. They go straight to conflict
   resolution (a mobile OOM guard).
+- **A ranged download is hashed while it is received, and the written file is never read back.** Apart from the `readBinary → sha256()` path
+  above, the body of a ranged download is fed block by block into an incremental SHA-256 (`@noble/hashes`, wrapped in
+  `src/util/sha256Stream.ts`), so a large file never has to be held in memory again just to verify it. The Web Crypto API cannot do this:
+  `SubtleCrypto.digest` is one-shot and has no incremental update. `@noble/hashes` was chosen because it has no dependencies, is MIT-licensed,
+  documents its `create().update().digest()` interface and carries an independent third-party audit; the bundled code adds about 15 kB, and
+  hashing ran at about 155 MiB/s in Node (speed on a mobile WebView was not measured). Its 2.x line ships ESM only, which the esbuild bundle
+  accepts and the jest configuration has to transform. Rejected: `@noble/hashes` 1.x (an unmaintained line that no longer receives fixes),
+  `hash-wasm` (needs WebAssembly, whose loading is reported to be refused in Obsidian mobile and under a CSP), `js-sha256` (no audit, and it
+  writes to the global object on load), `node:crypto` (not available on mobile) and a hand-written SHA-256 (unaudited cryptography).
 
 ## §7. Per-file decision (four quadrants)
 
@@ -235,6 +249,21 @@ The `SyncEngine` methods below delegate to extracted services (see §17); the be
   local file is not written**: the state is recorded as converged from the stat taken before that read (`withPreReadSignature`), and there is
   no write (the mtime stays, so no vault event fires), no history entry and no download count. **A local file that no longer matches
   `expected` is not written either** (the local-expectation re-check below).
+- **Ranged download** (`TransferService.writeRemoteRanged`, docs/spec.md §9.4b) — `downloadFile` calls it right after the size-limit guard when `exceedsRequestCeiling(remote.size, maxRequestSizeMB())`; the ceiling is read through the `maxRequestSizeMB` accessor at every decision and never cached. `RangedDownloader.fetchToStaging` returns `staged` (a `StagingWriter` holding the complete temporary file, plus the streamed SHA-256), `unsupported` (with a reason) or `remote-changed`, and `writeRemoteRanged` returns a `RangedWriteOutcome` (`written`, `identical`, `deferred`, `skipped`, `remote-changed`, `failed`). The body is fetched in blocks of `rangeBlockBytes(ceiling)` with `Range`, `If-Match` on the strong ETag and `Accept-Encoding: identity`; each block is hashed (`createSha256Stream`) and appended to the temporary file through `LocalAdapter.beginStaging`, so one block and the hash state are the only body bytes in memory, and the written file is never read back. The outcomes:
+
+  | Fetch result | Handling |
+  |---|---|
+  | `unsupported` | `SyncJournal.recordCeilingSkip`; not retried, local file and state unchanged |
+  | `remote-changed` | Logged, `queueRetry`; not an error |
+  | `RangedIntegrityError` (`length` or `checksum`) | `recordError` and `queueRetry`; not marked conflicted, state unchanged. Any other exception (a `NetworkError`) propagates to the engine's retry path |
+  | `staged`, local file identical by SHA-256 | Staging discarded, state converged from the stat taken before the read (`withPreReadSignature`), no write |
+  | `staged`, local file changed meanwhile | Staging discarded, `deferChangedDuringTransfer` (the re-check below, with the streamed hash in place of a body hash) |
+  | `staged` otherwise | `StagingWriter.commit(size)` (remove the target, rename, size check), then count, history, `withLocalSignature`, `MergeBaseRecorder.drop` (no merge base for a body that never sat in memory) and `CreationTimeAligner.align` |
+
+  The `'conflict'` context (prefer-remote, §8) differs in two ways: the history entry is `remote-wins`, and a failed commit is recorded and queued instead of thrown. `commit` replaces the file by remove and rename even when it is open in a leaf, because `Vault.modifyBinary` needs the whole body in memory (the exception of docs/spec.md §9.5). Mirror from remote and the restore of a remote edit over a local deletion reach this path through `downloadFile`, so they need no branch of their own.
+- **Range support probe** (`RangeSupportProbe`, `src/sync/transfer/RangeSupport.ts`) — `SyncEngine` owns one probe and one `RangedDownloader`, shared by `TransferService`, `ResolutionService` and `VersionService`. The verdict (`supported` or `unsupported`, per client in a `WeakMap`) is forgotten by `reset()` at the start of every full sync (`SyncEngine.beginRangeSession`, called by the initial and the incremental sync with the freshly fetched listing), and `unknown` is never stored. The candidates are `SyncEngine.rangeProbeListing` merged by path with `StateDB.getAllFiles()`. **`rangeProbeListing` is replaced at the start of both full syncs and in `SyncEngine.applyRemoteMirror`, which sets it to `plan.remoteFiles` (the latest listing) and keeps any cached verdict, because only the start of a full sync forgets one.** At most `RANGE_PROBE_MAX_CANDIDATES` files from 2 bytes up to the ceiling are tried, smallest first, each re-stated with `statFile` just before `Range: bytes=0-1` (sabre/dav treats `bytes=0-0` as the whole range). A file without a strong ETag is skipped on its own (`weak-etag`) without touching the verdict. The verdict table is in docs/spec.md §9.4b and is not repeated here. The test is `rangedTransferEngine.test.ts` (the Mirror case under `RQC-21` and `RQC-5`).
+- **Single-file operations over the ceiling** (docs/spec.md §9.4b `RQC-19`, `RQC-20`) — none is counted or followed by a count notice. `ResolutionService.compareWithRemote` fetches no body and returns the metadata-only result with a notice. `pullRemoteToLocal` (and the forced resolution to the remote) writes through `RangedDownloader.fetchToStaging` and throws a user-facing `Error` when the server cannot be ranged or the file changed. `pushLocalToRemote` and `applyCleanSide` throw when the upload outcome is `'ceiling-unsupported'`. `VersionService.restoreVersion` restores on the server, then, only when the ceiling is above 0, stats the restored file once with `statFile`: over the ceiling it writes in ranges and records the streamed SHA-256 as both `localHash` and `remoteId` (errors worded like a manual pull); at or under the ceiling it downloads as before; **when `statFile` returns null the size is unknown, so nothing is fetched whole: it throws `Cannot restore: the restored file is not on the server: <path>` and leaves the local file and the state unchanged**. With the ceiling at 0 there is no stat and the restore is unchanged. `PluginSyncCoordinator.readRemoteManifest` and `collectCommunityPluginCandidates` do not fetch a `manifest.json` over the ceiling (the latter stats it first when the ceiling is above 0).
+- **Crash guard** (`src/sync/session/CrashGuard.ts`, docs/spec.md §9.4c) — `crashEntryFor(path, remote, localStat, ceilingMB)` builds the marker entry and returns `null` when neither side is over the ceiling, so files at or under it are never guarded. `CrashGuard.guarded(entry, onQuarantined, fn)` runs `fn` under a queue (one over-ceiling file at a time; a nested guard on the same path passes through) and persists `{ version, inFlight, crashes }` to `<pluginDir>/crash-guard-<deviceId>.json` before and after it; `StateDB` is not used because its saves are debounced and the marker must be on disk before the work starts. `load()` at plugin start counts a leftover `inFlight` as a crash and removes its staging file (`LocalAdapter.removeTmp(tmpPathFor(path))`); `CRASH_QUARANTINE_COUNT` crashes of the same path and version make `isQuarantined` true, and `guarded` calls `onQuarantined` (`SyncJournal.recordQuarantineSkip`) instead of `fn`. The sites are `SyncEngine.processRemoteFile` (only when the file is new or changed), the upload branch of `processLocalModifications`, the rename-detection read, `DeletionService` (a locally missing file whose remote copy still exists), the initial-sync upload and download batches and its conflicts in `executePlan`, and `WatchOperations.uploadAsNewGuarded` (the single-file sync after an edit: a file that exists on the remote goes through `processRemoteFile`, a file that does not is read, hashed and uploaded under the guard). `SyncEngine.resetVaultIndex` clears the records (`CrashGuard.reset`, or `CrashGuard.resetFile` when there is no engine). A persistence failure is logged and never reaches the sync.
 - **Local signature invariant** (docs/spec.md §5.3b; `src/data/localSignature.ts`) — the `localMtime` / `localSize` recorded next to a
   `localHash` come from a stat taken **before** the read that produced that hash. Three helpers carry the rule:
 
@@ -357,8 +386,8 @@ Action execution on the `SyncEngine` side (implemented in `ConflictApplier`):
 | Action | Method | Effect |
 |---|---|---|
 | `write` | `resolveByWrite()` | Takes one merge time (`Date.now()`), writes the merged / marker content to local with it as the mtime, and **pushes the merge result to the server** with the same time as `X-OC-MTime` to converge; the state mtime is the same value. History is `merged` (clean) / `conflicted` (markers) |
-| `prefer-local` | `resolveByPreferLocal()` | Overwrites the remote with local. If the upload fails, the conflict is kept and a retry is queued |
-| `prefer-remote` | `resolveByPreferRemote()` | Overwrites local with the remote bytes, written with the remote mtime |
+| `prefer-local` | `resolveByPreferLocal()` | Overwrites the remote with local. If the upload fails, the conflict is kept and a retry is queued. A `'ceiling-unsupported'` outcome is a ceiling skip instead, with no retry |
+| `prefer-remote` | `resolveByPreferRemote()` | Overwrites local with the remote bytes, written with the remote mtime. A remote over the request ceiling is written through `TransferService.writeRemoteRanged(..., 'conflict')` (§7.4) |
 | `safe-hold` | inline | Non-text × merge. Touches neither side and sets `isConflicted=true` (no markers, zero corruption; FR-005a). No error is counted and no retry is made |
 | `no-op` | inline | A tie (equal size/mtime). Touches neither side; not conflicted and not an error (FR-009). StateDB is unchanged, so it is re-evaluated next time |
 
@@ -373,6 +402,12 @@ MergeEngine circuit breakers: (1) the conflict-region count exceeds `maxConflict
    no conflict-encounter count. A body fetched for this comparison is **reused** by the later merge branch instead of being downloaded again.
 3. **Conflict-encounter count** — only a real conflict is counted.
 4. **Decision** — `ConflictResolver.decide()` and the action execution below.
+
+**Request ceiling in `ConflictApplier.handleConflict()`** (docs/spec.md §9.4b `RQC-17`). The `maxFileSizeMB` branch stays first. Right after `localStatBefore` is read, `overCeiling` is true when the remote size or the local size exceeds `maxRequestSizeMB()`.
+
+- **Identity check**: `convergeIfIdentical()` fetches no body for a byte comparison when the remote is over the ceiling; the server checksum still decides, and without one the sides count as not identical.
+- **Merge or markdown decision with `overCeiling`**: a merge needs both whole bodies, so the local content is kept, `isConflicted` is set on the baseline, the merge base is dropped and the log line `conflict: over the request size limit, merge needs the whole body → kept local as conflicted <path>` is written. No retry is queued and no ceiling skip is recorded. **`summary.conflictedCount` is incremented and a `conflicted` history entry is written, as for `safe-hold`.** That count is what keeps the root-ETag short circuit unarmed at the end of the session (§3): without it the next sync would rebuild the remote from State, read the divergence as a local-only change and upload the kept local copy over the other device's edit.
+- **Other strategies**: a remote win is `writeRemoteRanged` in the `'conflict'` context (`written` and `identical` are `applied`, any other outcome is `deferred`: `onConflictEncountered` is not called and the next sync decides again). A local win and the upload of a merged body go through the upload strategies (§10), where `'ceiling-unsupported'` is a ceiling skip.
 
 Markdown assembly goes through `splitMarkdown()` / `joinMarkdown()` in `MergeEngine`. `splitMarkdown()` returns the raw frontmatter block
 (everything up to `contentStart`, both fences and the closing fence's line terminator included), the inner frontmatter text, `lead` (the
@@ -407,6 +442,7 @@ its write-time mtime and code writes are recorded for the restart notice.
 | `FIXED.maxConflictRegions` | Merge circuit breaker (fixed at 0 = unlimited; never fires) |
 | `FIXED.chunkedUploadEnabled` | Chunked or Simple (fixed on; chunked upload needs a Nextcloud account DAV area, so public shares use Simple) |
 | `chunkThresholdMB(isMobile)` / `maxFileSizeMB` | Chunk threshold (fixed: 50 desktop / 20 mobile) / forced-skip ceiling |
+| `maxRequestSizeMB` | Largest body of one HTTP request or response (0 = none; the first-run default is 0 on desktop and 20 on mobile). A file over it is downloaded in range blocks (§7.4) and uploaded as chunks (§10); a file over `maxFileSizeMB` never reaches this rule. It is read through an accessor at every decision and never cached, and its slider is bounded by `SLIDER_LIMITS.maxRequestSize` |
 | `FIXED.fileLockingEnabled` | Fixed off (no LOCK/UNLOCK is issued; If-Match is the lost-update defence) |
 | `networkConcurrency` | Cap on parallel workers (§11) |
 | `syncConfigFolder` + `configSync.*` | Which `.obsidian` categories are in scope |
@@ -427,20 +463,22 @@ flowchart TD
   P -- no  --> Si["SimpleUploadStrategy"]
   Ch --> D{"size vs settings"}
   D -- "> maxFileSizeMB" --> Skip["skip (recorded in the session tally)"]
+  D -- "> maxRequestSizeMB" --> CC["chunked, chunk = min(10 MiB, ceiling), never a single PUT\n(chunked upload unavailable: 'ceiling-unsupported')"]
   D -- "> chunkThresholdMB(isMobile) = 50/20" --> CU["chunked: MKCOL → PUT chunks (10MB) → MOVE .file assemble → PROPFIND checksum verify"]
   D -- else --> PUT["single PUT"]
-  Si --> PUT2["single PUT (size ceiling check; skip if exceeded)"]
+  Si --> PUT2["single PUT (> maxFileSizeMB: skip; > maxRequestSizeMB: 'ceiling-unsupported')"]
 ```
 
 - **Size ceiling** (`UploadConfig.maxFileSizeMB()`): both strategies read the limit through a function on every upload, so a changed
   setting applies at once, and return `'skipped'` without any notice. The caller records the skip (`SyncJournal.recordOversizeSkip`);
   after a manual sync `OversizeSkipNotifier.sessionFinished` turns the tally into one notice (docs/spec.md §9.4a).
 
+- **Request ceiling** (`UploadConfig.maxRequestSizeMB()`, read on every upload like `maxFileSizeMB`; docs/spec.md §9.4b `RQC-18`): `ChunkedUploadStrategy.upload` judges `maxFileSizeMB` first (`'skipped'`) and then `exceedsRequestCeiling(byteLength, maxRequestSizeMB())`. **Over the ceiling the body is always sent through `NextcloudClient.uploadChunked` with chunks of `chunkedUploadChunkBytes` = `min(10 MiB, ceiling)`, even when it is below `uploadChunkThresholdMB`, and a failed chunk is rethrown and never retried as one PUT, which the ceiling forbids.** Only a `FeatureUnsupportedError` (a public link share, plain WebDAV) returns `'ceiling-unsupported'`; `SimpleUploadStrategy` returns it for every body over the ceiling. `UploadOutcome` is `'uploaded' | 'skipped' | 'ceiling-unsupported'`, and every caller that handled `'skipped'` handles the new outcome next to it: `TransferService.uploadFile`, the initial-sync upload batch of `SyncEngine.executePlan`, `ConflictApplier.resolveByWrite` and `resolveByPreferLocal` call `SyncJournal.recordCeilingSkip` (reason `chunked-upload-unavailable`) and queue no retry, leaving state, history and merge base unchanged, while `ResolutionService.pushLocalToRemote` and `applyCleanSide` throw an `Error` (single-file operations are not counted). A body at or under the ceiling takes the paths below unchanged.
 - **Single PUT** (`NextcloudClient.uploadFile`): `OC-Checksum` + `X-OC-MTime` + an optional `If-Match`
   (optimistic concurrency control → 412 ⇒ conflict). Directory creation is reactive: PUT first, and on `409` the parent is
   MKCOLed and the PUT is retried once (a `createdDirs` cache avoids repeated MKCOL).
-- **Chunked** (`NextcloudClient.uploadChunked`): `CHUNK_SIZE_BYTES = 10MB`, assembled with `MOVE .file`, checksum verified after
-  assembly, and on failure it falls back to a single PUT.
+- **Chunked** (`NextcloudClient.uploadChunked`): `CHUNK_SIZE_BYTES = 10MB` (the chunk size of a body over the request ceiling is `chunkedUploadChunkBytes`, see the Request ceiling item), assembled with `MOVE .file`, checksum verified after
+  assembly. For a body at or under the request ceiling a `NetworkError` falls back to a single PUT; a body over the ceiling never does.
 - **Creation time on upload**: `uploadFile` adds `X-OC-CTime` (Unix seconds) beside `X-OC-MTime` when `opts.ctime` is a valid value (`isValidCreationMs`);
   an invalid value is not sent. The assembling `MOVE .file` of `uploadChunked` carries the same `X-OC-MTime` / `X-OC-CTime` headers. Whatever the
   server does not acknowledge with `accepted` in the response header is completed afterwards by `completeAssembledTimes`, a best-effort PROPPATCH
@@ -470,6 +508,7 @@ flowchart LR
   file is clamped to occupy the budget alone (deadlock avoidance).
 - **Per-directory serialisation** prevents simultaneous writes into the same folder (a Nextcloud directory lock returns
   423).
+- **Ranged downloads in the byte budget**: `SyncEngine.downloadPlanned` (the batch that downloads files the local vault does not have) counts a file over the request ceiling as `rangeBlockBytes(ceiling)`, one block, instead of its size, because a ranged download holds one block at a time (docs/spec.md §9.4b `RQC-23`). Every other batch (uploads, conflicts, modified files) keeps counting the whole file size, because the local body is still read in full there. Files over the ceiling are also processed one at a time by the crash guard (§7.4), while files at or under it stay parallel.
 
 ## §12. State (StateDB)
 
@@ -495,6 +534,7 @@ remoteFileId, isConflicted, localMtime?, localSize?, remoteMtime? }`.
   scan is a real one instead of a short-circuit, and then stores the new value. `StateDB.getSyncScopeFingerprint()` / `setSyncScopeFingerprint()`
   mark the state dirty like `setRemoteRootEtag`, and `resetVaultIndex` clears the field with the root ETag. The root ETag is also cleared at the end of a
   session when any listed plugin was ignored or a restart is still pending, because those states change without any remote change.
+- **`crash-guard-<deviceId>.json`** is a second per-device state file in the plugin folder, outside the sync scope and separate from `StateDB` (§7.4): `{ version: 1, inFlight: CrashEntry | null, crashes: [{ path, direction, version, count }] }`, one record per path, written through a serialised queue (`adapter.write`) and read tolerantly (a missing, unreadable or malformed file starts empty). The entry `version` joins the remote ETag and the local size and mtime.
 - **`ctimeLocalAttempt` / `ctimeRemoteAttempt`** (`FileState`, optional) hold the target creation time, in Unix seconds, of the last local fix the
   platform did not apply and of the last server update the server rejected (docs/spec.md §9.7). `CreationTimeAligner` records one only on an
   `ineffective` / `rejected` / failed attempt, and a planned fix to the same target is then skipped. It removes the field when a fix to the
@@ -511,6 +551,10 @@ remoteFileId, isConflicted, localMtime?, localSize?, remoteMtime? }`.
 | `ConflictError` (MOVE 412) | The rename target already exists → swallowed (log only) |
 | `FileLockedError` (423) | Lock retry (bounded) → retry queue |
 | A local file that changed while its remote body was in flight | Not an error. `deferChangedDuringTransfer` writes nothing, drops the stat signature and adds the path to `retryQueue`; no error, history entry, summary count or notice (§7.4) |
+| `RangedIntegrityError` (`length` or `checksum`) | Thrown by `RangedDownloader`, caught in `TransferService.writeRemoteRanged`: recorded as a per-file error and queued for retry. Nothing is written, the path is not marked conflicted, the state is unchanged and the client's range verdict is not changed (§7.4) |
+| A remote file that changed during a ranged transfer (412 with a new or missing ETag, 404, 416, or a different `Content-Range` total) | Not an error. The staging file is discarded, the path is queued for retry and the next sync converges (§7.4) |
+| A file over the request ceiling that cannot be transferred in parts (server answers 200, re-encodes, a wrong `Content-Range`, a failing `If-Match`, a weak ETag, or no chunked upload) | Not an error and not retried: `SyncJournal.recordCeilingSkip`, local file and state unchanged. It converges at the next full sync once the server can be ranged or the ceiling is raised (§7.4, §10) |
+| A file the crash guard left out | Not an error: `SyncJournal.recordQuarantineSkip`; the stored root ETag is cleared so the next sync lists the remote for real (§3) |
 | `SyncTokenExpiredError` (410) | Fall back to a full PROPFIND |
 | `FeatureUnsupportedError` | Graceful degradation (for example, versions on plain WebDAV) |
 | `CertTrustError` (untrusted server certificate) | Thrown at the request boundary in place of the runtime's rejection; message `<original> — <guidance>`. Extends `Error`, not `NetworkError`, so it is handled exactly like the plain rejection it replaces (no retry-queue change) |
@@ -530,7 +574,8 @@ Cancellation has two phases: `requestStop()` sets `cancelled` (queued workers be
 | **Local hashing** | CPU + reading every file | Stat-signature fast path (`isLocallyUnchanged`), the initial plan's `MAX_HASH_SIZE` skip | The `SIGNATURE_SAFETY_WINDOW_MS` guard re-hashes right after a write; frequent edits re-hash |
 | **Full PROPFIND scan** | XML for the whole tree, O(N) | Incremental token preferred, `PARSE_YIELD_EVERY` keeps the UI responsive | Every token expiry (410) falls back to a full scan; plain WebDAV is always full + recursive Depth:1 |
 | **Per-file round trips** | upload PUT(+MKCOL), download GET, conflict GET+PUT, lock LOCK/UNLOCK, chunked MKCOL+N·PUT+MOVE+PROPFIND | Count + byte concurrency caps | Many small files ⇒ many round trips (bulk batching is not active; §10) |
-| **In-flight memory** | `requestUrl` buffers the whole body | `ByteSemaphore` (100MB/30MB) | Large files serialise; a huge file blocks others while in flight |
+| **In-flight memory** | `requestUrl` buffers the whole body | `ByteSemaphore` (100MB/30MB); a file over `maxRequestSizeMB` is fetched in range blocks (one block plus the hash state in memory) and uploaded as chunks | Large files serialise; a huge file blocks others while in flight. A ranged download of a new file counts one block in the budget, but an upload still reads the whole local body |
+| **Ranged download** | `ceil(size / block)` sequential GETs per file (1 MiB blocks), plus at most `RANGE_PROBE_MAX_CANDIDATES` probe requests per full sync, and only when a file is over the ceiling | Files over the ceiling run one at a time (`CrashGuard`); the probe verdict is cached per connection | A slow link makes a large file take many round trips; the block size is fixed (§15) |
 | **Checksum completion** | Extra server calls on the first sync | Best-effort with a concurrency cap | A server without `recalcChecksum` ⇒ every file goes through conflict resolution |
 | **Absence-delete re-check** | One PROPFIND per candidate (full scan) | `max(20, 20% of tracked)` circuit breaker | A mass delete is skipped by the breaker |
 | **StateDB save** | JSON write of the whole map | Debounce + atomic + mutex | A huge vault serialises a large payload on every flush |
@@ -543,11 +588,15 @@ Cancellation has two phases: `requestStop()` sets `cancelled` (queued workers be
 | `SIGNATURE_SAFETY_WINDOW_MS` | 2000 ms | Freshness guard for the stat signature |
 | `MAX_INFLIGHT_BYTES_DESKTOP` / `_MOBILE` | 100 MB / 30 MB | `ByteSemaphore` budget |
 | `CHUNK_SIZE_BYTES` | 10 MB | Chunk size for chunked upload (**a private constant in `src/sync/upload/ChunkedUploadStrategy.ts`, not in `limits.ts`**) |
+| `RANGE_BLOCK_MAX_BYTES` | 1 MiB | Largest range block of a ranged download; `rangeBlockBytes(ceilingMB)` is `max(2, min(1 MiB, ceiling))`, at least 2 bytes because sabre/dav answers a 1-byte range whole |
+| `CEILING_CHUNK_MAX_BYTES` | 10 MiB | Largest chunk of an upload sent because of the request ceiling; `chunkedUploadChunkBytes(ceilingMB)` is `max(1, min(10 MiB, ceiling))` |
+| `RANGE_PROBE_MAX_CANDIDATES` | 3 | Files the range probe may try per verdict (`src/sync/transfer/RangeSupport.ts`) |
+| `CRASH_QUARANTINE_COUNT` | 2 | Stops on the same version of a file after which it is left out (`src/sync/session/CrashGuard.ts`) |
 | `PARSE_YIELD_EVERY` | 100 | Event-loop yield during XML parsing |
 | Bulk thresholds | none | The former bulk-upload size thresholds no longer exist; only the `hasBulkUpload` capability detection remains (§10) |
 | Default concurrency | RAM-linked 16/8/4; 3 when RAM is unknown | Initial default of `networkConcurrency` |
 
-Two more constants live in the same file: `FORCE_FULL_SCAN_EVERY = 20` (after that many consecutive root-ETag short-circuited full scans, a real full scan is forced) and `MASS_DELETE_MIN = 20` / `MASS_DELETE_FRACTION = 0.2` (floor and fraction of the tracked set used by `massDeleteLimit()`).
+`limits.ts` also holds the pure decisions `exceedsRequestCeiling` (the same comparison as `isOverFileSizeLimit`; 0 or less means no ceiling) and `isStrongEtag` (a non-empty ETag without a leading `W/`). Two more constants live in the same file: `FORCE_FULL_SCAN_EVERY = 20` (after that many consecutive root-ETag short-circuited full scans, a real full scan is forced) and `MASS_DELETE_MIN = 20` / `MASS_DELETE_FRACTION = 0.2` (floor and fraction of the tracked set used by `massDeleteLimit()`).
 
 ## §16. Directory sync
 
@@ -633,17 +682,22 @@ separate modules. `SyncEngine.ts` keeps orchestration and the per-file decision;
 | `src/sync/policy/index.ts` | `isSystemExcluded` / `isLocallyUnchanged` / `withinSafetyWindow` / `isTextEligible` / `parentDir` / `isDotName` | **Pure functions only** (no classes) |
 | `src/sync/scan/LocalScanner.ts` | `scanLocalFiles` / `collectLocalStats` (dot-path completion inside) | Class (dependency injection) |
 | `src/sync/scan/RemoteListingSource.ts` | `obtainFullScanListing` (root-ETag short-circuit) / `rebuildRemote*FromState` / `resolveRemoteChecksums` | Class |
-| `src/sync/session/SyncJournal.ts` | Summary creation, history recording, error recording, log output of session errors, the over-the-size-limit skip tally (`recordOversizeSkip`) | Class (**owns the run start time**) |
-| `src/sync/session/OversizeSkipNotifier.ts` | `sessionFinished`: the one skip-count notice after a manual session (nothing for an automatic one), and its text | Class (dependency injection; never throws) |
-| `src/sync/session/MergeBaseRecorder.ts` | Decision on whether a merge base may be recorded (made before a byte body is decoded), and the save request | Class |
+| `src/sync/session/SyncJournal.ts` | Summary creation, history recording, error recording, log output of session errors, the three skip tallies (`recordOversizeSkip`, `recordCeilingSkip`, `recordQuarantineSkip`) | Class (**owns the run start time**) |
+| `src/sync/session/OversizeSkipNotifier.ts` | `sessionFinished`: after a manual session, one notice per non-empty tally (size limit, then request ceiling, then crash guard; nothing for an automatic one), and their texts | Class (dependency injection; never throws) |
+| `src/sync/session/MergeBaseRecorder.ts` | Decision on whether a merge base may be recorded (made before a byte body is decoded; none for a body over the request ceiling, and recording one drops an existing base), and the save request | Class |
+| `src/sync/session/CrashGuard.ts` | The in-flight marker, the crash records, `guarded` / `run` / `load` / `reset` (§7.4) | Class (**owns the marker, the records and the run queue**) |
 | `src/data/localSignature.ts` | The `LocalSignature` type and the three ways a record gets its stat signature: `withPreReadSignature` (a stat taken before the read), `withLocalSignature` (a stat right after this device's own write), `withoutLocalSignature` (drop it) (§7.4) | Free functions (the first and last are pure) |
-| `src/sync/transfer/TransferService.ts` | Single `uploadFile` / `downloadFile`, locking, size guard (records the skip, shows no notice), the local-expectation re-check before a write | Class (**owns the held locks**) |
+| `src/sync/transfer/TransferService.ts` | Single `uploadFile` / `downloadFile`, locking, size guard (records the skip, shows no notice), the local-expectation re-check before a write, and `writeRemoteRanged` for a file over the request ceiling | Class (**owns the held locks**) |
+| `src/sync/transfer/RangeSupport.ts` | `RangeSupportProbe`: the per-connection range-support verdict (§7.4) | Class (**owns the verdicts**) |
+| `src/sync/transfer/RangedDownloader.ts` | `fetchToStaging` (blocks into a staging file, streamed SHA-256, length and checksum checks) and `RangedIntegrityError` | Class (holds the probe and the adapter; no state of its own) |
+| `src/network/rangeRequest.ts` | `rangeRequestHeaders`, `toRangeResponse`, `headerValue` | Free functions |
+| `src/util/sha256Stream.ts` | `createSha256Stream` on `@noble/hashes` (§6) | Function |
 | `src/sync/transfer/localExpectation.ts` | `LocalExpectation` (`absent` / `present(hash)` / `overwrite`), its constructors, the re-check `localStillAsDecided`, and `deferChangedDuringTransfer` (log, drop the signature, queue a retry) (§7.4) | Pure functions plus one small side-effecting deferral; holds no state |
-| `src/sync/versions/VersionService.ts` | Nextcloud version listing and restore | Class |
+| `src/sync/versions/VersionService.ts` | Nextcloud version listing and restore (a restored file over the request ceiling is written in ranges; §7.4) | Class |
 | `src/sync/deletion/DeletionService.ts` | Deletion propagation (local→remote / remote→local), proven deletion of files absent from the listing | Class |
 | `src/sync/deletion/subtreeTracking.ts` | Dropping the tracking under a trashed folder from all three stores at once | Pure function |
-| `src/sync/resolution/ResolutionService.ts` | Compare with remote, forced resolution (push/pull), clean-side snapshot | Class |
-| `src/sync/conflict/ConflictApplier.ts` | **Execution** of `ConflictResolver` decisions (write / prefer-local / prefer-remote), with the local-expectation re-check before a write or prefer-remote | Class |
+| `src/sync/resolution/ResolutionService.ts` | Compare with remote, forced resolution (push/pull), clean-side snapshot; the request-ceiling rules of §7.4 | Class |
+| `src/sync/conflict/ConflictApplier.ts` | **Execution** of `ConflictResolver` decisions (write / prefer-local / prefer-remote), with the local-expectation re-check before a write or prefer-remote and the request-ceiling rules of §8 | Class |
 | `src/sync/directory/DirectoryReconciler.ts` | Directory 3-way reconciliation, the mass-delete breaker, and its resolution | Class |
 | `src/sync/watch/WatchOperations.ts` | Single-file / single-folder operations driven by watch | Class (**owns the in-flight and pending sets**) |
 | `src/sync/identity/contentIdentity.ts` | Proof that local and remote content are identical, and the converged baseline | Functions |
@@ -661,7 +715,7 @@ separate modules. `SyncEngine.ts` keeps orchestration and the per-file decision;
   replacement done by `ensureClient` (holding one would grab a stale client).
 - **Values that change during the engine's lifetime are passed through accessors.** The two times of `isLocallyUnchanged` (`Date.now()` /
   `getLastSyncTime()`), `isNextcloud` (the capability arrives after connect), `networkConcurrency` /
-  `maxFileSizeMB` / `autoMergeFileTypes` (settings), and `isCancelled`. This includes `UploadConfig.maxFileSizeMB`, which the
+  `maxFileSizeMB` / `maxRequestSizeMB` / `autoMergeFileTypes` (settings), and `isCancelled`. This includes `UploadConfig.maxFileSizeMB` and `UploadConfig.maxRequestSizeMB`, which the
   upload strategies call on every upload instead of keeping the value read when the client connected.
   For the times, **lazy evaluation is itself the specification**: passing a value would touch the state DB for every file
   even on the most frequent early return.
@@ -690,6 +744,10 @@ graph TD
   Mirror --> Deletion
   Conflict --> Transfer
   Transfer --> Expect[transfer/localExpectation]
+  Transfer --> Ranged[transfer/RangedDownloader]
+  Resolution --> Ranged
+  Versions[versions/VersionService] --> Ranged
+  Ranged --> Probe[transfer/RangeSupport]
   Conflict --> Expect
   Conflict --> Resolution[resolution/ResolutionService]
   Watch --> Transfer
@@ -880,14 +938,14 @@ The creation time (docs/spec.md §9.7) follows the same decision/execution split
 ```
 UI:       SettingTab / StatusBar(+NoticeStatusBar) / SyncStatusModal / VersionHistoryModal / ConflictResolver UI
 Sync:     SyncEngine (capability detection, 3-point comparison, state decision, queue, session lifetime) / RenameTracker / ConflictResolver
-          sync/policy/ (pure decisions) / sync/session/ (history, errors, merge base)
-          sync/scan/ (LocalScanner / RemoteListingSource) / sync/transfer/ (TransferService)
+          sync/policy/ (pure decisions) / sync/session/ (history, errors, merge base, skip tallies, crash guard)
+          sync/scan/ (LocalScanner / RemoteListingSource) / sync/transfer/ (TransferService, RangeSupport, RangedDownloader)
           sync/conflict/ (ConflictApplier) / sync/resolution/ (Compare, forced resolution, clean-side)
           sync/deletion/ / sync/directory/ / sync/watch/ / sync/versions/ / sync/mirror/
           merge/ (MergeEngine, ReconcileTextStrategy, Diff3Strategy)
 Network:  WebDAVFactory (clients take an AppPasswordReader and read the app password on every request) / NextcloudClient (extended PROPFIND, sync-token, OCS, chunk, lock, versions) / StandardWebDAVClient / serverUrl (parseServerUrl: probe root and public-share detection)
-          network/dav/ (pure functions that read PROPFIND responses)
-Data:     LocalAdapter (atomic, IgnoreList) / StateDB (per device, atomic, recovery) / MergeBaseStore (per device, 3-way base) / SyncHistoryStore
+          network/dav/ (pure functions that read PROPFIND responses) / network/rangeRequest.ts (range GET headers and response mapping)
+Data:     LocalAdapter (atomic, staging writer for ranged downloads, IgnoreList) / StateDB (per device, atomic, recovery) / MergeBaseStore (per device, 3-way base) / SyncHistoryStore
 Core:     main.ts (initialisation, DI, lifecycle, command registration)
 ```
 

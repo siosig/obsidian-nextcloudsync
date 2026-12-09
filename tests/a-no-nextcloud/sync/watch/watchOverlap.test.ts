@@ -13,6 +13,7 @@ import { TransferService } from '../../../../src/sync/transfer/TransferService';
 import { DeletionService } from '../../../../src/sync/deletion/DeletionService';
 import { ResolutionService } from '../../../../src/sync/resolution/ResolutionService';
 import { RenameTracker } from '../../../../src/sync/RenameTracker';
+import { createMemoryCrashGuard } from '../../../../src/sync/session/CrashGuard';
 import { FileState, RemoteFileInfo, SyncSessionSummary } from '../../../../src/types';
 import { IWebDAVClient } from '../../../../src/network/IWebDAVClient';
 import { IUploadStrategy } from '../../../../src/sync/upload/IUploadStrategy';
@@ -77,6 +78,8 @@ function buildRacy() {
       applyLocalDeletion: async () => { events.push('delete'); },
     } as unknown as DeletionService,
     resolution: { dropCleanSnapshot: () => undefined } as unknown as ResolutionService,
+    crashGuard: createMemoryCrashGuard(),
+    maxRequestSizeMB: () => 0,
     isSystemExcluded: () => false,
     isPluginPath: noPluginPath,
     connect: async () => ({ client, uploadStrategy: {} as unknown as IUploadStrategy }),

@@ -20,7 +20,7 @@ import {
   deferChangedDuringTransfer, expectLocal, localStillAsDecided, type LocalExpectation,
 } from '../transfer/localExpectation';
 import { isMarkdown } from '../../util/mergeableExtensions';
-import { isAnomalousRemoteContent } from '../../util/limits';
+import { exceedsRequestCeiling, isAnomalousRemoteContent } from '../../util/limits';
 import { FileLogger } from '../../util/FileLogger';
 import { sha256 } from '../../util/hash';
 import { uploadCreationTimeMs, writeCreationTimeMs } from '../../util/creationTime';
@@ -52,6 +52,8 @@ export interface ConflictDeps {
   // Read at call time so a settings change takes effect.
   resolverConfig(): MergeConfig;
   maxFileSizeMB(): number;
+  // Read at call time: the request ceiling is a live setting (docs/spec.md §9.4b).
+  maxRequestSizeMB(): number;
   queueRetry(path: string): void;
   onConflictEncountered(): void;
   logger?: Pick<FileLogger, 'log'>;
@@ -79,6 +81,10 @@ export class ConflictApplier {
 
     // Must precede any merge write: feeds the size/mtime strategies and the clean-side capture.
     const localStatBefore = await this.deps.localAdapter.stat(path);
+    // A merge needs both whole bodies, so a side over the request ceiling rules it out (docs/spec.md §9.4b).
+    const ceilingMB = this.deps.maxRequestSizeMB();
+    const overCeiling = exceedsRequestCeiling(remote.size, ceilingMB)
+      || (localStatBefore !== null && exceedsRequestCeiling(localStatBefore.size, ceilingMB));
     const identity = await this.convergeIfIdentical(conn, path, remote, localStatBefore);
     if (identity.converged) return;
     const localMtimeBefore = localStatBefore?.mtime ?? 0;
@@ -116,6 +122,19 @@ export class ConflictApplier {
       let decision: ConflictResolution;
       let capture: (() => void) | undefined;
       if (resolver.strategyFor(path) === 'merge' || isMarkdown(path)) {
+        if (overCeiling) {
+          // Keep local and flag the file conflicted, with no retry and no ceiling skip: it stays in the list of
+          // conflicts. Counted like a safe-hold conflict, or the end-of-sync root-ETag short-circuit would arm over an
+          // unresolved divergence (docs/spec.md §8a.5).
+          if (base) this.deps.stateDB.setFile({ ...base, isConflicted: true });
+          this.deps.mergeBase.drop(path);
+          summary.conflictedCount++;
+          this.deps.journal.recordHistory(path, 'conflicted');
+          void this.deps.logger?.log(
+            `conflict: over the request size limit, merge needs the whole body → kept local as conflicted ${path}`,
+          );
+          return;
+        }
         const localContent = await this.deps.localAdapter.read(path);
         remoteData = remoteData ?? await conn.client.downloadFile(remote.path);
         const remoteContent = new TextDecoder().decode(remoteData);
@@ -189,7 +208,15 @@ export class ConflictApplier {
         await this.resolveByPreferLocal(conn, path, remote, summary);
         return 'applied';
 
-      case 'prefer-remote':
+      case 'prefer-remote': {
+        if (exceedsRequestCeiling(remote.size, this.deps.maxRequestSizeMB())) {
+          // The body arrives in blocks into a staging file and is never held whole. Anything but a write (or an
+          // already identical file) is re-evaluated at the next sync (docs/spec.md §9.4b).
+          const written = await this.deps.transfer.writeRemoteRanged(
+            conn.client, remote, remoteId, idType, summary, expected, 'conflict',
+          );
+          return written === 'written' || written === 'identical' ? 'applied' : 'deferred';
+        }
         if (!remoteData) remoteData = await conn.client.downloadFile(remote.path);
         if (!(await this.localStillAsExpected(path, expected))) {
           deferChangedDuringTransfer(this.deps, path, 'conflict');
@@ -197,6 +224,7 @@ export class ConflictApplier {
         }
         await this.resolveByPreferRemote(path, remote, remoteData, remoteId, idType, summary, conn.client);
         return 'applied';
+      }
 
       case 'write':
         if (!(await this.localStillAsExpected(path, expected))) {
@@ -228,7 +256,8 @@ export class ConflictApplier {
     let identical = false;
     if (remote.checksum) {
       identical = checksumProvesIdentical(remote, localHash);
-    } else if (localData.byteLength === remote.size) {
+    } else if (!exceedsRequestCeiling(remote.size, this.deps.maxRequestSizeMB()) && localData.byteLength === remote.size) {
+      // Over the request ceiling nothing is fetched for a comparison: without a checksum the sides are not identical.
       remoteData = await conn.client.downloadFile(remote.path);
       identical = bytesEqual(localData, remoteData);
     }
@@ -270,11 +299,17 @@ export class ConflictApplier {
         const outcome = await conn.uploadStrategy.upload(conn.client, path, mergedData, mergeMtime, {
           ctime: uploadCreationTimeMs(before?.ctime, remote.creationTime),
         });
-        if (outcome !== 'skipped') {
+        if (outcome === 'uploaded') {
           summary.uploadedCount++; uploaded = true; this.deps.journal.recordHistory(path, 'uploaded');
-        } else {
+        } else if (outcome === 'skipped') {
           this.deps.journal.recordOversizeSkip(summary, {
             path, sizeBytes: mergedData.byteLength, limitMB: this.deps.maxFileSizeMB(), direction: 'upload',
+          });
+        } else {
+          // Both sides may be under the ceiling while the merged body is over it, with no chunked upload to send it.
+          this.deps.journal.recordCeilingSkip(summary, {
+            path, sizeBytes: mergedData.byteLength, limitMB: this.deps.maxRequestSizeMB(),
+            direction: 'upload', reason: 'chunked-upload-unavailable',
           });
         }
       } finally {
@@ -343,6 +378,15 @@ export class ConflictApplier {
             path, sizeBytes: localData.byteLength, limitMB: this.deps.maxFileSizeMB(), direction: 'upload',
           });
           this.deps.queueRetry(path);
+          return;
+        }
+        if (outcome === 'ceiling-unsupported') {
+          // Over the request ceiling and the server cannot receive it in parts: counted, never retried (it would
+          // fail identically until the ceiling is raised); the state stays as it was (docs/spec.md §9.4b).
+          this.deps.journal.recordCeilingSkip(summary, {
+            path, sizeBytes: localData.byteLength, limitMB: this.deps.maxRequestSizeMB(),
+            direction: 'upload', reason: 'chunked-upload-unavailable',
+          });
           return;
         }
       } finally {

@@ -57,6 +57,19 @@ export class FakeVault {
         return e.data;
       },
       async writeBinary(p: string, d: ArrayBuffer, options?: WriteOpts): Promise<void> { addAncestors(p); store.set(p, { data: d, mtime: options?.mtime ?? Date.now(), ctime: ctimeFor(p, options) }); },
+      // Appends bytes to the body (creating the file when absent), applying the options like writeBinary (ranged-download staging).
+      async appendBinary(p: string, d: ArrayBuffer, options?: WriteOpts): Promise<void> {
+        const e = store.get(p);
+        addAncestors(p);
+        const merged = new Uint8Array((e?.data.byteLength ?? 0) + d.byteLength);
+        if (e) merged.set(new Uint8Array(e.data), 0);
+        merged.set(new Uint8Array(d), e?.data.byteLength ?? 0);
+        store.set(p, {
+          data: merged.buffer as ArrayBuffer,
+          mtime: options?.mtime ?? Date.now(),
+          ctime: ctimeFor(p, options),
+        });
+      },
       // Appends to the body (creating the file when absent) and applies the options' ctime / mtime like the real adapter.
       async append(p: string, d: string, options?: WriteOpts): Promise<void> {
         const e = store.get(p);

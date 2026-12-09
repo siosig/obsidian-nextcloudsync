@@ -7,6 +7,7 @@ import { StateDB } from '../../data/StateDB';
 import { IWebDAVClient } from '../../network/IWebDAVClient';
 import { SyncJournal } from '../session/SyncJournal';
 import { MergeBaseRecorder } from '../session/MergeBaseRecorder';
+import { crashEntryFor, type CrashGuard } from '../session/CrashGuard';
 import { TransferService } from '../transfer/TransferService';
 import { EXPECT_ABSENT } from '../transfer/localExpectation';
 import { FileLogger } from '../../util/FileLogger';
@@ -31,6 +32,11 @@ export interface DeletionDeps {
   // Registers a path so the vault event this plugin causes is not fed back to the watcher. Required: an
   // unwired no-op here turns a plugin trash back into a server DELETE.
   markOwnEvent(path: string): void;
+  // Marks a file over the request ceiling while it is handled and leaves a version that stopped the app twice
+  // out of the sync (docs/spec.md §9.4c).
+  crashGuard: CrashGuard;
+  // The request ceiling in MB (`maxRequestSizeMB`), read per call so a setting change applies to the next sync.
+  maxRequestSizeMB(): number;
   logger?: Pick<FileLogger, 'log'>;
 }
 
@@ -97,7 +103,14 @@ export class DeletionService {
     void this.deps.logger?.log(`delete-remote: absent from the listing but present on the server — proving before delete → ${path}`);
     const remoteId = remote.checksum ?? remote.etag ?? String(remote.size);
     const idType: FileState['idType'] = remote.checksum ? 'sha256' : (remote.etag ? 'etag' : 'size');
-    const outcome = await this.applyLocalDeletion(client, remote, base, remoteId, idType, summary);
+    // A server copy over the request ceiling is guarded: a version that stopped the app twice is kept untouched
+    // (no DELETE, no restore, tracking and local state unchanged) and reported through the journal.
+    const entry = crashEntryFor(path, remote, null, this.deps.maxRequestSizeMB());
+    const outcome = await this.deps.crashGuard.guarded(
+      entry,
+      (e) => { this.deps.journal.recordQuarantineSkip(summary, e); return 'kept' as const; },
+      () => this.applyLocalDeletion(client, remote, base, remoteId, idType, summary),
+    );
     // applyLocalDeletion never drops the clean sides; drop them here so no snapshot outlives the path.
     if (outcome === 'deleted') this.deps.dropCleanSnapshot(path);
     return outcome;

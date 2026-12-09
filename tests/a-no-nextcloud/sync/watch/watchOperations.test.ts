@@ -1,5 +1,6 @@
-// Direct tests for WatchOperations; no [SPEC:...] tags (WSF-* and the watch folder clauses stay with the
-// engine-level suites; docs/spec.md §5.7). Two properties carry most of the risk.
+// Direct tests for WatchOperations. Only the crash guard cases carry a [SPEC:...] tag (CGD-5, docs/spec.md §9.4c);
+// WSF-* and the watch folder clauses stay with the engine-level suites (docs/spec.md §5.7). Two properties carry
+// most of the risk.
 // During a full sync an EDIT is deferred and re-evaluated afterwards while a DELETE is dropped outright: the
 // running scan would miss a late edit but already propagates a tracked path that vanished locally, so
 // queuing a delete risks a second one. Getting either backwards loses data.
@@ -13,7 +14,11 @@ import { TransferService } from '../../../../src/sync/transfer/TransferService';
 import { DeletionService } from '../../../../src/sync/deletion/DeletionService';
 import { ResolutionService } from '../../../../src/sync/resolution/ResolutionService';
 import { RenameTracker } from '../../../../src/sync/RenameTracker';
+import { CrashGuard, crashGuardPath, createMemoryCrashGuard } from '../../../../src/sync/session/CrashGuard';
+import type { CrashGuardDeps } from '../../../../src/sync/session/CrashGuard';
 import { FileState, RemoteFileInfo, SyncSessionSummary, NetworkError } from '../../../../src/types';
+import type { CrashEntry } from '../../../../src/types';
+import { sha256 } from '../../../../src/util/hash';
 import { IWebDAVClient } from '../../../../src/network/IWebDAVClient';
 import { IUploadStrategy } from '../../../../src/sync/upload/IUploadStrategy';
 import { noPluginPath } from '../../support/pluginPorts';
@@ -30,6 +35,8 @@ const tracked = (over: Partial<FileState> = {}): FileState => ({
 interface Opts {
   running?: boolean;
   localContent?: string | null;
+  // The size `stat` reports, when it should differ from the content's length (a large file without its bytes).
+  localSize?: number;
   // Signature recorded in the state DB, or undefined for an untracked file.
   base?: FileState;
   // What statFile returns; null ⇒ not on the server.
@@ -40,7 +47,11 @@ interface Opts {
   conflicts?: () => number;
   failRename?: boolean;
   failFolderDelete?: boolean;
+  // Evaluated at each server call and each read, so a test can see what the crash guard's state file held then.
+  mark?: () => unknown;
 }
+
+type TraceOp = 'statFile' | 'readBinary' | 'uploadFile';
 
 function build(o: Opts = {}, over: Partial<WatchDeps> = {}) {
   const calls = {
@@ -64,11 +75,16 @@ function build(o: Opts = {}, over: Partial<WatchDeps> = {}) {
     renames: [] as Array<[string, string]>,
     statCalls: 0,
     readCalls: 0,
+    // Server calls and reads in the order they happened, each with `o.mark()` at that moment.
+    trace: [] as Array<{ op: TraceOp; mark: unknown }>,
+    summaries: [] as SyncSessionSummary[],
   };
+  const traced = (op: TraceOp): void => { calls.trace.push({ op, mark: o.mark?.() ?? null }); };
 
   const client = {
     statFile: async (p: string) => {
       calls.stats.push(p);
+      traced('statFile');
       return o.onServer === undefined ? remote({ path: p }) : o.onServer;
     },
     createDirectory: async (p: string) => { calls.createDirectory.push(p); },
@@ -79,14 +95,22 @@ function build(o: Opts = {}, over: Partial<WatchDeps> = {}) {
     moveFile: async (a: string, b: string) => { calls.move.push([a, b]); },
   } as unknown as IWebDAVClient;
 
+  const journal = new SyncJournal({});
+  const newSummary = journal.newSummary.bind(journal);
+  Object.assign(journal, {
+    recordHistory: (p: string, op: string) => { calls.history.push(`${op}:${p}`); },
+    newSummary: () => { const s = newSummary(); calls.summaries.push(s); return s; },
+  });
+
   const deps: WatchDeps = {
     localAdapter: {
       stat: async () => {
         calls.statCalls++;
-        return o.localContent == null ? null : { size: o.localContent.length, mtime: 1000 };
+        return o.localContent == null ? null : { size: o.localSize ?? o.localContent.length, mtime: 1000 };
       },
       readBinary: async () => {
         calls.readCalls++;
+        traced('readBinary');
         return new TextEncoder().encode(o.localContent ?? '').buffer;
       },
     } as unknown as WatchDeps['localAdapter'],
@@ -101,16 +125,14 @@ function build(o: Opts = {}, over: Partial<WatchDeps> = {}) {
     } as unknown as WatchDeps['stateDB'],
     historyStore: { save: async () => { /* noop */ } } as unknown as WatchDeps['historyStore'],
     statusBar: { setStatus: (s: string) => { calls.status.push(s); } } as unknown as WatchDeps['statusBar'],
-    journal: Object.assign(new SyncJournal({}), {
-      recordHistory: (p: string, op: string) => { calls.history.push(`${op}:${p}`); },
-    }) as unknown as SyncJournal,
+    journal,
     mergeBase: {
       record: () => { /* noop */ },
       recordBytes: () => { /* noop */ },
       drop: (p: string) => { calls.droppedBase.push(p); },
     } as unknown as MergeBaseRecorder,
     transfer: {
-      uploadFile: async (_c: unknown, _u: unknown, p: string) => { calls.uploaded.push(p); },
+      uploadFile: async (_c: unknown, _u: unknown, p: string) => { traced('uploadFile'); calls.uploaded.push(p); },
     } as unknown as TransferService,
     deletion: {
       // Watch and the full scan share one guarded deletion. What it does with the path (probe, prove, forget) is
@@ -123,6 +145,8 @@ function build(o: Opts = {}, over: Partial<WatchDeps> = {}) {
     resolution: {
       dropCleanSnapshot: (p: string) => { calls.droppedSnap.push(p); },
     } as unknown as ResolutionService,
+    crashGuard: createMemoryCrashGuard(),
+    maxRequestSizeMB: () => 0,
     isSystemExcluded: () => false,
     isPluginPath: noPluginPath,
     connect: async () => ({ client, uploadStrategy: {} as unknown as IUploadStrategy }),
@@ -248,6 +272,156 @@ describe('WatchOperations.syncSingleFile — deciding whether a round-trip is wo
     });
     await local.watch.syncSingleFile('note.md');
     expect(local.calls.retries).toEqual([]); // retrying a local I/O error just fails again
+  });
+});
+
+// A file over the request ceiling is read and sent only while the crash guard has it marked, and a version that
+// stopped the app twice is never read (docs/spec.md §9.4c, §5.7). 0.001 MB is 1048 bytes, so 5000 is over it.
+describe('[SPEC:CGD-5] WatchOperations.syncSingleFile — a file over the request ceiling', () => {
+  const CEILING_MB = 0.001;
+  const OVER = 5000;
+  const BODY = 'edited body';
+  // Not on the server and the local file is 5000 bytes at mtime 1000: direction up, no remote ETag.
+  const ENTRY: CrashEntry = { path: 'note.md', direction: 'up', version: `r=-;l=${OVER}:1000` };
+  const STATE = crashGuardPath('plugin', 'device');
+
+  // A guard over a Map, so a test can read what the state file holds at any moment and start from a seeded one.
+  const adapterOver = (store: Map<string, string>): CrashGuardDeps['adapter'] => ({
+    exists: async (p) => store.has(p),
+    read: async (p) => store.get(p) ?? '',
+    write: async (p, data) => { store.set(p, data); },
+    remove: async (p) => { store.delete(p); },
+  });
+  const guardOver = (store: Map<string, string>): CrashGuard =>
+    new CrashGuard({ adapter: adapterOver(store), pluginDir: 'plugin', deviceId: 'device', removeStagingFor: async () => undefined });
+  const markIn = (store: Map<string, string>): unknown =>
+    (JSON.parse(store.get(STATE) ?? '{"inFlight":null}') as { inFlight: CrashEntry | null }).inFlight;
+  const crashesIn = (store: Map<string, string>): unknown =>
+    (JSON.parse(store.get(STATE) ?? '{"crashes":[]}') as { crashes: unknown[] }).crashes;
+  const opsOf = (calls: { trace: Array<{ op: TraceOp }> }): TraceOp[] => calls.trace.map((t) => t.op);
+  const hashOfBody = (): Promise<string> => sha256(new TextEncoder().encode(BODY).buffer);
+
+  it('[SPEC:CGD-5] does not read the file when the server has it: the classifier decides', async () => {
+    const { watch, calls } = build(
+      { localContent: BODY, localSize: OVER, base: tracked(), onServer: remote() },
+      { maxRequestSizeMB: () => CEILING_MB },
+    );
+    await watch.syncSingleFile('note.md');
+    expect(calls.readCalls).toBe(0);
+    expect(opsOf(calls)).toEqual(['statFile']);
+    expect(calls.processed).toEqual(['note.md']);
+    expect(calls.uploaded).toEqual([]);
+  });
+
+  it('[SPEC:CGD-5] reads and sends a file the server lacks only after the server call, with the file marked', async () => {
+    const store = new Map<string, string>();
+    const { watch, calls } = build(
+      { localContent: BODY, localSize: OVER, onServer: null, mark: () => markIn(store) },
+      { maxRequestSizeMB: () => CEILING_MB, crashGuard: guardOver(store) },
+    );
+    await watch.syncSingleFile('note.md');
+    // Nothing is read before the PROPFIND, and the read and the upload both happen under the mark.
+    expect(calls.trace).toEqual([
+      { op: 'statFile', mark: null },
+      { op: 'readBinary', mark: ENTRY },
+      { op: 'uploadFile', mark: ENTRY },
+    ]);
+    expect(calls.uploaded).toEqual(['note.md']);
+    // The run ended without an exception: nothing is in flight and no stop is on record.
+    expect(markIn(store)).toBeNull();
+    expect(crashesIn(store)).toEqual([]);
+  });
+
+  it('[SPEC:CGD-5] leaves out a version that stopped the app twice: never read, recorded as skipped, not an error', async () => {
+    const store = new Map<string, string>();
+    store.set(STATE, JSON.stringify({ version: 1, inFlight: null, crashes: [{ ...ENTRY, count: 2 }] }));
+    const guard = guardOver(store);
+    await guard.load();
+    const { watch, calls } = build(
+      { localContent: BODY, localSize: OVER, onServer: null },
+      { maxRequestSizeMB: () => CEILING_MB, crashGuard: guard },
+    );
+    await watch.syncSingleFile('note.md');
+    expect(calls.readCalls).toBe(0);
+    expect(calls.uploaded).toEqual([]);
+    expect(opsOf(calls)).toEqual(['statFile']);
+    // Recorded through the journal's quarantine skip, so a manual sync counts it and an automatic one only logs.
+    expect(calls.summaries).toHaveLength(1);
+    expect([...calls.summaries[0].quarantinedPaths]).toEqual(['note.md']);
+    expect(calls.summaries[0].errorCount).toBe(0);
+    // No notice, no retry, no state change; the count stays as it was.
+    expect(calls.notices).toEqual([]);
+    expect(calls.retries).toEqual([]);
+    expect(calls.deleteFile).toEqual([]);
+    expect(crashesIn(store)).toEqual([{ ...ENTRY, count: 2 }]);
+    expect(markIn(store)).toBeNull();
+  });
+
+  it('[SPEC:CGD-5] still returns without an upload when the content turns out unchanged, with the mark cleared', async () => {
+    const store = new Map<string, string>();
+    const { watch, calls } = build(
+      { localContent: BODY, localSize: OVER, onServer: null, base: tracked({ localHash: await hashOfBody() }), mark: () => markIn(store) },
+      { maxRequestSizeMB: () => CEILING_MB, crashGuard: guardOver(store) },
+    );
+    await watch.syncSingleFile('note.md');
+    expect(calls.trace).toEqual([
+      { op: 'statFile', mark: null },
+      { op: 'readBinary', mark: ENTRY },
+    ]);
+    expect(calls.uploaded).toEqual([]);
+    expect(markIn(store)).toBeNull();
+    expect(crashesIn(store)).toEqual([]);
+  });
+
+  it('[SPEC:CGD-5] keeps the stat signature fast path: an unchanged large file touches neither the file nor the server', async () => {
+    const { watch, calls } = build(
+      { localContent: BODY, localSize: OVER, base: tracked({ localMtime: 1000, localSize: OVER }) },
+      { maxRequestSizeMB: () => CEILING_MB },
+    );
+    await watch.syncSingleFile('note.md');
+    expect(calls.trace).toEqual([]);
+    expect(calls.processed).toEqual([]);
+    expect(calls.summaries).toEqual([]);
+  });
+
+  it('[SPEC:CGD-5] reads a file within the ceiling before the server call, as before, and does not mark it', async () => {
+    const store = new Map<string, string>();
+    const { watch, calls } = build(
+      { localContent: BODY, base: tracked({ localHash: await hashOfBody() }), onServer: null },
+      { maxRequestSizeMB: () => CEILING_MB, crashGuard: guardOver(store) },
+    );
+    await watch.syncSingleFile('note.md');
+    // Unchanged content ends the cycle after the read, before any server call.
+    expect(opsOf(calls)).toEqual(['readBinary']);
+    expect(calls.stats).toEqual([]);
+    expect(store.size).toBe(0);
+  });
+
+  it('[SPEC:CGD-5] uploads a new file within the ceiling after the read, with nothing marked', async () => {
+    const store = new Map<string, string>();
+    const { watch, calls } = build(
+      { localContent: BODY, onServer: null, mark: () => markIn(store) },
+      { maxRequestSizeMB: () => CEILING_MB, crashGuard: guardOver(store) },
+    );
+    await watch.syncSingleFile('note.md');
+    expect(calls.trace).toEqual([
+      { op: 'readBinary', mark: null },
+      { op: 'statFile', mark: null },
+      { op: 'uploadFile', mark: null },
+    ]);
+    expect(store.size).toBe(0);
+  });
+
+  it('[SPEC:CGD-5] reads a file of any size first when the ceiling is 0 (no ceiling)', async () => {
+    const store = new Map<string, string>();
+    const { watch, calls } = build(
+      { localContent: BODY, localSize: OVER, base: tracked({ localHash: await hashOfBody() }), onServer: null },
+      { maxRequestSizeMB: () => 0, crashGuard: guardOver(store) },
+    );
+    await watch.syncSingleFile('note.md');
+    expect(opsOf(calls)).toEqual(['readBinary']);
+    expect(calls.stats).toEqual([]);
+    expect(store.size).toBe(0);
   });
 });
 

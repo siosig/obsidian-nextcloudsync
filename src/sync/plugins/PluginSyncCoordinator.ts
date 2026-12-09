@@ -5,6 +5,7 @@ import type { IWebDAVClient } from '../../network/IWebDAVClient';
 import type { DavSyncSettings, FileState, RemoteFileInfo, SyncStrategy, SyncTrigger } from '../../types';
 import type { FileLogger } from '../../util/FileLogger';
 import { sha256 } from '../../util/hash';
+import { exceedsRequestCeiling } from '../../util/limits';
 import { normalizePluginIdList } from '../../util/settingsMigration';
 import { remoteIdOf } from '../remoteIdentity';
 import {
@@ -74,7 +75,7 @@ export interface PluginSyncCoordinatorOptions {
   ownId: string;
   settings: Pick<
     DavSyncSettings,
-    'syncConfigFolder' | 'syncedCommunityPlugins' | 'maxFileSizeMB' | 'otherFileStrategy'
+    'syncConfigFolder' | 'syncedCommunityPlugins' | 'maxFileSizeMB' | 'maxRequestSizeMB' | 'otherFileStrategy'
   >;
   localAdapter: Pick<LocalAdapter, 'read' | 'readBinary' | 'stat' | 'exists'>;
   stateDB: Pick<StateDB, 'getFile' | 'getAllFiles' | 'getAllDirs'>;
@@ -402,6 +403,11 @@ export class PluginSyncCoordinator implements PluginPathGate, LocalWritePort, Pl
   ): Promise<RemoteManifestRead> {
     if (remoteInfo === null) return 'absent';
     if (!shouldFetchRemoteManifest({ remoteManifest: remoteInfo, localHash, base })) return 'not-fetched';
+    // docs/spec.md §9.4b: no whole-body GET above the request ceiling; an unread manifest is 'unreadable', not 'fetch-failed'.
+    if (exceedsRequestCeiling(remoteInfo.size, this.opts.settings.maxRequestSizeMB)) {
+      this.log(`plugins: remote manifest over the request size limit, not fetched ${remoteInfo.path}`);
+      return 'unreadable';
+    }
     try {
       const bytes = await client.downloadFile(remoteInfo.path);
       return parsePluginManifest(new TextDecoder().decode(bytes)) ?? 'unreadable';
