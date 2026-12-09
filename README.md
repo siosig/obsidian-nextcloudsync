@@ -27,9 +27,10 @@ This plugin is still young and some behaviour can be rough around the edges. **P
 
 ---
 
-## What's new in this release (1.0.19)
+## What's new in this release (1.0.20-beta.1)
 
-- **An edit saved while a file is being transferred is no longer lost (1.0.19)** — If you saved a note while the plugin was uploading or downloading it, the edit could be left behind or replaced. After an upload, a later sync could skip the newer content, and a change from another device could then overwrite it without a conflict. During a download, the fetched content could overwrite the note you had just saved. Now the plugin checks the local file again right before it writes the remote content: if the note changed in the meantime, it writes nothing and compares the two sides again at the next sync, so your edit is kept or merged as a normal conflict. Nothing new appears in the settings, and no notice is shown for this check.
+- **Large files no longer make the mobile app run out of memory (1.0.20-beta.1)** — The app keeps a whole response in memory, so downloading a large file could make the mobile app run out of memory and close. A new setting, **Maximum request size (MB)**, limits how much one request may carry. On mobile it defaults to 20 MB; on desktop it defaults to `0`, meaning no limit. A file larger than the limit is downloaded 1 MiB at a time into a temporary file. Its length and SHA-256 are checked before it replaces the local file. A file over the limit is uploaded in chunks. Some files over the limit cannot be transferred this way: the server does not answer range requests, the file has no strong ETag, or the destination cannot take chunked uploads (a public-link share or plain WebDAV). These files are skipped rather than fetched in one request, and a manual sync ends with one notice that counts them. If the app stops twice while handling the same version of a file, that version is left out of sync, with a notice, until the file changes. A pane showing a file replaced this way can switch to an empty view.
+- **Files skipped by "Maximum file size" now sync once you raise the limit (1.0.20-beta.1)** — Previously, a skipped file could stay unsynced after the limit was raised: when nothing had changed on the server, the next sync ended early without looking at it. Now every sync checks all files while any file is skipped, so the file syncs at the next sync.
 
 For the full version history of every release, see the **[changelog](CHANGELOG.md)**.
 
