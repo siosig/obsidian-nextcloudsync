@@ -592,6 +592,7 @@ Cancellation has two phases: `requestStop()` sets `cancelled` (queued workers be
 | `CEILING_CHUNK_MAX_BYTES` | 10 MiB | Largest chunk of an upload sent because of the request ceiling; `chunkedUploadChunkBytes(ceilingMB)` is `max(1, min(10 MiB, ceiling))` |
 | `RANGE_PROBE_MAX_CANDIDATES` | 3 | Files the range probe may try per verdict (`src/sync/transfer/RangeSupport.ts`) |
 | `CRASH_QUARANTINE_COUNT` | 2 | Stops on the same version of a file after which it is left out (`src/sync/session/CrashGuard.ts`) |
+| `LOCAL_PROBE_CONCURRENCY` | 8 | Disk checks in flight at once for the presence of folders (`src/sync/scan/localPresence.ts`, §16.2); not a user setting |
 | `PARSE_YIELD_EVERY` | 100 | Event-loop yield during XML parsing |
 | Bulk thresholds | none | The former bulk-upload size thresholds no longer exist; only the `hasBulkUpload` capability detection remains (§10) |
 | Default concurrency | RAM-linked 16/8/4; 3 when RAM is unknown | Initial default of `networkConcurrency` |
@@ -623,10 +624,11 @@ Four methods were added to the client interface (`IWebDAVClient`):
 flowchart TD
   A["reconcileDirectories()"] --> B["client.getDirectories('')\nPROPFIND enumerate all collections"]
   B -- "failure" --> Skip["skip the session (self-heal)"]
-  B -- "success" --> C["vault.getAllFolders()\nenumerate all local folders"]
+  B -- "success" --> C["localFolderSet(vault, walk)\nvault.getAllFolders() plus the folders the disk walk found outside the index"]
   C --> D["StateDB.getAllDirs()\nlist of tracked directories"]
   D --> E["classify into 6 patterns\n(L=local, R=remote, T=tracked)"]
-  E --> CB["massDeleteLimit circuit breaker\ntotal deletions > limit → empty the delete-type lists"]
+  E --> PC["disk check of the candidates (probeLocalPresenceAll)\nremote-delete candidates and dot-prefixed dropTracked; found on disk → added to L and classified again"]
+  PC --> CB["massDeleteLimit circuit breaker\ntotal deletions > limit → empty the delete-type lists"]
   CB --> CR["CREATE remote\nshallow-first (parent→child)"]
   CB --> CL["CREATE local\nshallow-first (parent→child)"]
   CB --> DR["DELETE remote\ndeep-first + isRemoteDirEmpty probe"]
@@ -658,6 +660,8 @@ flowchart TD
 - **Self-healing**: a failed operation only does `summary.errorCount++` and is left to the next sync. When the listing fails,
   the whole session is skipped (no directory operation).
 - **System exclusion**: targets of `isSystemExcluded()` are excluded before classification (`.obsidian/plugins/<id>` and so on).
+- **Disk check before the breaker**: the remote-delete candidates and the dot-prefixed tracked folders absent from both sides are checked with `probeLocalPresenceAll` after classification and before the breaker (see the diagram in §16.2). A path found on disk is not a deletion: it joins L and is classified again. The breaker counts only the confirmed plan, and a vault without candidates makes no disk query.
+- **Local removal**: a folder is removed locally (`trashLocal`, and the bulk resolution's "Use remote") only through `removeLocalPath` (`src/sync/deletion/localRemoval.ts`). It follows the `trashOption` setting for paths outside the vault index, and it throws on failure, so the caller keeps the tracking and the next sync retries.
 
 ### §16.4 Convergence of directory renames (DR)
 
@@ -680,7 +684,8 @@ separate modules. `SyncEngine.ts` keeps orchestration and the per-file decision;
 | Location | Contents | Form |
 |---|---|---|
 | `src/sync/policy/index.ts` | `isSystemExcluded` / `isLocallyUnchanged` / `withinSafetyWindow` / `isTextEligible` / `parentDir` / `isDotName` | **Pure functions only** (no classes) |
-| `src/sync/scan/LocalScanner.ts` | `scanLocalFiles` / `collectLocalStats` (dot-path completion inside) | Class (dependency injection) |
+| `src/sync/scan/LocalScanner.ts` | `scanLocalFiles` / `collectLocalStats` (dot-path completion inside, and the optional `dirsOut` that collects the folders the walk finds outside the vault index) | Class (dependency injection) |
+| `src/sync/scan/localPresence.ts` | Presence of a path on the disk (`probeLocalPresence`, and `probeLocalPresenceAll` limited by `LOCAL_PROBE_CONCURRENCY`) and the local folder set L (`localFolderSet`: the vault index plus the folders the walk found outside it) | Functions (the adapter and the vault are parameters) |
 | `src/sync/scan/RemoteListingSource.ts` | `obtainFullScanListing` (root-ETag short-circuit) / `rebuildRemote*FromState` / `resolveRemoteChecksums` | Class |
 | `src/sync/session/SyncJournal.ts` | Summary creation, history recording, error recording, log output of session errors, the three skip tallies (`recordOversizeSkip`, `recordCeilingSkip`, `recordQuarantineSkip`) | Class (**owns the run start time**) |
 | `src/sync/session/OversizeSkipNotifier.ts` | `sessionFinished`: after a manual session, one notice per non-empty tally (size limit, then request ceiling, then crash guard; nothing for an automatic one), and their texts | Class (dependency injection; never throws) |
@@ -694,14 +699,15 @@ separate modules. `SyncEngine.ts` keeps orchestration and the per-file decision;
 | `src/util/sha256Stream.ts` | `createSha256Stream` on `@noble/hashes` (§6) | Function |
 | `src/sync/transfer/localExpectation.ts` | `LocalExpectation` (`absent` / `present(hash)` / `overwrite`), its constructors, the re-check `localStillAsDecided`, and `deferChangedDuringTransfer` (log, drop the signature, queue a retry) (§7.4) | Pure functions plus one small side-effecting deferral; holds no state |
 | `src/sync/versions/VersionService.ts` | Nextcloud version listing and restore (a restored file over the request ceiling is written in ranges; §7.4) | Class |
-| `src/sync/deletion/DeletionService.ts` | Deletion propagation (local→remote / remote→local), proven deletion of files absent from the listing | Class |
-| `src/sync/deletion/subtreeTracking.ts` | Dropping the tracking under a trashed folder from all three stores at once | Pure function |
+| `src/sync/deletion/DeletionService.ts` | Deletion propagation (local→remote / remote→local, the remote→local removal through `removeLocalPath`), proven deletion of files absent from the listing | Class |
+| `src/sync/deletion/localRemoval.ts` | `removeLocalPath`: the single exit for removing a local path, indexed or not, per the "Deleted files" setting (`readTrashOption`); throws on failure | Functions (the app and the state store are parameters) |
+| `src/sync/deletion/subtreeTracking.ts` | Dropping the tracking under a trashed folder from all three stores at once, and dropping the tracking of nested dot paths (`dropTrackingWhere`) | Pure function |
 | `src/sync/resolution/ResolutionService.ts` | Compare with remote, forced resolution (push/pull), clean-side snapshot; the request-ceiling rules of §7.4 | Class |
 | `src/sync/conflict/ConflictApplier.ts` | **Execution** of `ConflictResolver` decisions (write / prefer-local / prefer-remote), with the local-expectation re-check before a write or prefer-remote and the request-ceiling rules of §8 | Class |
-| `src/sync/directory/DirectoryReconciler.ts` | Directory 3-way reconciliation, the mass-delete breaker, and its resolution | Class |
+| `src/sync/directory/DirectoryReconciler.ts` | Directory 3-way reconciliation, the disk check of the deletion candidates before the breaker, the mass-delete breaker, its resolution, and the local removal through `removeLocalPath` | Class |
 | `src/sync/watch/WatchOperations.ts` | Single-file / single-folder operations driven by watch | Class (**owns the in-flight and pending sets**) |
 | `src/sync/identity/contentIdentity.ts` | Proof that local and remote content are identical, and the converged baseline | Functions |
-| `src/sync/mirror/MirrorService.ts` | Mirror from remote (plan and apply) | Class |
+| `src/sync/mirror/MirrorService.ts` | Mirror from remote (plan and apply). The folder set is `localFolderSet`, the local removal goes through `DeletionService.processRemoteDeletion`, and the failed deletions are checked on the disk | Class |
 | `src/sync/plugins/PluginSyncCoordinator.ts` | Community-plugin session: catalog, per-plugin direction, `fileAction`, `conflictRuleFor`, restart set and notices (the size-limit notice only on a manual session, chosen by `begin(trigger)`) | Class (**owns the session state and the awaiting-restart set**); implements `PluginPathGate`, `LocalWritePort`, `PluginSessionPort` |
 | `src/util/creationTime.ts` | Valid-value check, aligned target, `writeCreationTimeMs` / `uploadCreationTimeMs`, `planCreationTimeAlignment` | **Pure functions only** |
 | `src/sync/ctime/CreationTimeAligner.ts` | **Execution** of the creation-time plan (local and server fix, State record); port `CreationTimePort` | Class (dependency injection) |
@@ -763,6 +769,10 @@ graph TD
   Scan --> Policy[policy pure functions]
   Watch --> Policy
   Dir --> Policy
+  Dir --> Presence[scan/localPresence]
+  Mirror --> Presence
+  Dir --> LocalRemoval[deletion/localRemoval]
+  Deletion --> LocalRemoval
 ```
 
 **Only `watch` calls back into `SyncEngine`.** This is by design: the rule (C-3) is that "watch decides nothing itself and
@@ -864,8 +874,7 @@ listing that is wrong about many folders gives no reason to trust it for any sin
 **Excluded paths are touched on neither side.** The config folder is tracked by a separate mechanism, and dropping it here makes
 the next sync re-download the whole folder.
 
-**Folders** are converged by `planDirConvergence`, a pure function. It tracks only the remote folders that the vault reports as present now
-(re-read after the apply) and drops every other tracked folder: those gone from the remote and those still missing locally. The reason: a tracked
+**Folders** are converged by `planDirConvergence`, a pure function. It tracks only the remote folders that exist on the disk now, judged by the local folder set rebuilt after the apply (the vault index plus a new disk walk, §16.2), and drops every other tracked folder: those gone from the remote and those still missing locally. The set is rebuilt after the deletions and creations, not reused from the plan, so a dot folder that the mirror created or removed is judged as it is at the end of the apply. The reason: a tracked
 folder that is missing locally is read by the next sync as a local deletion and is removed from the server.
 
 **Files are recorded only if they are still what the plan saw.** Each file to track is compared with the plan's `skipped` entries (path, size, mtime) and

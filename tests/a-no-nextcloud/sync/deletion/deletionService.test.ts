@@ -45,7 +45,7 @@ interface Opts {
   recalc?: string | null | 'throw';
   // Vault-tracked abstract files, by path.
   vaultFiles?: Record<string, 'file' | 'folder'>;
-  // Paths adapter.exists() reports.
+  // Paths on the disk outside the vault index: adapter.stat() reports them as files.
   adapterPaths?: string[];
   deleteFails?: number | 'error';
   trashFails?: boolean;
@@ -61,10 +61,13 @@ interface Opts {
 function build(o: Opts = {}, over: Partial<DeletionDeps> = {}) {
   let trackedFiles = [...(o.trackedFiles ?? [])];
   let trackedDirs = [...(o.trackedDirs ?? [])];
+  const onDisk = new Set(o.adapterPaths ?? []);
   const calls = {
     remoteDeletes: [] as string[],
     trashed: [] as string[],
     adapterRemoved: [] as string[],
+    // Paths moved to the system trash through adapter.trashSystem (the default Deleted files setting).
+    adapterTrashed: [] as string[],
     stateDeletes: [] as string[],
     stateDirDeletes: [] as string[],
     droppedBase: [] as string[],
@@ -105,9 +108,13 @@ function build(o: Opts = {}, over: Partial<DeletionDeps> = {}) {
           if (kind === 'folder') return new TFolder(p);
           return null;
         },
+        // A disk that only knows the paths the test lists: stat answers for them until they are trashed.
         adapter: {
-          exists: async (p: string) => o.adapterPaths?.includes(p) === true,
-          remove: async (p: string) => { calls.adapterRemoved.push(p); },
+          stat: async (p: string) => (onDisk.has(p) ? { type: 'file', ctime: 0, mtime: 0, size: 0 } : null),
+          trashSystem: async (p: string) => { calls.adapterTrashed.push(p); onDisk.delete(p); return true; },
+          trashLocal: async (p: string) => { calls.adapterTrashed.push(p); onDisk.delete(p); },
+          rmdir: async (p: string) => { calls.adapterRemoved.push(p); onDisk.delete(p); },
+          remove: async (p: string) => { calls.adapterRemoved.push(p); onDisk.delete(p); },
         },
       },
       fileManager: {
@@ -278,10 +285,11 @@ describe('DeletionService.processRemoteDeletion — applying it locally', () => 
     expect(calls.trashed).toEqual(['Folder']);
   });
 
-  it('removes a config dotfile directly, since the vault does not track it', async () => {
+  it('removes a config dotfile through the Deleted files setting, since the vault does not index it', async () => {
     const { deletion, calls } = build({ adapterPaths: ['.obsidian/bookmarks.json'] });
     await deletion.processRemoteDeletion('.obsidian/bookmarks.json', summary());
-    expect(calls.adapterRemoved).toEqual(['.obsidian/bookmarks.json']);
+    expect(calls.adapterTrashed).toEqual(['.obsidian/bookmarks.json']);
+    expect(calls.adapterRemoved).toEqual([]); // never a raw remove outside the user's setting
     expect(calls.stateDeletes).toEqual(['.obsidian/bookmarks.json']);
   });
 
@@ -322,7 +330,7 @@ describe('[SPEC:MDF-1] DeletionService.processRemoteDeletion — the reported ou
     await expect(deletion.processRemoteDeletion('Folder', summary())).resolves.toEqual({ status: 'deleted' });
   });
 
-  it('reports deleted for a config dotfile removed through the adapter', async () => {
+  it('reports deleted for a config dotfile removed through the Deleted files setting', async () => {
     const { deletion } = build({ adapterPaths: ['.obsidian/bookmarks.json'] });
     await expect(deletion.processRemoteDeletion('.obsidian/bookmarks.json', summary()))
       .resolves.toEqual({ status: 'deleted' });

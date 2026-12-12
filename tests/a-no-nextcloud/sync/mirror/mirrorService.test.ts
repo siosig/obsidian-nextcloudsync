@@ -1,6 +1,6 @@
 // Direct tests for MirrorService.
 //
-// MIR-* stays with the engine-level suites; only the CTE-5 case below carries a tag.
+// MIR-* stays with the engine-level suites; only the CTE-5, MIR-7 and MIR-8 cases below carry a tag.
 //
 // Mirror is a one-way reset, so the thing worth pinning is what it refuses to do. A plan that could
 // not be built reliably must produce ZERO deletions — never "the server listed nothing, so delete
@@ -15,9 +15,12 @@ import { DeletionService } from '../../../../src/sync/deletion/DeletionService';
 import { LocalScanner } from '../../../../src/sync/scan/LocalScanner';
 import { RemoteListingSource } from '../../../../src/sync/scan/RemoteListingSource';
 import { MirrorPlan } from '../../../../src/sync/mirrorPlan';
-import { FileState, RemoteFileInfo, SyncSessionSummary } from '../../../../src/types';
+import { DirState, FileState, RemoteDirInfo, RemoteFileInfo, SyncSessionSummary } from '../../../../src/types';
 import { IWebDAVClient } from '../../../../src/network/IWebDAVClient';
 import { sha256 } from '../../../../src/util/hash';
+import { createMemoryCrashGuard } from '../../../../src/sync/session/CrashGuard';
+import { classifyDirectories } from '../../../../src/sync/directory/classify';
+import { localFolderSet } from '../../../../src/sync/scan/localPresence';
 import { CERT_TRUST_FAQ_TITLE, withCertTrustGuidance } from '../../../../src/network/certTrust';
 
 const remote = (path: string, over: Partial<RemoteFileInfo> = {}): RemoteFileInfo => ({
@@ -397,5 +400,205 @@ describe('MirrorService.planRemoteMirror — a plan that cannot be trusted delet
     });
     await mirror.planRemoteMirror();
     expect(reads).toBe(0); // remote has no checksum ⇒ hashing would be wasted I/O
+  });
+});
+
+// Folders that Obsidian keeps out of its vault index (a dot-prefixed segment) are judged by the disk walk, so the
+// mirror reads the same local folder set as an ordinary sync (docs/spec.md §14). The world below is a disk of
+// folders, the server's folders and the tracked folders, with the real DeletionService over a DataAdapter that
+// answers for every path.
+describe('[SPEC:MIR-7][SPEC:MIR-8] mirror and the folders outside the vault index', () => {
+  const ARCHIVE = '.archive';
+  const SKILLS = '.archive/skills';
+  const LOCAL_ONLY = '.archive/local-only';
+  const withAncestors = (path: string): string[] => {
+    const parts = path.split('/');
+    return parts.map((_, i) => parts.slice(0, i + 1).join('/'));
+  };
+
+  interface World {
+    // Folders on the disk (ancestors are added) and on the server, and the folders the state DB tracks.
+    disk: string[];
+    server: string[];
+    tracked: string[];
+    // Paths whose removal fails or does not take effect, or whose stat cannot be answered.
+    trashThrows?: string[];
+    stillThereAfterTrash?: string[];
+    statThrows?: string[];
+  }
+
+  function dotWorld(w: World) {
+    const disk = new Set(w.disk.flatMap(withAncestors));
+    const tracked = new Map<string, DirState>(w.tracked.flatMap(withAncestors).map((p) => [p, { path: p, remoteFileId: `did-${p}` }]));
+    const serverDirs: RemoteDirInfo[] = w.server.flatMap(withAncestors)
+      .filter((p, i, all) => all.indexOf(p) === i)
+      .map((path) => ({ path, fileId: `did-${path}`, etag: null, lastModified: 1000 }));
+    const trashThrows = new Set(w.trashThrows ?? []);
+    const stillThere = new Set(w.stillThereAfterTrash ?? []);
+    const statThrows = new Set(w.statThrows ?? []);
+    const removeSubtree = (path: string): void => {
+      for (const p of [...disk]) if (p === path || p.startsWith(`${path}/`)) disk.delete(p);
+    };
+    const trash = async (path: string): Promise<boolean> => {
+      if (trashThrows.has(path)) throw new Error('trash refused');
+      if (!stillThere.has(path)) removeSubtree(path);
+      return true;
+    };
+    const adapter = {
+      stat: jest.fn(async (p: string) => {
+        if (statThrows.has(p)) throw new Error('EIO: i/o error');
+        return disk.has(p) ? { type: 'folder' as const, ctime: 1, mtime: 1, size: 0 } : null;
+      }),
+      exists: jest.fn(async (p: string) => disk.has(p)),
+      mkdir: jest.fn(async (p: string) => { for (const a of withAncestors(p)) disk.add(a); }),
+      trashSystem: jest.fn(trash),
+      trashLocal: jest.fn(async (p: string) => { await trash(p); }),
+      rmdir: jest.fn(async (p: string) => { removeSubtree(p); }),
+      remove: jest.fn(async (p: string) => { removeSubtree(p); }),
+    };
+    // Obsidian's vault index never lists a path with a dot-prefixed segment.
+    const vault = {
+      configDir: '.obsidian',
+      adapter,
+      getAllFolders: () => [],
+      getAbstractFileByPath: () => null,
+      getConfig: (key: string) => (key === 'trashOption' ? 'system' : undefined),
+    };
+    const app = { vault, fileManager: { trashFile: jest.fn() } } as unknown as MirrorDeps['app'];
+    const calls = { setDir: [] as string[], deleteDir: [] as string[] };
+    const stateDB = {
+      getFile: () => undefined,
+      setFile: () => { /* noop */ },
+      getAllFiles: () => [],
+      deleteFile: () => { /* noop */ },
+      deleteDir: (p: string) => { calls.deleteDir.push(p); tracked.delete(p); },
+      getAllDirs: () => [...tracked.values()],
+      getDir: (p: string) => tracked.get(p),
+      setDir: (d: DirState) => { calls.setDir.push(d.path); tracked.set(d.path, d); },
+      setRemoteRootEtag: () => { /* noop */ },
+      setSyncToken: () => { /* noop */ },
+    } as unknown as MirrorDeps['stateDB'];
+    const journal = new SyncJournal({});
+    const mergeBase = { record: () => { /* noop */ }, recordBytes: () => { /* noop */ }, drop: () => { /* noop */ } } as unknown as MergeBaseRecorder;
+    const deletion = new DeletionService({
+      app, stateDB: stateDB as never, journal, mergeBase, transfer: {} as unknown as TransferService,
+      isSystemExcluded: () => false, dropCleanSnapshot: () => { /* noop */ }, markOwnEvent: () => { /* noop */ },
+      crashGuard: createMemoryCrashGuard(), maxRequestSizeMB: () => 100,
+    });
+    // The disk walk: it reports every folder on the disk, which is how an unindexed folder becomes visible.
+    const collectLocalStats = jest.fn(async (_out: unknown, dirsOut?: Set<string>) => {
+      for (const dir of disk) dirsOut?.add(dir);
+    });
+    const enumerateIncludedConfigPaths = jest.fn(async (_dirsOut?: Set<string>): Promise<string[]> => []);
+    const client = {
+      getFiles: async () => [] as RemoteFileInfo[],
+      getDirectories: async () => serverDirs,
+      recalcChecksum: async () => null,
+    } as unknown as IWebDAVClient;
+    const env = build({
+      app, stateDB, journal, mergeBase, deletion,
+      localScanner: { collectLocalStats } as unknown as LocalScanner,
+      enumerateIncludedConfigPaths,
+      connect: async () => client,
+    });
+    // What a following complete sync would judge: the disk walk's folders plus the index, against the server and State.
+    const nextSyncDeletions = async (): Promise<string[]> => {
+      const walked = new Set<string>();
+      await collectLocalStats(new Map(), walked);
+      const remoteMap = new Map(serverDirs.map((d) => [d.path, d] as const));
+      return classifyDirectories(remoteMap, localFolderSet(app.vault, walked), new Map(tracked), () => false).deleteRemote;
+    };
+    return {
+      ...env, client, adapter, disk, tracked, calls, collectLocalStats, enumerateIncludedConfigPaths, nextSyncDeletions,
+    };
+  }
+
+  it('[SPEC:MIR-7] a dot folder present on both sides is neither created nor deleted by the plan, keeps its tracking, and is no deletion candidate afterwards', async () => {
+    const world = dotWorld({ disk: [SKILLS], server: [SKILLS], tracked: [SKILLS] });
+
+    const plan = await world.mirror.planRemoteMirror();
+
+    expect(plan.ok).toBe(true);
+    expect(plan.createDirs).toEqual([]);
+    expect(plan.deleteDirs).toEqual([]);
+    // The disk walk's folders go to the scanner and the config enumeration alike, into one shared set.
+    expect(world.collectLocalStats).toHaveBeenCalledTimes(1);
+    const walked = world.collectLocalStats.mock.calls[0][1];
+    expect(walked).toBeInstanceOf(Set);
+    expect(world.enumerateIncludedConfigPaths.mock.calls[0][0]).toBe(walked);
+
+    const result = await world.mirror.applyRemoteMirror(world.client, plan);
+
+    expect(result.errors).toEqual([]);
+    expect(result.deleted).toBe(0);
+    expect(result.createdDirs).toBe(0);
+    expect(world.adapter.mkdir).not.toHaveBeenCalled();
+    expect(world.adapter.trashSystem).not.toHaveBeenCalled();
+    expect(world.adapter.trashLocal).not.toHaveBeenCalled();
+    expect([...world.disk].sort()).toEqual([ARCHIVE, SKILLS]);
+    // Tracking is kept (re-recorded from the walk, never dropped).
+    expect(world.calls.deleteDir).toEqual([]);
+    expect([...world.tracked.keys()].sort()).toEqual([ARCHIVE, SKILLS]);
+    expect(world.calls.setDir.sort()).toEqual([ARCHIVE, SKILLS]);
+    // The next complete sync sees both folders on both sides and tracked: nothing to delete on the server.
+    expect(await world.nextSyncDeletions()).toEqual([]);
+  });
+
+  it('[SPEC:MIR-7] a dot folder that only the server has is created locally, tracked, and left alone by the next sync', async () => {
+    const world = dotWorld({ disk: [], server: [SKILLS], tracked: [] });
+
+    const plan = await world.mirror.planRemoteMirror();
+    expect(plan.createDirs.sort()).toEqual([ARCHIVE, SKILLS]);
+    expect(plan.deleteDirs).toEqual([]);
+
+    const result = await world.mirror.applyRemoteMirror(world.client, plan);
+
+    expect(result.errors).toEqual([]);
+    expect(result.createdDirs).toBe(2);
+    expect([...world.tracked.keys()].sort()).toEqual([ARCHIVE, SKILLS]);
+    expect(await world.nextSyncDeletions()).toEqual([]);
+  });
+
+  it('[SPEC:MIR-8] a local-only dot folder is part of the plan\'s deletions and is removed per the Deleted files setting', async () => {
+    const world = dotWorld({ disk: [SKILLS, LOCAL_ONLY], server: [SKILLS], tracked: [SKILLS] });
+
+    const plan = await world.mirror.planRemoteMirror();
+
+    expect(plan.ok).toBe(true);
+    expect(plan.createDirs).toEqual([]);
+    expect(plan.deleteDirs).toEqual([LOCAL_ONLY]);
+
+    const result = await world.mirror.applyRemoteMirror(world.client, plan);
+
+    expect(world.adapter.trashSystem).toHaveBeenCalledTimes(1);
+    expect(world.adapter.trashSystem).toHaveBeenCalledWith(LOCAL_ONLY);
+    expect(result.errors).toEqual([]);
+    expect(result.deleted).toBe(1);
+    expect([...world.disk].sort()).toEqual([ARCHIVE, SKILLS]);
+    expect([...world.tracked.keys()].sort()).toEqual([ARCHIVE, SKILLS]);
+    expect(await world.nextSyncDeletions()).toEqual([]);
+  });
+
+  describe.each<[string, Partial<World>]>([
+    ['the removal throws', { trashThrows: [LOCAL_ONLY] }],
+    ['the folder is still on the disk after the removal', { stillThereAfterTrash: [LOCAL_ONLY] }],
+    ['the disk cannot be asked (stat throws), which counts as still there', { statThrows: [LOCAL_ONLY] }],
+  ])('a local-only dot folder that could not be removed: %s', (_label, failure) => {
+    it('[SPEC:MIR-8] is reported as an error and stays tracked, so no sync deletes it from the server or uploads it', async () => {
+      const world = dotWorld({
+        disk: [SKILLS, LOCAL_ONLY], server: [SKILLS], tracked: [SKILLS, LOCAL_ONLY], ...failure,
+      });
+
+      const plan = await world.mirror.planRemoteMirror();
+      expect(plan.deleteDirs).toEqual([LOCAL_ONLY]);
+
+      const result = await world.mirror.applyRemoteMirror(world.client, plan);
+
+      expect(result.deleted).toBe(0);
+      expect(result.errors.map((e) => e.path)).toEqual([LOCAL_ONLY]);
+      // Tracked at the leftover's place: untracked, the next sync would create it on the server.
+      expect(world.tracked.has(LOCAL_ONLY)).toBe(true);
+      expect(world.tracked.has(SKILLS)).toBe(true);
+    });
   });
 });

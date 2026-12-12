@@ -33,10 +33,14 @@ interface World {
   tracked: DirState[];
   // File paths the state DB tracks (a trashed folder drops its subtree's tracking).
   trackedFiles: string[];
+  // Folders on the disk that the vault index does not list (the disk walk finds them).
+  disk: string[];
+  // Files on the disk.
+  diskFiles: string[];
 }
 
 function build(world: Partial<World> = {}, over: Partial<DirectoryDeps> = {}) {
-  const w: World = { remote: [], local: [], tracked: [], trackedFiles: [], ...world };
+  const w: World = { remote: [], local: [], tracked: [], trackedFiles: [], disk: [], diskFiles: [], ...world };
 
   const calls = {
     createDirectory: [] as string[],
@@ -75,7 +79,22 @@ function build(world: Partial<World> = {}, over: Partial<DirectoryDeps> = {}) {
   const deps: DirectoryDeps = {
     app: {
       vault: {
-        adapter: { mkdir: async (p: string) => { calls.mkdir.push(p); } },
+        adapter: {
+          mkdir: async (p: string) => { calls.mkdir.push(p); },
+          // The disk, not the vault index: a folder is there if the index lists it or the disk walk found it.
+          stat: async (p: string) => {
+            if (w.local.includes(p) || w.disk.includes(p)) return { type: 'folder', size: 0, mtime: 0, ctime: 0 };
+            if (w.diskFiles.includes(p)) return { type: 'file', size: 0, mtime: 0, ctime: 0 };
+            return null;
+          },
+          trashSystem: async (p: string) => {
+            calls.order.push(`trashSystem:${p}`);
+            w.disk = w.disk.filter((d) => d !== p);
+            return true;
+          },
+          trashLocal: async (p: string) => { calls.order.push(`trashLocal:${p}`); },
+          rmdir: async (p: string, _recursive: boolean) => { calls.order.push(`rmdir:${p}`); },
+        },
         getAllFolders: () => w.local.map((p) => new TFolder(p)),
         getAbstractFileByPath: (p: string) => (w.local.includes(p) ? new TFolder(p) : null),
       },
@@ -122,6 +141,8 @@ function build(world: Partial<World> = {}, over: Partial<DirectoryDeps> = {}) {
     reconciler: new DirectoryReconciler(deps),
     client,
     calls,
+    // The folders the disk walk found outside the vault index (reconcileDirectories' third argument).
+    unindexed: () => new Set(w.disk),
     setDirsEmpty: (v: boolean) => { dirsEmpty = v; },
     failListing: () => { listingFails = true; },
   };
@@ -129,52 +150,52 @@ function build(world: Partial<World> = {}, over: Partial<DirectoryDeps> = {}) {
 
 describe('DirectoryReconciler.reconcileDirectories — the three-way classification', () => {
   it('creates on the remote a folder that exists locally and was never tracked (L !R !T)', async () => {
-    const { reconciler, client, calls } = build({ local: ['New'] });
-    await reconciler.reconcileDirectories(client, summary());
+    const { reconciler, client, calls, unindexed } = build({ local: ['New'] });
+    await reconciler.reconcileDirectories(client, summary(), unindexed());
     expect(calls.createDirectory).toEqual(['New']);
     expect(calls.setDir).toContain('New');
   });
 
   it('creates locally a folder that exists remotely and was never tracked (!L R !T)', async () => {
-    const { reconciler, client, calls } = build({ remote: [dir('FromOther')] });
-    await reconciler.reconcileDirectories(client, summary());
+    const { reconciler, client, calls, unindexed } = build({ remote: [dir('FromOther')] });
+    await reconciler.reconcileDirectories(client, summary(), unindexed());
     expect(calls.mkdir).toEqual(['FromOther']);
     expect(calls.setDir).toContain('FromOther');
   });
 
   it('deletes on the remote a tracked folder that is gone locally (!L R T)', async () => {
-    const { reconciler, client, calls } = build({
+    const { reconciler, client, calls, unindexed } = build({
       remote: [dir('Gone')], tracked: [{ path: 'Gone', remoteFileId: null }],
     });
     const s = summary();
-    await reconciler.reconcileDirectories(client, s);
+    await reconciler.reconcileDirectories(client, s, unindexed());
     expect(calls.deleteCollection).toEqual(['Gone']);
     expect(calls.deleteDir).toContain('Gone');
     expect(s.deletedCount).toBe(1);
   });
 
   it('trashes locally a tracked folder that is gone remotely (L !R T)', async () => {
-    const { reconciler, client, calls } = build({
+    const { reconciler, client, calls, unindexed } = build({
       local: ['Removed'], tracked: [{ path: 'Removed', remoteFileId: null }],
     });
-    await reconciler.reconcileDirectories(client, summary());
+    await reconciler.reconcileDirectories(client, summary(), unindexed());
     expect(calls.trash).toEqual(['Removed']);
     expect(calls.deleteDir).toContain('Removed');
   });
 
   it('keeps tracking a folder present on both sides, refreshing its remote id (L R)', async () => {
-    const { reconciler, client, calls } = build({
+    const { reconciler, client, calls, unindexed } = build({
       local: ['Both'], remote: [dir('Both', 'fid-9')], tracked: [{ path: 'Both', remoteFileId: null }],
     });
-    await reconciler.reconcileDirectories(client, summary());
+    await reconciler.reconcileDirectories(client, summary(), unindexed());
     expect(calls.setDir).toEqual(['Both']);
     expect(calls.deleteCollection).toEqual([]);
     expect(calls.trash).toEqual([]);
   });
 
   it('forgets a tracked folder that is gone from both sides (!L !R T)', async () => {
-    const { reconciler, client, calls } = build({ tracked: [{ path: 'Vanished', remoteFileId: null }] });
-    await reconciler.reconcileDirectories(client, summary());
+    const { reconciler, client, calls, unindexed } = build({ tracked: [{ path: 'Vanished', remoteFileId: null }] });
+    await reconciler.reconcileDirectories(client, summary(), unindexed());
     expect(calls.deleteDir).toEqual(['Vanished']);
     // Nothing to delete anywhere — it is already absent on both sides.
     expect(calls.deleteCollection).toEqual([]);
@@ -182,11 +203,11 @@ describe('DirectoryReconciler.reconcileDirectories — the three-way classificat
   });
 
   it('skips excluded paths entirely, in every direction', async () => {
-    const { reconciler, client, calls } = build(
+    const { reconciler, client, calls, unindexed } = build(
       { local: ['.git'], remote: [dir('.trash')], tracked: [{ path: '.git', remoteFileId: null }] },
       { isSystemExcluded: (p) => p === '.git' || p === '.trash' },
     );
-    await reconciler.reconcileDirectories(client, summary());
+    await reconciler.reconcileDirectories(client, summary(), unindexed());
     expect(calls).toMatchObject({ createDirectory: [], mkdir: [], deleteCollection: [], trash: [] });
   });
 });
@@ -204,27 +225,27 @@ describe('DirectoryReconciler.reconcileDirectories — the mass-delete breaker',
 
   it('deletes normally when the destructive set is within the limit', async () => {
     // Automatic limit is max(20, tracked*0.2) = 20 for a small set, so 20 deletions do NOT trip it.
-    const { reconciler, client, calls } = build(allGoneLocally(20));
+    const { reconciler, client, calls, unindexed } = build(allGoneLocally(20));
     const s = summary();
-    await reconciler.reconcileDirectories(client, s);
+    await reconciler.reconcileDirectories(client, s, unindexed());
     expect(calls.deleteCollection).toHaveLength(20);
     expect(s.errorCount).toBe(0);
   });
 
   it('refuses the WHOLE destructive set once the limit is exceeded', async () => {
     // 21 > max(20, 21*0.2=4) ⇒ breaker fires. Nothing is deleted — not "all but one".
-    const { reconciler, client, calls } = build(allGoneLocally(21));
+    const { reconciler, client, calls, unindexed } = build(allGoneLocally(21));
     const s = summary();
-    await reconciler.reconcileDirectories(client, s);
+    await reconciler.reconcileDirectories(client, s, unindexed());
     expect(calls.deleteCollection).toEqual([]);
     expect(calls.trash).toEqual([]);
     expect(s.errorCount).toBe(1);
   });
 
   it('records the refused paths so the user can settle them later', async () => {
-    const { reconciler, client } = build(allGoneLocally(21));
+    const { reconciler, client, unindexed } = build(allGoneLocally(21));
     const s = summary();
-    await reconciler.reconcileDirectories(client, s);
+    await reconciler.reconcileDirectories(client, s, unindexed());
     const entry = s.errors.find((e) => e.path === '(dir mass-delete breaker)');
     expect(entry?.dirBreakerSkipped?.deleteRemote).toHaveLength(21);
     expect(entry?.dirBreakerSkipped?.trashLocal).toEqual([]);
@@ -233,96 +254,96 @@ describe('DirectoryReconciler.reconcileDirectories — the mass-delete breaker',
   it('still applies the non-destructive half while the breaker holds the rest', async () => {
     // Creations are never part of the destructive set, so they must not be collateral damage.
     const w = allGoneLocally(21);
-    const { reconciler, client, calls } = build({ ...w, local: ['Fresh'] });
-    await reconciler.reconcileDirectories(client, summary());
+    const { reconciler, client, calls, unindexed } = build({ ...w, local: ['Fresh'] });
+    await reconciler.reconcileDirectories(client, summary(), unindexed());
     expect(calls.createDirectory).toEqual(['Fresh']);
     expect(calls.deleteCollection).toEqual([]);
   });
 
   it('honours an explicit limit of 0 as "breaker off"', async () => {
-    const { reconciler, client, calls } = build(allGoneLocally(50), { massDeleteLimit: () => 0 });
-    await reconciler.reconcileDirectories(client, summary());
+    const { reconciler, client, calls, unindexed } = build(allGoneLocally(50), { massDeleteLimit: () => 0 });
+    await reconciler.reconcileDirectories(client, summary(), unindexed());
     expect(calls.deleteCollection).toHaveLength(50);
   });
 
   it('honours a fixed positive limit', async () => {
-    const { reconciler, client, calls } = build(allGoneLocally(5), { massDeleteLimit: () => 4 });
-    await reconciler.reconcileDirectories(client, summary());
+    const { reconciler, client, calls, unindexed } = build(allGoneLocally(5), { massDeleteLimit: () => 4 });
+    await reconciler.reconcileDirectories(client, summary(), unindexed());
     expect(calls.deleteCollection).toEqual([]); // 5 > 4 ⇒ refused
   });
 });
 
 describe('DirectoryReconciler.reconcileDirectories — ordering and safety', () => {
   it('creates parents before children', async () => {
-    const { reconciler, client, calls } = build({ local: ['a/b/c', 'a', 'a/b'] });
-    await reconciler.reconcileDirectories(client, summary());
+    const { reconciler, client, calls, unindexed } = build({ local: ['a/b/c', 'a', 'a/b'] });
+    await reconciler.reconcileDirectories(client, summary(), unindexed());
     expect(calls.createDirectory).toEqual(['a', 'a/b', 'a/b/c']);
   });
 
   it('deletes children before parents', async () => {
     const paths = ['a', 'a/b', 'a/b/c'];
-    const { reconciler, client, calls } = build({
+    const { reconciler, client, calls, unindexed } = build({
       remote: paths.map((p) => dir(p)), tracked: paths.map((p) => ({ path: p, remoteFileId: null })),
     });
-    await reconciler.reconcileDirectories(client, summary());
+    await reconciler.reconcileDirectories(client, summary(), unindexed());
     expect(calls.deleteCollection).toEqual(['a/b/c', 'a/b', 'a']);
   });
 
   it('keeps a remote folder that still has children rather than deleting it', async () => {
-    const { reconciler, client, calls, setDirsEmpty } = build({
+    const { reconciler, client, calls, setDirsEmpty, unindexed } = build({
       remote: [dir('Busy')], tracked: [{ path: 'Busy', remoteFileId: null }],
     });
     setDirsEmpty(false);
-    await reconciler.reconcileDirectories(client, summary());
+    await reconciler.reconcileDirectories(client, summary(), unindexed());
     expect(calls.deleteCollection).toEqual([]);
     expect(calls.deleteDir).not.toContain('Busy'); // still tracked → retried next sync
   });
 
   it('takes a lock around each remote collection delete', async () => {
-    const { reconciler, client, calls } = build({
+    const { reconciler, client, calls, unindexed } = build({
       remote: [dir('X')], tracked: [{ path: 'X', remoteFileId: null }],
     });
-    await reconciler.reconcileDirectories(client, summary());
+    await reconciler.reconcileDirectories(client, summary(), unindexed());
     expect(calls.lock).toEqual(['X']);
   });
 
   it('stops pulling new work once cancelled', async () => {
     let cancelled = false;
-    const { reconciler, client, calls } = build(
+    const { reconciler, client, calls, unindexed } = build(
       { local: ['a', 'b', 'c'] },
       { isCancelled: () => cancelled },
     );
     cancelled = true;
-    await reconciler.reconcileDirectories(client, summary());
+    await reconciler.reconcileDirectories(client, summary(), unindexed());
     expect(calls.createDirectory).toEqual([]);
   });
 
   it('abandons the session when the remote listing fails, touching nothing', async () => {
     // A failed listing must never be read as "the remote has no folders".
-    const { reconciler, client, calls, failListing } = build({
+    const { reconciler, client, calls, failListing, unindexed } = build({
       local: ['Keep'], tracked: [{ path: 'Keep', remoteFileId: null }],
     });
     failListing();
-    await reconciler.reconcileDirectories(client, summary());
+    await reconciler.reconcileDirectories(client, summary(), unindexed());
     expect(calls).toMatchObject({ createDirectory: [], mkdir: [], deleteCollection: [], trash: [] });
   });
 
   it('uses the cached directory list instead of listing when one is supplied', async () => {
     // Root-ETag short-circuit: the tracked set IS the remote set, so no PROPFIND is issued.
-    const { reconciler, client, calls, failListing } = build({ local: ['Both'] });
+    const { reconciler, client, calls, failListing, unindexed } = build({ local: ['Both'] });
     failListing(); // would throw if the listing were attempted
-    await reconciler.reconcileDirectories(client, summary(), [dir('Both', 'fid-1')]);
+    await reconciler.reconcileDirectories(client, summary(), unindexed(), [dir('Both', 'fid-1')]);
     expect(calls.setDir).toEqual(['Both']);
   });
 
   it('records a per-path failure without aborting the rest', async () => {
-    const { reconciler, client, calls } = build({ local: ['ok1', 'bad', 'ok2'] });
+    const { reconciler, client, calls, unindexed } = build({ local: ['ok1', 'bad', 'ok2'] });
     const s = summary();
     // Make one create fail; the other two must still be attempted.
     const orig = (client as unknown as { createDirectory: (p: string) => Promise<void> }).createDirectory;
     (client as unknown as { createDirectory: (p: string) => Promise<void> }).createDirectory =
       async (p: string) => { if (p === 'bad') throw new Error('boom'); await orig(p); };
-    await reconciler.reconcileDirectories(client, s);
+    await reconciler.reconcileDirectories(client, s, unindexed());
     expect(calls.createDirectory).toEqual(['ok1', 'ok2']);
     expect(s.errorCount).toBe(1);
     expect(s.errors[0].message).toContain('dir create (remote) failed');
@@ -398,13 +419,13 @@ describe('DirectoryReconciler.resolveAllSkippedDirs', () => {
 // indistinguishable from a user deletion, so the next sync would propagate it to the server (issue #46).
 describe('[SPEC:DTV-3] DirectoryReconciler.reconcileDirectories — a plugin trash is not a user deletion', () => {
   it('[SPEC:GDP-4] forgets the whole subtree, not just the folder row', async () => {
-    const { reconciler, client, calls } = build({
+    const { reconciler, client, calls, unindexed } = build({
       local: ['F'],
       tracked: [{ path: 'F', remoteFileId: null }],
       trackedFiles: ['F/a.md', 'F/sub/b.md'],
     });
 
-    await reconciler.reconcileDirectories(client, summary());
+    await reconciler.reconcileDirectories(client, summary(), unindexed());
 
     expect(calls.trash).toEqual(['F']);
     expect(calls.deleteFile.sort()).toEqual(['F/a.md', 'F/sub/b.md']);
@@ -420,13 +441,13 @@ describe('[SPEC:DTV-3] DirectoryReconciler.reconcileDirectories — a plugin tra
   });
 
   it('[SPEC:GDP-4] leaves siblings that merely share a name prefix tracked', async () => {
-    const { reconciler, client, calls } = build({
+    const { reconciler, client, calls, unindexed } = build({
       local: ['F'],
       tracked: [{ path: 'F', remoteFileId: null }],
       trackedFiles: ['F/a.md', 'F2/note.md', 'F.md', 'FF/note.md'],
     });
 
-    await reconciler.reconcileDirectories(client, summary());
+    await reconciler.reconcileDirectories(client, summary(), unindexed());
 
     expect(calls.deleteFile).toEqual(['F/a.md']);
   });
@@ -435,14 +456,17 @@ describe('[SPEC:DTV-3] DirectoryReconciler.reconcileDirectories — a plugin tra
   // would strand files that are still sitting on disk, and the sync after would re-upload them as
   // brand-new — the user's folder would silently come back.
   it('[SPEC:GDP-5] drops nothing when the trash itself fails', async () => {
-    const { reconciler, client, calls } = build({
+    const { reconciler, client, calls, unindexed } = build({
       local: ['F'],
       tracked: [{ path: 'F', remoteFileId: null }],
       trackedFiles: ['F/a.md'],
     }, {
       app: {
         vault: {
-          adapter: { mkdir: async () => undefined },
+          adapter: {
+            mkdir: async () => undefined,
+            stat: async (p: string) => (p === 'F' ? { type: 'folder', size: 0, mtime: 0, ctime: 0 } : null),
+          },
           getAllFolders: () => [new TFolder('F')],
           getAbstractFileByPath: () => new TFolder('F'),
         },
@@ -451,7 +475,7 @@ describe('[SPEC:DTV-3] DirectoryReconciler.reconcileDirectories — a plugin tra
     });
 
     const s = summary();
-    await reconciler.reconcileDirectories(client, s);
+    await reconciler.reconcileDirectories(client, s, unindexed());
 
     expect(calls.deleteFile).toEqual([]);
     expect(calls.deleteDir).toEqual([]);
@@ -464,13 +488,13 @@ describe('[SPEC:DTV-3] DirectoryReconciler.reconcileDirectories — a plugin tra
   // watch mode could act on them first. So the paths are registered as the plugin's own doing
   // BEFORE the trash, which is the same mechanism downloads already use to avoid an upload loop.
   it('[SPEC:GDP-6] registers the subtree as its own vault event before trashing, not after', async () => {
-    const { reconciler, client, calls } = build({
+    const { reconciler, client, calls, unindexed } = build({
       local: ['F'],
       tracked: [{ path: 'F', remoteFileId: null }],
       trackedFiles: ['F/a.md', 'F/sub/b.md'],
     });
 
-    await reconciler.reconcileDirectories(client, summary());
+    await reconciler.reconcileDirectories(client, summary(), unindexed());
 
     expect(calls.markOwnEvent.sort()).toEqual(['F', 'F/a.md', 'F/sub/b.md']);
     expect(calls.order.indexOf('trash:F')).toBe(calls.order.length - 1);
@@ -482,7 +506,7 @@ describe('[SPEC:DTV-3] DirectoryReconciler.reconcileDirectories — a plugin tra
   // The verify-before-trash gate in front of all of this must stay shut: absence from the listing is
   // a reason to ask the server, not a reason to delete.
   it('[SPEC:GDP-7] neither trashes nor forgets anything when the server still has the folder', async () => {
-    const { reconciler, client, calls } = build({
+    const { reconciler, client, calls, unindexed } = build({
       local: ['F'],
       tracked: [{ path: 'F', remoteFileId: null }],
       trackedFiles: ['F/a.md'],
@@ -490,7 +514,7 @@ describe('[SPEC:DTV-3] DirectoryReconciler.reconcileDirectories — a plugin tra
     (client as unknown as { remoteExists: (p: string) => Promise<boolean> }).remoteExists =
       async () => true;
 
-    await reconciler.reconcileDirectories(client, summary());
+    await reconciler.reconcileDirectories(client, summary(), unindexed());
 
     expect(calls.trash).toEqual([]);
     expect(calls.deleteFile).toEqual([]);

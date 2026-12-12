@@ -264,6 +264,94 @@ describe('ConfigSyncResolver.enumerateIncludedPaths', () => {
   });
 });
 
+describe('ConfigSyncResolver.enumerateIncludedPaths(dirsOut)', () => {
+  const THEMES = `${CONFIG_DIR}/themes`;
+  const SNIPPETS = `${CONFIG_DIR}/snippets`;
+
+  // themes/Minimal/{theme.css, img/} and snippets/sub/a.css, with img/ holding no files.
+  function themesAndSnippetsTree() {
+    return {
+      files: {},
+      dirs: {
+        [THEMES]: { files: [], folders: [`${THEMES}/Minimal`] },
+        [`${THEMES}/Minimal`]: { files: [`${THEMES}/Minimal/theme.css`], folders: [`${THEMES}/Minimal/img`] },
+        [`${THEMES}/Minimal/img`]: { files: [], folders: [] },
+        [SNIPPETS]: { files: [], folders: [`${SNIPPETS}/sub`] },
+        [`${SNIPPETS}/sub`]: { files: [`${SNIPPETS}/sub/a.css`], folders: [] },
+      },
+    };
+  }
+
+  it('[SPEC:LDE-12] records the included folders under themes/ and snippets/ but not those two roots', async () => {
+    const adapter = makeAdapter(themesAndSnippetsTree());
+    const r = makeResolver({ syncConfigFolder: true, configSync: { others: true }, adapter });
+    const dirsOut = new Set<string>();
+
+    await r.enumerateIncludedPaths(dirsOut);
+
+    expect(dirsOut.has(`${THEMES}/Minimal`)).toBe(true);
+    expect(dirsOut.has(`${THEMES}/Minimal/img`)).toBe(true);
+    expect(dirsOut.has(`${SNIPPETS}/sub`)).toBe(true);
+    expect(dirsOut.has(THEMES)).toBe(false);
+    expect(dirsOut.has(SNIPPETS)).toBe(false);
+    expect([...dirsOut].sort()).toEqual([`${THEMES}/Minimal`, `${THEMES}/Minimal/img`, `${SNIPPETS}/sub`].sort());
+  });
+
+  it('[SPEC:LDE-12] leaves a listed folder out of dirsOut when isIncluded is false for it', async () => {
+    const tree = themesAndSnippetsTree();
+    const underPluginDir = `${PLUGIN_DIR}/stray`;
+    const outsideConfigDir = 'elsewhere/Minimal';
+    tree.dirs[THEMES] = { files: [], folders: [`${THEMES}/Minimal`, underPluginDir, outsideConfigDir] };
+    const adapter = makeAdapter(tree);
+    const r = makeResolver({ syncConfigFolder: true, configSync: { others: true }, adapter });
+    // Preconditions: the predicate rejects both stray folders, so the test is not vacuous.
+    expect(r.isIncluded(underPluginDir)).toBe(false);
+    expect(r.isIncluded(outsideConfigDir)).toBe(false);
+    const dirsOut = new Set<string>();
+
+    await r.enumerateIncludedPaths(dirsOut);
+
+    expect(dirsOut.has(underPluginDir)).toBe(false);
+    expect(dirsOut.has(outsideConfigDir)).toBe(false);
+    expect(dirsOut.has(`${THEMES}/Minimal`)).toBe(true);
+    for (const d of dirsOut) expect(r.isIncluded(d)).toBe(true);
+  });
+
+  it('[SPEC:LDE-12] leaves dirsOut empty when config-folder sync is off', async () => {
+    const adapter = makeAdapter(themesAndSnippetsTree());
+    const r = makeResolver({ syncConfigFolder: false, configSync: { others: true }, adapter });
+    const dirsOut = new Set<string>();
+
+    await r.enumerateIncludedPaths(dirsOut);
+
+    expect(dirsOut.size).toBe(0);
+  });
+
+  it('[SPEC:LDE-12] leaves dirsOut empty when "Other settings" is off', async () => {
+    const adapter = makeAdapter(themesAndSnippetsTree());
+    const r = makeResolver({ syncConfigFolder: true, configSync: { bookmarks: true, others: false }, adapter });
+    const dirsOut = new Set<string>();
+
+    await r.enumerateIncludedPaths(dirsOut);
+
+    expect(dirsOut.size).toBe(0);
+  });
+
+  it('[SPEC:LDE-12] returns the same paths with and without dirsOut', async () => {
+    const adapter = makeAdapter(themesAndSnippetsTree());
+    const r = makeResolver({ syncConfigFolder: true, configSync: { others: true }, adapter });
+
+    const without = await r.enumerateIncludedPaths();
+    const dirsOut = new Set<string>();
+    const withSet = await r.enumerateIncludedPaths(dirsOut);
+
+    // Non-vacuous: the files are there and the folders were recorded, yet the array is unchanged.
+    expect(without).toEqual(expect.arrayContaining([`${THEMES}/Minimal/theme.css`, `${SNIPPETS}/sub/a.css`]));
+    expect(dirsOut.size).toBeGreaterThan(0);
+    expect(withSet).toEqual(without);
+  });
+});
+
 describe('CONFIG_SYNC_CATEGORIES', () => {
   it('exposes exactly the two settings keys for the UI (feature 029)', () => {
     expect(CONFIG_SYNC_CATEGORIES.map(c => c.key)).toEqual(['bookmarks', 'others']);

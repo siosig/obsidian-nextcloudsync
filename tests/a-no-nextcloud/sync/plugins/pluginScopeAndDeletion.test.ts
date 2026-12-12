@@ -91,14 +91,23 @@ async function buildWorld(input: WorldInput) {
     recalcChecksum: jest.fn(async () => null),
     downloadFile: jest.fn(async (p: string) => toBuf(remote.get(p) ?? '')),
   };
+  // Paths handed to adapter.trashSystem, i.e. removals of paths the vault index does not know.
+  const trashedOnDisk: string[] = [];
   const app = {
     vault: {
       adapter: {
         exists: jest.fn(async (p: string) => vault.has(p)),
+        stat: jest.fn(async (p: string) => (
+          vault.has(p) ? { type: 'file' as const, size: sizeOf(p), mtime: MTIME, ctime: MTIME } : null
+        )),
+        trashSystem: jest.fn(async (p: string) => { trashedOnDisk.push(p); removed.push(p); vault.delete(p); return true; }),
+        trashLocal: jest.fn(async (p: string) => { removed.push(p); vault.delete(p); }),
         remove: jest.fn(async (p: string) => { removed.push(p); vault.delete(p); }),
+        rmdir: jest.fn(async (p: string) => { removed.push(p); }),
         mkdir: jest.fn(async () => undefined),
       },
-      getAbstractFileByPath: (p: string) => (vault.has(p) ? new TFile(p) : null),
+      // Like the real vault index, a root dot path (`.obsidian/...`) is not known to it.
+      getAbstractFileByPath: (p: string) => (vault.has(p) && !p.startsWith('.') ? new TFile(p) : null),
       getAllFolders: () => [],
       configDir: CONFIG_DIR,
     },
@@ -117,7 +126,7 @@ async function buildWorld(input: WorldInput) {
   const sync = async (): Promise<void> => { await engine.syncManual({ manual: true }); await stateDB.flush(); };
   const uploaded = (): string[] => client.uploadFile.mock.calls.map(c => (c as unknown as [string])[0]);
   const deletedRemote = (): string[] => client.deleteFile.mock.calls.map(c => (c as unknown as [string])[0]);
-  return { vault, remote, writes, removed, client, engine, stateDB, sync, uploaded, deletedRemote };
+  return { vault, remote, writes, removed, trashedOnDisk, client, engine, stateDB, sync, uploaded, deletedRemote };
 }
 
 beforeEach(() => {
@@ -224,6 +233,8 @@ describe('[SPEC:CPS-12] deleting a listed plugin\'s files is an ordinary deletio
     expect(w.engine.getLastSessionSummary()?.errors.find(e => e.path === '(mass-delete breaker)')).toBeUndefined();
     for (const p of [...PLUGIN_FILES, ...notes(10)]) expect(w.vault.has(p)).toBe(false);
     expect(w.vault.has('kept.md')).toBe(true);
+    // The plugin files are outside the vault index, so they are removed through the adapter (system trash).
+    expect([...w.trashedOnDisk].sort()).toEqual([...PLUGIN_FILES].sort());
   });
 
   it('honours an explicit massDeleteLimit for plugin files like for any other file', async () => {

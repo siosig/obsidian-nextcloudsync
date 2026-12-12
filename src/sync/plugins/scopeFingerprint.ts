@@ -16,8 +16,8 @@ export interface SyncScopeInput {
 export function computeSyncScopeFingerprint(input: SyncScopeInput): string {
   const { syncConfigFolder, configSync, excludedFolders, syncedCommunityPlugins } = input;
   return JSON.stringify([
-    // Bump when a real scan must run once after an upgrade (v2: listings carry nc:creation_time, docs/spec.md §9.7).
-    'scope-v2',
+    // Bump when a real scan must run once after an upgrade (v2: listings carry nc:creation_time, docs/spec.md §9.7; v3: nested dot paths left the sync scope and folders outside the vault index are judged on disk, docs/spec.md §8a.1).
+    'scope-v3',
     syncConfigFolder,
     syncConfigFolder ? Object.entries(configSync).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)) : [],
     [...excludedFolders].sort(),

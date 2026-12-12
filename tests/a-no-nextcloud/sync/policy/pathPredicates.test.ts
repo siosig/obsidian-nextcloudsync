@@ -1,8 +1,17 @@
-// Direct tests for the small path predicates; no [SPEC:...] tags (see localUnchanged.test.ts).
+// Direct tests for the small path predicates; only the dot-segment predicates carry a [SPEC:...] tag
+// (see localUnchanged.test.ts for the untagged convention).
 // Each is load bearing: parentDir keys the per-directory serialisation that avoids Nextcloud's 423
-// directory locks, isDotName gates the adapter walk that covers what Vault.getFiles() omits, and
-// isTextEligible decides whether Compare offers a text diff.
-import { parentDir, isDotName, isTextEligible } from '../../../../src/sync/policy';
+// directory locks, isDotName gates the adapter walk that covers what Vault.getFiles() omits,
+// hasDotSegment / isNestedDotPath decide which paths Obsidian's vault index omits and which paths are
+// out of sync scope, and isTextEligible decides whether Compare offers a text diff.
+import {
+  parentDir,
+  isDotName,
+  isTextEligible,
+  hasDotSegment,
+  isNestedDotPath,
+  isSystemExcluded,
+} from '../../../../src/sync/policy';
 
 describe('parentDir', () => {
   it('returns the empty string for a root-level file', () => {
@@ -37,6 +46,43 @@ describe('isDotName', () => {
   it('handles a bare root path', () => {
     expect(isDotName('note.md')).toBe(false);
     expect(isDotName('')).toBe(false);
+  });
+});
+
+describe('hasDotSegment / isNestedDotPath', () => {
+  // [SPEC:NDP-1] path, hasDotSegment, isNestedDotPath
+  const table: Array<[string, boolean, boolean]> = [
+    ['', false, false],
+    ['Notes/A', false, false],
+    ['.archive', true, false],
+    ['.archive/x/.y', true, false],
+    ['.obsidian/themes/Minimal', true, false],
+    ['Example/.hidden', true, true],
+    ['Example/.hidden/child', true, true],
+    ['a/b/.c/d.md', true, true],
+    // A dot inside a name is not a dot-prefixed segment.
+    ['Notes/file.v2.md', false, false],
+    // An empty segment is not a dot-prefixed segment.
+    ['a//b', false, false],
+  ];
+
+  it.each(table)('[SPEC:NDP-1] %j → hasDotSegment %j, isNestedDotPath %j', (path, dotSeg, nested) => {
+    expect(hasDotSegment(path)).toBe(dotSeg);
+    expect(isNestedDotPath(path)).toBe(nested);
+  });
+
+  // [SPEC:NDP-1] The same table through the scope rule: only a nested dot path is out of scope; root dot paths
+  // and config-folder paths are decided by the rules that existed before.
+  it('[SPEC:NDP-1] isSystemExcluded is true exactly for the nested dot paths of the table', () => {
+    const context = {
+      excludedFolders: [] as readonly string[],
+      isUnderConfigDir: (p: string): boolean => p.startsWith('.obsidian'),
+      isConfigPathIncluded: (): boolean => true,
+    };
+    for (const [path, , nested] of table) {
+      if (path === '') continue; // the vault root is never a path to judge
+      expect({ path, excluded: isSystemExcluded(path, context) }).toEqual({ path, excluded: nested });
+    }
   });
 });
 

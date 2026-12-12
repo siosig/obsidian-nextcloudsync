@@ -3,8 +3,9 @@
 // Two properties: (a) ALL THREE stores are dropped for every path, never a subset; (b) the prefix match
 // requires a real separator, so a sibling named `F2` is untouched. (docs/spec.md §8)
 import {
-  collectSubtreePaths, dropSubtreeTracking, SubtreeTrackingDeps,
+  collectSubtreePaths, dropSubtreeTracking, dropTrackingWhere, SubtreeTrackingDeps,
 } from '../../../../src/sync/deletion/subtreeTracking';
+import { isNestedDotPath } from '../../../../src/sync/policy';
 
 function build(trackedFiles: string[], trackedDirs: string[]) {
   let files = [...trackedFiles];
@@ -96,5 +97,56 @@ describe('[SPEC:GDP-3] dropSubtreeTracking — all three stores, or none', () =>
     expect(dropSubtreeTracking(deps, '')).toEqual({ files: 0, dirs: 0 });
     expect(calls.deleteFile).toEqual([]);
     expect(calls.deleteDir).toEqual([]);
+  });
+});
+
+describe('[SPEC:NDP-2] dropTrackingWhere — a path leaves the sync scope by rule, not by user choice', () => {
+  const trackedFiles = ['Example/.hidden/note.md', 'Notes/a.md'];
+  const trackedDirs = ['Example/.hidden', 'Example/.hidden/child', 'Notes'];
+
+  it('drops all three stores for the files and the folders the predicate selects, and nothing else', () => {
+    const { deps, calls, remaining } = build(trackedFiles, trackedDirs);
+    const dropped = dropTrackingWhere(deps, isNestedDotPath);
+    expect(dropped).toEqual({ files: 1, dirs: 2 });
+    expect(calls.deleteFile).toEqual(['Example/.hidden/note.md']);
+    expect(calls.dropBase).toEqual(['Example/.hidden/note.md']);
+    expect(calls.dropSnapshot).toEqual(['Example/.hidden/note.md']);
+    expect(calls.deleteDir.sort()).toEqual(['Example/.hidden', 'Example/.hidden/child']);
+    expect(remaining()).toEqual({ files: ['Notes/a.md'], dirs: ['Notes'] });
+  });
+
+  it('touches no store when the predicate selects nothing', () => {
+    const { deps, calls } = build(trackedFiles, trackedDirs);
+    expect(dropTrackingWhere(deps, () => false)).toEqual({ files: 0, dirs: 0 });
+    expect(calls.deleteFile).toEqual([]);
+    expect(calls.deleteDir).toEqual([]);
+    expect(calls.dropBase).toEqual([]);
+    expect(calls.dropSnapshot).toEqual([]);
+  });
+
+  it('is idempotent: a second call finds nothing left', () => {
+    const { deps } = build(trackedFiles, trackedDirs);
+    dropTrackingWhere(deps, isNestedDotPath);
+    expect(dropTrackingWhere(deps, isNestedDotPath)).toEqual({ files: 0, dirs: 0 });
+  });
+
+  it('does not skip a row when a delete shrinks the stored list during the walk', () => {
+    // The store hands out a fresh array per call but deletes from the live one: the paths must be copied first.
+    const files = ['x/.a/1.md', 'x/.a/2.md', 'x/.a/3.md', 'keep.md'];
+    const live = [...files];
+    const deleted: string[] = [];
+    const deps: SubtreeTrackingDeps = {
+      stateDB: {
+        getAllFiles: () => live.map((path) => ({ path })),
+        getAllDirs: () => [],
+        deleteFile: (p: string) => { deleted.push(p); live.splice(live.indexOf(p), 1); },
+        deleteDir: () => { /* none */ },
+      } as unknown as SubtreeTrackingDeps['stateDB'],
+      mergeBase: { drop: () => { /* noop */ } },
+      dropCleanSnapshot: () => { /* noop */ },
+    };
+    expect(dropTrackingWhere(deps, isNestedDotPath)).toEqual({ files: 3, dirs: 0 });
+    expect(deleted).toEqual(['x/.a/1.md', 'x/.a/2.md', 'x/.a/3.md']);
+    expect(live).toEqual(['keep.md']);
   });
 });
