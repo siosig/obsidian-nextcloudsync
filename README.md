@@ -27,10 +27,9 @@ This plugin is still young and some behaviour can be rough around the edges. **P
 
 ---
 
-## What's new in this release (1.0.20-beta.1)
+## What's new in this release (1.0.20-beta.2)
 
-- **Large files no longer make the mobile app run out of memory (1.0.20-beta.1)** — The app keeps a whole response in memory, so downloading a large file could make the mobile app run out of memory and close. A new setting, **Maximum request size (MB)**, limits how much one request may carry. On mobile it defaults to 20 MB; on desktop it defaults to `0`, meaning no limit. A file larger than the limit is downloaded 1 MiB at a time into a temporary file. Its length and SHA-256 are checked before it replaces the local file. A file over the limit is uploaded in chunks. Some files over the limit cannot be transferred this way: the server does not answer range requests, the file has no strong ETag, or the destination cannot take chunked uploads (a public-link share or plain WebDAV). These files are skipped rather than fetched in one request, and a manual sync ends with one notice that counts them. If the app stops twice while handling the same version of a file, that version is left out of sync, with a notice, until the file changes. A pane showing a file replaced this way can switch to an empty view.
-- **Files skipped by "Maximum file size" now sync once you raise the limit (1.0.20-beta.1)** — Previously, a skipped file could stay unsynced after the limit was raised: when nothing had changed on the server, the next sync ended early without looking at it. Now every sync checks all files while any file is skipped, so the file syncs at the next sync.
+- **Dot-prefixed folders are no longer deleted on the server (1.0.20-beta.2)** — Obsidian leaves every path with a dot-prefixed name out of its vault index, so a folder at the top of the vault such as `.config` was read as missing from the disk. The first sync created it from the server; the next sync then queued it for deletion on the server, and the mass-delete safeguard stopped the sync on every run. Now every folder queued for deletion on the server is checked against the disk first, and a folder that is still there is kept. If that check fails for any reason other than "not found", the folder is treated as present, so an I/O error can never cause a deletion. Dot-prefixed paths below a regular folder stay outside the sync scope. There is no setting for this.
 
 For the full version history of every release, see the **[changelog](CHANGELOG.md)**.
 
