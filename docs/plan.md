@@ -39,13 +39,14 @@ flowchart TD
 |---|---|
 | Orchestration, per-file decision | `SyncEngine.ts` |
 | Server capability detection, PROPFIND/REPORT, PUT/MOVE/LOCK | `network/NextcloudClient.ts`, `StandardWebDAVClient.ts` |
+| Untrusted server certificate: failure classification and guidance text, applied at the request boundary | `network/certTrust.ts`, `network/requestWithTimeout.ts` |
 | Pure conflict decision (no I/O) | `sync/ConflictResolver.ts` |
 | Text / frontmatter merge | `sync/merge/*` (ReconcileText → Diff3) |
 | Rename detection | `sync/RenameTracker.ts` |
 | `.obsidian` include/exclude (category opt-in) | `sync/ConfigSyncResolver.ts` |
 | Upload selection (Simple/Chunked) | `sync/upload/*` |
 | Download of a file over the request ceiling: per-connection range-support probe, block-by-block fetch into a staging file with integrity checks, and the final write | `sync/transfer/RangeSupport.ts`, `sync/transfer/RangedDownloader.ts`, `sync/transfer/TransferService.ts` (`writeRemoteRanged`) |
-| Range GET request headers and response mapping | `network/rangeRequest.ts` |
+| Range GET request headers and response mapping (used by `getRange` of both `IWebDAVClient` implementations) | `network/rangeRequest.ts` |
 | Incremental SHA-256 of a received body | `util/sha256Stream.ts` |
 | Crash marker around the processing of a file over the request ceiling | `sync/session/CrashGuard.ts` |
 | Local FS + Vault cache enumeration | `data/LocalAdapter.ts` |
@@ -683,7 +684,7 @@ separate modules. `SyncEngine.ts` keeps orchestration and the per-file decision;
 
 | Location | Contents | Form |
 |---|---|---|
-| `src/sync/policy/index.ts` | `isSystemExcluded` / `isLocallyUnchanged` / `withinSafetyWindow` / `isTextEligible` / `parentDir` / `isDotName` | **Pure functions only** (no classes) |
+| `src/sync/policy/index.ts` | `isSystemExcluded` / `isLocallyUnchanged` / `withinSafetyWindow` / `isTextEligible` / `parentDir` / `isDotName` / `hasDotSegment` (any segment is dot-prefixed, so Obsidian keeps the path out of its vault index) / `isNestedDotPath` (a dot-prefixed segment below a regular first segment: out of sync scope, docs/spec.md §9.3a) | **Pure functions only** (no classes) |
 | `src/sync/scan/LocalScanner.ts` | `scanLocalFiles` / `collectLocalStats` (dot-path completion inside, and the optional `dirsOut` that collects the folders the walk finds outside the vault index) | Class (dependency injection) |
 | `src/sync/scan/localPresence.ts` | Presence of a path on the disk (`probeLocalPresence`, and `probeLocalPresenceAll` limited by `LOCAL_PROBE_CONCURRENCY`) and the local folder set L (`localFolderSet`: the vault index plus the folders the walk found outside it) | Functions (the adapter and the vault are parameters) |
 | `src/sync/scan/RemoteListingSource.ts` | `obtainFullScanListing` (root-ETag short-circuit) / `rebuildRemote*FromState` / `resolveRemoteChecksums` | Class |
