@@ -34,7 +34,10 @@ function build(exists: boolean | (() => Promise<boolean>)) {
   const deps: DirectoryDeps = {
     app: {
       vault: {
-        adapter: { mkdir: async () => undefined },
+        adapter: {
+          mkdir: async () => undefined,
+          stat: async (p: string) => (p === 'Projects/New' ? { type: 'folder', size: 0, mtime: 0, ctime: 0 } : null),
+        },
         getAllFolders: () => [new TFolder('Projects/New')],
         getAbstractFileByPath: (p: string) => (p === 'Projects/New' ? new TFolder(p) : null),
       },
@@ -66,7 +69,7 @@ function build(exists: boolean | (() => Promise<boolean>)) {
 describe('[SPEC:DTV-1] a folder missing from the listing but present on the server is kept', () => {
   it('does not trash it, does not drop its tracking, and says why in the log', async () => {
     const { reconciler, client, calls, logs } = build(true);
-    await reconciler.reconcileDirectories(client, summary());
+    await reconciler.reconcileDirectories(client, summary(), new Set());
 
     expect(calls.trash).toEqual([]);
     expect(calls.deleteDir).toEqual([]);
@@ -79,7 +82,7 @@ describe('[SPEC:DTV-1] a folder missing from the listing but present on the serv
     // delete. NextcloudClient.remoteExists already resolves errors to `true`; this covers a client
     // that rejects instead.
     const { reconciler, client, calls } = build(async () => { throw new Error('offline'); });
-    await reconciler.reconcileDirectories(client, summary());
+    await reconciler.reconcileDirectories(client, summary(), new Set());
     expect(calls.trash).toEqual([]);
     expect(calls.deleteDir).toEqual([]);
   });
@@ -91,7 +94,7 @@ describe('[SPEC:DTV-2] the guard does not silence genuine remote deletions', () 
     // another device stranded on this one forever. A definitive 404 is proof, and it acts on it.
     const { reconciler, client, calls } = build(false);
     const s = summary();
-    await reconciler.reconcileDirectories(client, s);
+    await reconciler.reconcileDirectories(client, s, new Set());
 
     expect(calls.trash).toEqual(['Projects/New']);
     expect(calls.deleteDir).toEqual(['Projects/New']);
@@ -102,7 +105,7 @@ describe('[SPEC:DTV-2] the guard does not silence genuine remote deletions', () 
     const { reconciler, client, calls } = build(false);
     (client as unknown as { getDirectories: () => Promise<unknown[]> }).getDirectories =
       async () => [{ path: 'Projects/New', fileId: null, etag: null, lastModified: 0 }]; // present
-    await reconciler.reconcileDirectories(client, summary());
+    await reconciler.reconcileDirectories(client, summary(), new Set());
     expect(calls.remoteExists).toEqual([]); // L && R: nothing to verify, nothing to pay for
   });
 });

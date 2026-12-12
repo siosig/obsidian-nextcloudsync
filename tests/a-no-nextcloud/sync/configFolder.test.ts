@@ -99,14 +99,23 @@ describe('SyncEngine local-scan injection (config folder)', () => {
 });
 
 describe('SyncEngine remote-deletion scope guard (config folder hard exclusions)', () => {
-  function buildDeletionHarness(s: DavSyncSettings) {
+  // `onDisk` is the fake disk the adapter reads. `getAbstractFileByPath` returns null for every path (outside
+  // the vault index), so a deletion goes through the adapter and follows the "Deleted files" setting.
+  function buildDeletionHarness(s: DavSyncSettings, onDisk: Record<string, 'file' | 'folder'> = {}) {
+    const disk = new Map(Object.entries(onDisk));
+    const stat = jest.fn(async (p: string) => {
+      const type = disk.get(p);
+      return type ? { type, size: 0, mtime: 0, ctime: 0 } : null;
+    });
+    const trashSystem = jest.fn(async (p: string) => { disk.delete(p); return true; });
+    const trashLocal = jest.fn(async () => undefined);
     const remove = jest.fn(async () => undefined);
+    const rmdir = jest.fn(async () => undefined);
     const trashFile = jest.fn(async () => undefined);
-    const exists = jest.fn(async () => true);
     const getAbstractFileByPath = jest.fn(() => null);
     const deleteFile = jest.fn();
     const app = {
-      vault: { adapter: { exists, remove }, getAbstractFileByPath },
+      vault: { adapter: { stat, trashSystem, trashLocal, remove, rmdir }, getAbstractFileByPath },
       fileManager: { trashFile },
     };
     const engine = new SyncEngine({
@@ -122,27 +131,39 @@ describe('SyncEngine remote-deletion scope guard (config folder hard exclusions)
       (engine as unknown as {
         processRemoteDeletion(p: string, s: SyncSessionSummary): Promise<void>;
       }).processRemoteDeletion(path, makeSummary());
-    return { invoke, remove };
+    return { invoke, trashSystem, trashLocal, remove, rmdir };
+  }
+
+  function expectNothingRemoved(h: ReturnType<typeof buildDeletionHarness>): void {
+    for (const fn of [h.trashSystem, h.trashLocal, h.remove, h.rmdir]) expect(fn).not.toHaveBeenCalled();
   }
 
   const allOn = settings(true, { others: true, bookmarks: true });
 
   it('ignores deletion of a community plugin file even with ALL categories on', async () => {
-    const h = buildDeletionHarness(allOn);
-    await h.invoke(`${CONFIG_DIR}/plugins/some-plugin/main.js`);
-    expect(h.remove).not.toHaveBeenCalled();
+    const path = `${CONFIG_DIR}/plugins/some-plugin/main.js`;
+    const h = buildDeletionHarness(allOn, { [path]: 'file' });
+    await h.invoke(path);
+    expectNothingRemoved(h);
   });
 
   it("ignores deletion of this plugin's own state DB even with ALL categories on", async () => {
-    const h = buildDeletionHarness(allOn);
-    await h.invoke(`${PLUGIN_DIR}/state.json`);
-    expect(h.remove).not.toHaveBeenCalled();
+    const path = `${PLUGIN_DIR}/state.json`;
+    const h = buildDeletionHarness(allOn, { [path]: 'file' });
+    await h.invoke(path);
+    expectNothingRemoved(h);
   });
 
   it('still processes deletion of an enabled config file (appearance.json)', async () => {
-    const h = buildDeletionHarness(allOn);
-    await h.invoke(`${CONFIG_DIR}/appearance.json`);
-    expect(h.remove).toHaveBeenCalledTimes(1); // in scope → legitimate deletion proceeds
+    const path = `${CONFIG_DIR}/appearance.json`;
+    const h = buildDeletionHarness(allOn, { [path]: 'file' });
+    await h.invoke(path);
+    // in scope → legitimate deletion proceeds through the "Deleted files" setting (default: system trash)
+    expect(h.trashSystem).toHaveBeenCalledTimes(1);
+    expect(h.trashSystem).toHaveBeenCalledWith(path);
+    expect(h.trashLocal).not.toHaveBeenCalled();
+    expect(h.remove).not.toHaveBeenCalled();
+    expect(h.rmdir).not.toHaveBeenCalled();
   });
 });
 
@@ -286,14 +307,23 @@ describe('[SPEC:CPS-2] community plugin files in the engine', () => {
       downloadFile: jest.fn(async (p: string) => toBuf(remoteBodies.get(p) ?? '')),
     };
     const remoteBodies = new Map<string, string>();
+    // Paths handed to adapter.trashSystem, i.e. removals of paths the vault index does not know.
+    const trashedOnDisk: string[] = [];
     const app = {
       vault: {
         adapter: {
           exists: jest.fn(async (p: string) => p in vault),
+          stat: jest.fn(async (p: string) => (
+            p in vault ? { type: 'file' as const, size: sizeOf(p), mtime: BASE_MTIME, ctime: BASE_MTIME } : null
+          )),
+          trashSystem: jest.fn(async (p: string) => { trashedOnDisk.push(p); delete vault[p]; return true; }),
+          trashLocal: jest.fn(async (p: string) => { delete vault[p]; }),
           remove: jest.fn(async (p: string) => { delete vault[p]; }),
+          rmdir: jest.fn(async () => undefined),
           mkdir: jest.fn(async () => undefined),
         },
-        getAbstractFileByPath: (p: string) => (p in vault ? new TFile(p) : null),
+        // Like the real vault index, a root dot path (`.obsidian/...`) is not known to it.
+        getAbstractFileByPath: (p: string) => (p in vault && !p.startsWith('.') ? new TFile(p) : null),
         getAllFolders: () => [],
       },
       fileManager: { trashFile: jest.fn(async (f: TFile) => { delete vault[f.path]; }) },
@@ -305,7 +335,7 @@ describe('[SPEC:CPS-2] community plugin files in the engine', () => {
       pluginDir: PLUGIN_DIR, configDir: CONFIG_DIR,
     } as never);
     const sync = async (): Promise<void> => { await engine.syncManual({ manual: true }); await stateDB.flush(); };
-    return { engine, stateDB, vault, client, remoteBodies, sync };
+    return { engine, stateDB, vault, client, remoteBodies, trashedOnDisk, sync };
   }
 
   const pluginPaths = (vault: Record<string, string>): string[] =>
@@ -349,6 +379,8 @@ describe('[SPEC:CPS-2] community plugin files in the engine', () => {
     await h.sync();
 
     expect(`${PDIR}/main.js` in vault).toBe(false);
+    // The file is outside the vault index, so it is removed through the adapter (system trash).
+    expect(h.trashedOnDisk).toEqual([`${PDIR}/main.js`]);
     expect(pluginPaths(vault)).toEqual(['manifest.json', 'styles.css', 'data.json'].map(f => `${PDIR}/${f}`).sort());
   });
 

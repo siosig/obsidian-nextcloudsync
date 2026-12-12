@@ -1,7 +1,7 @@
 // Deletion propagation in both directions. applyLocalDeletion deletes on the server ONLY when a real content
 // hash proves the server copy never diverged. processRemoteDeletion applies a server deletion locally through
 // the user's "Deleted files" setting and never outside sync scope (docs/spec.md §8).
-import { Notice, TFile, TFolder, normalizePath, App } from 'obsidian';
+import { Notice, App } from 'obsidian';
 import { FileState, RemoteFileInfo, SyncSessionSummary, NetworkError } from '../../types';
 import { StateDB } from '../../data/StateDB';
 import { IWebDAVClient } from '../../network/IWebDAVClient';
@@ -11,8 +11,8 @@ import { crashEntryFor, type CrashGuard } from '../session/CrashGuard';
 import { TransferService } from '../transfer/TransferService';
 import { EXPECT_ABSENT } from '../transfer/localExpectation';
 import { FileLogger } from '../../util/FileLogger';
-import { isSafeVaultRelativePath } from '../../network/remotePath';
-import { collectSubtreePaths, dropSubtreeTracking } from './subtreeTracking';
+import { dropSubtreeTracking } from './subtreeTracking';
+import { removeLocalPath } from './localRemoval';
 
 // What a local deletion did; a caller that must report failures (the mirror) reads it, an ordinary sync ignores it.
 export type RemoteDeletionOutcome =
@@ -124,38 +124,23 @@ export class DeletionService {
 
   async processRemoteDeletion(path: string, summary: SyncSessionSummary): Promise<RemoteDeletionOutcome> {
     // Security boundary at the delete sink: a compromised server could fabricate a deletion for
-    // `.obsidian/...`, which would otherwise reach the raw fs remove below. Enforced here for all callers.
+    // `.obsidian/...`, which would otherwise reach the local removal below. Enforced here for all callers.
     if (this.deps.isSystemExcluded(path)) {
       void this.deps.logger?.log(`delete-local: ignored out-of-scope remote deletion → ${path}`);
       return { status: 'ignored' };
     }
     void this.deps.logger?.log(`delete-local: applying remote deletion → ${path}`);
-    const file = this.deps.app.vault.getAbstractFileByPath(path);
-    const normalized = normalizePath(path);
     let removed = false;
     try {
-      if (file instanceof TFile || file instanceof TFolder) {
-        // trashFile honours the user's "Deleted files" setting. A folder is trashed with its contents and
-        // Obsidian fires a `delete` event for each; register the subtree as our own so watch mode does not
-        // push them to the server as user deletions.
-        if (file instanceof TFolder) {
-          const stale = collectSubtreePaths(this.deps.stateDB, path);
-          // The set keeps `path` from registering twice when it is already in stale.dirs.
-          for (const p of new Set([path, ...stale.files, ...stale.dirs])) this.deps.markOwnEvent(p);
-        }
-        await this.deps.app.fileManager.trashFile(file);
-        removed = true;
-        summary.downloadedCount++;
-        this.deps.journal.recordHistory(path, 'deleted');
-      } else if (isSafeVaultRelativePath(path) && await this.deps.app.vault.adapter.exists(normalized)) {
-        // Not a vault-tracked file (e.g. dotfiles under a config folder): delete directly. Defence in depth:
-        // only for a safe path (no traversal, not absolute) so a remote-controlled path never reaches this sink.
-        await this.deps.app.vault.adapter.remove(normalized);
+      // One path for an indexed entry and one outside the vault index: the user's "Deleted files" setting decides
+      // where it goes (docs/spec.md §8). 'absent' (nothing on disk, or a refused unsafe path) falls through to
+      // the state cleanup below; a failure throws and keeps the tracking for the next sync.
+      const outcome = await removeLocalPath(this.deps, path, 'any');
+      if (outcome === 'removed') {
         removed = true;
         summary.downloadedCount++;
         this.deps.journal.recordHistory(path, 'deleted');
       }
-      // Already gone locally: fall through to state cleanup.
     } catch (err) {
       // One failed deletion must not abort the session; keep the StateDB entry so the next sync retries.
       new Notice(`❌ Failed to delete ${path}: ${(err as Error).message}`, 6000);
@@ -164,7 +149,7 @@ export class DeletionService {
     this.deps.stateDB.deleteFile(path);
     this.deps.mergeBase.drop(path);
     this.deps.dropCleanSnapshot(path);
-    // When `path` was a folder, trashFile took its contents too; leftover child rows would be read next sync
+    // When `path` was a folder, the removal took its contents too; leftover child rows would be read next sync
     // as local deletions and pushed back to the server. A file path matches nothing here.
     const dropped = dropSubtreeTracking(this.deps, path);
     if (dropped.files + dropped.dirs > 0) {

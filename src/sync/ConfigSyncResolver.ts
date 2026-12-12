@@ -123,7 +123,9 @@ export class ConfigSyncResolver {
   }
 
   // Never lists `plugins/` (gated plugin files are stat'ed directly); every returned path satisfies `isIncluded`.
-  async enumerateIncludedPaths(): Promise<string[]> {
+  // `dirsOut`, when given, receives each included folder found under themes/ and snippets/ (not those two
+  // roots), so the directory reconciler sees them although the vault index does not (docs/spec.md §8a.1).
+  async enumerateIncludedPaths(dirsOut?: Set<string>): Promise<string[]> {
     if (!this.opts.settings.syncConfigFolder) return [];
     const cd = this.opts.configDir;
     const cs = this.opts.settings.configSync;
@@ -139,8 +141,8 @@ export class ConfigSyncResolver {
     }
 
     if (cs.others) {
-      await this.listRecursive(`${cd}/themes`, out);
-      await this.listRecursive(`${cd}/snippets`, out);
+      await this.listRecursive(`${cd}/themes`, out, dirsOut);
+      await this.listRecursive(`${cd}/snippets`, out, dirsOut);
     }
 
     await this.addGatedPluginFiles(out);
@@ -156,11 +158,14 @@ export class ConfigSyncResolver {
     }
   }
 
-  private async listRecursive(dir: string, out: string[]): Promise<void> {
+  private async listRecursive(dir: string, out: string[], dirsOut?: Set<string>): Promise<void> {
     try {
       const listing = await this.opts.localAdapter.list(dir);
       for (const f of listing.files) out.push(f);
-      for (const sub of listing.folders) await this.listRecursive(sub, out);
+      for (const sub of listing.folders) {
+        if (this.isIncluded(sub)) dirsOut?.add(sub);
+        await this.listRecursive(sub, out, dirsOut);
+      }
     } catch {
       // Absent or unreadable directory: nothing to inject.
     }

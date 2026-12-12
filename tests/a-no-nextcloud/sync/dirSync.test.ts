@@ -64,16 +64,17 @@ function makeEngine(opts: {
   hasFilesLocking?: boolean;
 }): { engine: SyncEngine; mkdir: jest.Mock; trashFile: jest.Mock; setDir: jest.Mock; deleteDir: jest.Mock } {
   const mkdir = jest.fn(async () => undefined);
+  const localPaths = opts.localDirs ?? [];
   const adapter = {
     list: jest.fn(async () => ({ files: [], folders: [] })),
     readBinary: jest.fn(async () => new ArrayBuffer(0)),
-    stat: jest.fn(async () => null),
+    // The disk agrees with the vault index here: a folder is there if the vault lists it.
+    stat: jest.fn(async (p: string) => (localPaths.includes(p) ? { type: 'folder', size: 0, mtime: 0, ctime: 0 } : null)),
     exists: jest.fn(async () => false),
     mkdir,
     // The engine registers a trashed subtree here so watch mode does not read the plugin's own vault delete events as user deletions.
     ignore: jest.fn(),
   };
-  const localPaths = opts.localDirs ?? [];
   const trashFile = jest.fn(async () => undefined);
   const vault = {
     adapter,
@@ -101,7 +102,9 @@ function makeEngine(opts: {
 const dirState = (path: string): DirState => ({ path, remoteFileId: `id-${path}` });
 
 const reconcile = (engine: SyncEngine, summary: SyncSessionSummary): Promise<void> =>
-  (engine as unknown as { reconcileDirectories(s: SyncSessionSummary): Promise<void> }).reconcileDirectories(summary);
+  (engine as unknown as {
+    reconcileDirectories(s: SyncSessionSummary, unindexedLocalDirs: ReadonlySet<string>): Promise<void>;
+  }).reconcileDirectories(summary, new Set());
 
 describe('SyncEngine.reconcileDirectories — directory create/delete propagation (DP)', () => {
   it('[SPEC:DP-1] local-only & untracked → MKCOL on the remote (empty directory is created, not pruned)', async () => {

@@ -1,7 +1,7 @@
 // One-way reset: make the vault look like the server, then leave the state DB so the next ordinary sync
 // sees no difference. Planning and applying are separate calls; a plan that could not be built reliably
 // returns `ok: false` with no actions, so a failed remote listing yields ZERO deletions.
-import { TFolder, Vault, App, normalizePath } from 'obsidian';
+import { App, normalizePath } from 'obsidian';
 import { FileState, RemoteFileInfo, RemoteDirInfo, SyncSessionSummary } from '../../types';
 import { buildMirrorPlan, MirrorPlan, MirrorResult, LocalFileEntry } from '../mirrorPlan';
 import { planStateConvergence, planDirConvergence, leftoverFileState } from './convergence';
@@ -18,6 +18,7 @@ import { EXPECT_OVERWRITE } from '../transfer/localExpectation';
 import { DeletionService } from '../deletion/DeletionService';
 import { LocalScanner } from '../scan/LocalScanner';
 import { RemoteListingSource } from '../scan/RemoteListingSource';
+import { probeLocalPresence, localFolderSet } from '../scan/localPresence';
 import { withPreReadSignature } from '../../data/localSignature';
 import { FileLogger } from '../../util/FileLogger';
 import { sha256 } from '../../util/hash';
@@ -46,7 +47,8 @@ export interface MirrorDeps {
   progress: MirrorProgress;
   // Turns the mirror's skip tally into the end-of-run notice (docs/spec.md §9.4a).
   oversizeSkips: Pick<OversizeSkipNotifier, 'sessionFinished'>;
-  enumerateIncludedConfigPaths(): Promise<string[]>;
+  // `dirsOut` collects the folders the config walk finds outside Obsidian's vault index.
+  enumerateIncludedConfigPaths(dirsOut?: Set<string>): Promise<string[]>;
   isSystemExcluded(path: string): boolean;
   // Writes the state DB, the merge bases and the history to disk; rejects when a write fails.
   persist(): Promise<void>;
@@ -96,8 +98,10 @@ export class MirrorService {
   ): Promise<MirrorPlan> {
     onPhase?.('Comparing with local files…');
     const localStats = new Map<string, { size: number; mtime: number }>();
-    await this.deps.localScanner.collectLocalStats(localStats);
-    for (const p of await this.deps.enumerateIncludedConfigPaths()) {
+    // Folders the disk walk finds outside Obsidian's vault index; the local folder set below includes them.
+    const unindexed = new Set<string>();
+    await this.deps.localScanner.collectLocalStats(localStats, unindexed);
+    for (const p of await this.deps.enumerateIncludedConfigPaths(unindexed)) {
       const st = await this.deps.localAdapter.stat(p);
       if (st) localStats.set(p, { size: st.size, mtime: st.mtime });
     }
@@ -125,8 +129,9 @@ export class MirrorService {
       localFiles.push({ path, hash, size: st.size, mtime: st.mtime });
     }
 
-    // Empty folders included, for local-only folder deletion.
-    const localDirs = this.readLocalDirs();
+    // Empty folders included, for local-only folder deletion. The same folder set an ordinary sync judges on
+    // (docs/spec.md §14): a dot folder on both sides must be neither created nor deleted.
+    const localDirs = [...localFolderSet(this.deps.app.vault, unindexed)];
 
     return buildMirrorPlan(remoteFiles, localFiles, localDirs, (p) => this.deps.isSystemExcluded(p), true, null, remoteDirs);
   }
@@ -180,7 +185,8 @@ export class MirrorService {
         const leftoverFiles = new Set<string>();
         const leftoverDirs = new Set<string>();
         for (const f of failedDeletes) {
-          if (await this.deps.app.vault.adapter.exists(normalizePath(f.path))) {
+          // The disk answers, not the vault index; an unanswerable check counts as still present (docs/spec.md §8a.1).
+          if ((await probeLocalPresence(this.deps.app.vault.adapter, f.path, this.deps.logger)) === 'present') {
             result.errors.push({ path: f.path, message: f.message });
             (f.isDir ? leftoverDirs : leftoverFiles).add(f.path);
           } else {
@@ -246,7 +252,11 @@ export class MirrorService {
           // st was taken before the read above, so the signature is never newer than the hashed bytes (docs/spec.md §5.3b).
           this.deps.stateDB.setFile(withPreReadSignature(leftoverFileState(path, localHash, st, remoteFileId), st));
         }
-        const localDirsNow = new Set(this.readLocalDirs());
+        // Walked again after the deletions and creations above: tracking follows the folders that are on the disk now.
+        const unindexedNow = new Set<string>();
+        await this.deps.localScanner.collectLocalStats(new Map(), unindexedNow);
+        await this.deps.enumerateIncludedConfigPaths(unindexedNow);
+        const localDirsNow = localFolderSet(this.deps.app.vault, unindexedNow);
         const dirs = planDirConvergence(
           plan.remoteDirs,
           localDirsNow,
@@ -311,12 +321,6 @@ export class MirrorService {
     } catch (err) {
       void this.deps.logger?.log(`mirror: plugin session finish failed — ${(err as Error).message}`, 'error');
     }
-  }
-
-  // Empty folders included; the vault root is not a folder to track.
-  private readLocalDirs(): string[] {
-    const vault = this.deps.app.vault as Vault & { getAllFolders?: (includeRoot?: boolean) => TFolder[] };
-    return (vault.getAllFolders?.() ?? []).map((f) => f.path).filter((p) => p && p !== '/');
   }
 
   // Never throws: a failed save is reported as one more error so the result is not shown as a success.

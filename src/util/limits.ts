@@ -28,6 +28,9 @@ export function massDeleteLimit(trackedCount: number): number {
   return Math.max(MASS_DELETE_MIN, Math.floor(trackedCount * MASS_DELETE_FRACTION));
 }
 
+// Disk checks run before the directory mass-delete breaker (docs/spec.md §8a.1). Not a user setting.
+export const LOCAL_PROBE_CONCURRENCY = 8;
+
 // Honours the `massDeleteLimit` setting: -1 (default) = automatic, 0 = unlimited (breaker off),
 // N > 0 = fixed limit. Any other negative value is treated as automatic.
 export function effectiveMassDeleteLimit(configured: number, trackedCount: number): number {

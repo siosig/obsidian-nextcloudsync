@@ -44,3 +44,23 @@ export function dropSubtreeTracking(
   for (const path of dirs) deps.stateDB.deleteDir(path);
   return { files: files.length, dirs: dirs.length };
 }
+
+/**
+ * Drops the tracking of every file and folder whose path satisfies `predicate`, from the same stores as
+ * `dropSubtreeTracking`. A path leaves the sync scope by rule, not by user choice, so its history must go with it;
+ * left behind, it would be read as a local deletion and propagated to the server. Returns how many were dropped.
+ */
+export function dropTrackingWhere(
+  deps: SubtreeTrackingDeps, predicate: (path: string) => boolean,
+): { files: number; dirs: number } {
+  // Copied first: the store deletes entries while this loop runs.
+  const files = deps.stateDB.getAllFiles().map((f) => f.path).filter(predicate);
+  const dirs = deps.stateDB.getAllDirs().map((d) => d.path).filter(predicate);
+  for (const path of files) {
+    deps.stateDB.deleteFile(path);
+    deps.mergeBase.drop(path);
+    deps.dropCleanSnapshot(path);
+  }
+  for (const path of dirs) deps.stateDB.deleteDir(path);
+  return { files: files.length, dirs: dirs.length };
+}

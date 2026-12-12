@@ -148,6 +148,12 @@ async function buildEngine(
         exists: jest.fn(async (p: string) => p in vault),
         remove: jest.fn(async (p: string) => { delete vault[p]; }),
         mkdir: jest.fn(async (p: string) => { if (!folders.includes(p)) folders.push(p); }),
+        // The disk check run before a remote folder delete: a folder, a file, or nothing (docs/spec.md §8a.1).
+        stat: jest.fn(async (p: string) => {
+          if (folders.includes(p)) return { type: 'folder', size: 0, mtime: 0, ctime: 0 };
+          if (p in vault) return { type: 'file', size: sizeOf(p), mtime: BASE_MTIME, ctime: BASE_MTIME };
+          return null;
+        }),
       },
       getAbstractFileByPath: (p: string) =>
         (folders.includes(p) ? new TFolder(p) : (p in vault ? new TFile(p) : null)),

@@ -30,6 +30,7 @@ import {
   isTextEligible,
   isLocallyUnchanged as isLocallyUnchangedPure,
   isSystemExcluded as isSystemExcludedPure,
+  isNestedDotPath,
 } from './policy';
 import { LocalScanner } from './scan/LocalScanner';
 import { RemoteListingSource } from './scan/RemoteListingSource';
@@ -62,7 +63,7 @@ import { partitionPluginManifestsLast, pluginDirPath } from './plugins/pluginPat
 import { fileSameContent } from './plugins/bundleDirection';
 import { collectCommunityPluginCandidates, type PluginCandidateList } from './plugins/candidates';
 import { computeSyncScopeFingerprint } from './plugins/scopeFingerprint';
-import { dropSubtreeTracking } from './deletion/subtreeTracking';
+import { dropSubtreeTracking, dropTrackingWhere } from './deletion/subtreeTracking';
 import { sha256 } from '../util/hash';
 import { FIXED, chunkThresholdMB } from '../util/fixedSyncConfig';
 import { FileLogger } from '../util/FileLogger';
@@ -213,7 +214,8 @@ export class SyncEngine {
       localAdapter: opts.localAdapter,
       isSystemExcluded: (p) => this.isSystemExcluded(p),
       isUnderConfigDir: (p) => this.configSync.isUnderConfigDir(p),
-      enumerateIncludedConfigPaths: () => this.configSync.enumerateIncludedPaths(),
+      enumerateIncludedConfigPaths: (dirsOut) => this.configSync.enumerateIncludedPaths(dirsOut),
+      logger: opts.logger,
     });
     this.journal = new SyncJournal({ historyStore: opts.historyStore, logger: opts.logger });
     this.mergeBase = new MergeBaseRecorder({
@@ -378,7 +380,7 @@ export class SyncEngine {
         tick: () => { this.tickProgress(); return this.syncProgress.processed; },
       },
       oversizeSkips: this.oversizeSkips,
-      enumerateIncludedConfigPaths: () => this.configSync.enumerateIncludedPaths(),
+      enumerateIncludedConfigPaths: (dirsOut) => this.configSync.enumerateIncludedPaths(dirsOut),
       isSystemExcluded: (p) => this.isSystemExcluded(p),
       persist: async () => {
         await opts.stateDB.save();
@@ -499,6 +501,7 @@ export class SyncEngine {
       await this.ensureClient();
       this.plugins.begin(manual ? 'manual' : 'automatic');
       this.invalidateRootEtagOnScopeChange();
+      this.dropNestedDotTracking();
       this.syncProgress = { processed: 0, total: 0 };
       this.opts.statusBar.setStatus('syncing', { automatic: !manual });
 
@@ -550,6 +553,19 @@ export class SyncEngine {
     if (this.opts.stateDB.getSyncScopeFingerprint() === fingerprint) return;
     this.opts.stateDB.setRemoteRootEtag(null);
     this.opts.stateDB.setSyncScopeFingerprint(fingerprint);
+  }
+
+  // Dot paths below a regular folder are out of scope (docs/spec.md §9.3a). An earlier version tracked them; with
+  // the tracking left in place the local scan, which never lists them, would read each one as deleted locally.
+  private dropNestedDotTracking(): void {
+    const dropped = dropTrackingWhere({
+      stateDB: this.opts.stateDB,
+      mergeBase: this.mergeBase,
+      dropCleanSnapshot: (p) => this.resolution.dropCleanSnapshot(p),
+    }, isNestedDotPath);
+    if (dropped.files + dropped.dirs > 0) {
+      void this.opts.logger?.log(`sync: nested dot paths are out of sync scope — dropped tracking for ${dropped.files} files / ${dropped.dirs} dirs`);
+    }
   }
 
   // Best-effort: a plugin-session failure must not escape the finally and mask the original error.
@@ -867,7 +883,9 @@ export class SyncEngine {
     }
     this.beginRangeSession(remoteFiles);
     await this.preparePluginSession(client, remoteFiles);
-    const localFiles = await this.scanLocalFiles();
+    // Folders the disk scan finds outside Obsidian's vault index; directory reconciliation judges them on this.
+    const unindexedLocalDirs = new Set<string>();
+    const localFiles = await this.scanLocalFiles(unindexedLocalDirs);
 
     // Server-computed checksums (no download) let identical files count as unchanged rather than conflicts.
     await this.remoteListing.resolveRemoteChecksums(client, remoteFiles, localFiles);
@@ -885,7 +903,7 @@ export class SyncEngine {
     await this.executePlan(plan, remoteFiles, summary, localFiles);
 
     // A complete listing, so directory create/delete can be reconciled.
-    await this.reconcileDirectories(summary);
+    await this.reconcileDirectories(summary, unindexedLocalDirs);
 
     const token = await client.getSyncToken();
     this.opts.stateDB.setSyncToken(token);
@@ -968,10 +986,12 @@ export class SyncEngine {
       true,
     );
 
-    await this.processLocalModifications(remoteFiles, summary, isFullScan);
+    // Folders the local scan finds outside Obsidian's vault index; directory reconciliation judges them on this.
+    const unindexedLocalDirs = new Set<string>();
+    await this.processLocalModifications(remoteFiles, summary, isFullScan, unindexedLocalDirs);
 
     // Only a COMPLETE listing can show directory absence; the token path's partial diff cannot.
-    if (isFullScan) await this.reconcileDirectories(summary, fullScanCachedDirs ?? undefined);
+    if (isFullScan) await this.reconcileDirectories(summary, unindexedLocalDirs, fullScanCachedDirs ?? undefined);
 
     // Drop captured clean sides for paths that converged, keeping snapshots bounded to currently-conflicted files.
     this.sweepResolvedSnapshots();
@@ -1299,13 +1319,14 @@ export class SyncEngine {
 
   private async processLocalModifications(
     remoteFiles: RemoteFileInfo[], summary: SyncSessionSummary, isFullScan = false,
+    unindexedDirsOut?: Set<string>,
   ): Promise<void> {
     const remotePathSet = new Set(remoteFiles.map(f => f.path));
 
     const localStats = new Map<string, { size: number; mtime: number }>();
-    await this.collectLocalStats('', localStats);
+    await this.collectLocalStats('', localStats, unindexedDirsOut);
     // The config folder is not scanned recursively, so inject the enabled config-sync category files.
-    for (const p of await this.configSync.enumerateIncludedPaths()) {
+    for (const p of await this.configSync.enumerateIncludedPaths(unindexedDirsOut)) {
       const st = await this.opts.localAdapter.stat(p);
       if (st) localStats.set(p, { size: st.size, mtime: st.mtime });
     }
@@ -1454,8 +1475,10 @@ export class SyncEngine {
 
   // Runs only on a COMPLETE listing. Directories are first-class entities, never deleted merely for being empty
   // (docs/spec.md §8a.1, docs/plan.md §16).
-  private reconcileDirectories(summary: SyncSessionSummary, cachedDirs?: RemoteDirInfo[]): Promise<void> {
-    return this.directories.reconcileDirectories(this.client!, summary, cachedDirs);
+  private reconcileDirectories(
+    summary: SyncSessionSummary, unindexedLocalDirs: ReadonlySet<string>, cachedDirs?: RemoteDirInfo[],
+  ): Promise<void> {
+    return this.directories.reconcileDirectories(this.client!, summary, unindexedLocalDirs, cachedDirs);
   }
 
   private async buildInitialPlan(
@@ -1638,12 +1661,14 @@ export class SyncEngine {
   }
 
 
-  private scanLocalFiles(): Promise<Map<string, { size: number; mtime: number }>> {
-    return this.localScanner.scanLocalFiles();
+  private scanLocalFiles(dirsOut?: Set<string>): Promise<Map<string, { size: number; mtime: number }>> {
+    return this.localScanner.scanLocalFiles(dirsOut);
   }
 
-  private collectLocalStats(_dir: string, out: Map<string, { size: number; mtime: number }>): Promise<void> {
-    return this.localScanner.collectLocalStats(out);
+  private collectLocalStats(
+    _dir: string, out: Map<string, { size: number; mtime: number }>, dirsOut?: Set<string>,
+  ): Promise<void> {
+    return this.localScanner.collectLocalStats(out, dirsOut);
   }
 
   private obtainFullScanListing(

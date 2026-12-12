@@ -16,6 +16,17 @@ export function isDotName(path: string): boolean {
   return (i < 0 ? path : path.slice(i + 1)).startsWith('.');
 }
 
+/** True when any segment starts with '.': Obsidian keeps such paths out of its vault index. */
+export function hasDotSegment(path: string): boolean {
+  return path.split('/').some((seg) => seg.startsWith('.'));
+}
+
+/** True when the first segment is not dot-prefixed but a later one is (`Example/.hidden/x`). */
+export function isNestedDotPath(path: string): boolean {
+  const segs = path.split('/');
+  return segs.length > 1 && !segs[0].startsWith('.') && segs.slice(1).some((s) => s.startsWith('.'));
+}
+
 // Mtime granularity is coarse (1-2 s on some mobile storage), so a same-size in-place edit inside it is
 // indistinguishable from no edit by stat alone and must not be treated as unchanged.
 export function withinSafetyWindow(mtime: number, ref: number): boolean {
@@ -71,6 +82,9 @@ export function isSystemExcluded(path: string, ctx: SystemExclusionContext): boo
   if (ctx.isActiveLogFile?.(path)) return true;
   // `.git` piecewise sync corrupts the repo (discussion #6); `.trash` is device-local (docs/spec.md §9.3a).
   if (isUnderExcludedFolder(path, HARD_EXCLUDED_FOLDERS)) return true;
+  // A dot folder below a regular folder (`Example/.hidden/x`) is out of scope: the local scan never lists it, so a sync
+  // that tracked it would read it as deleted locally (docs/spec.md §9.3a). Dot paths at the vault root stay in scope.
+  if (isNestedDotPath(path)) return true;
   // Applied before the config-folder logic so it covers ordinary vault files; the hard exclusions above win.
   if (isUnderExcludedFolder(path, ctx.excludedFolders)) return true;
   // Ordinary vault files (outside the config folder) are never system-excluded.
