@@ -27,9 +27,9 @@ This plugin is still young and some behaviour can be rough around the edges. **P
 
 ---
 
-## What's new in this release (1.0.20-beta.2)
+## What's new in this release (1.0.20-beta.3)
 
-- **Dot-prefixed folders are no longer deleted on the server (1.0.20-beta.2)** — Obsidian leaves every path with a dot-prefixed name out of its vault index, so a folder at the top of the vault such as `.config` was read as missing from the disk. The first sync created it from the server; the next sync then queued it for deletion on the server, and the mass-delete safeguard stopped the sync on every run. Now every folder queued for deletion on the server is checked against the disk first, and a folder that is still there is kept. If that check fails for any reason other than "not found", the folder is treated as present, so an I/O error can never cause a deletion. Dot-prefixed paths below a regular folder stay outside the sync scope. There is no setting for this.
+- **Protected folders are recognised under every spelling a file system resolves (1.0.20-beta.3)** — The folders the plugin never syncs (`.git`, `.trash` and Obsidian's config folder) were recognised by their exact spelling only. A file system can reach one folder under other names: another letter case, a trailing dot, a Windows short name. A path on the server under such a name is now treated like the folder itself: it is not downloaded, uploaded or deleted, and the tracking an earlier version kept for it is dropped at the start of the next sync. In addition, every place that changes the vault on behalf of the server (file writes, folder creation, removal) now checks the first part of the path against the vault root before it acts, and refuses a name that the file system resolves to a different existing entry. A refused path shows in the error list of the sync status and is refused again in each sync until the server entry is renamed or removed.
 
 For the full version history of every release, see the **[changelog](CHANGELOG.md)**.
 
