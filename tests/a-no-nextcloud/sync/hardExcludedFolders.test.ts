@@ -8,17 +8,18 @@ import { DIR_BREAKER_REPORT_FILENAME, FILE_BREAKER_REPORT_FILENAME } from '../..
 // (discussion #6). The exclusion is a TARGETED list, not "all dotfolders": .archive/, .env etc. must still sync.
 // (docs/spec.md §9.3a)
 
-function isSystemExcluded(path: string): boolean {
+function isSystemExcluded(path: string, over: Record<string, unknown> = {}, configDir = '.obsidian'): boolean {
   const settings = {
-    configDir: '.obsidian',
+    configDir,
     logsFolder: '',
     loggingEnabled: false,
     syncConfigFolder: false,
     excludedFolders: [],
     configSync: { appearance: false, themesSnippets: false, hotkeys: false, corePlugins: false, bookmarks: false },
+    ...over,
   } as unknown as DavSyncSettings;
   const engine = new SyncEngine({
-    app: {}, settings, configDir: '.obsidian', pluginDir: '.obsidian/plugins/nextcloud-sync',
+    app: {}, settings, configDir, pluginDir: `${configDir}/plugins/nextcloud-sync`,
     localAdapter: {}, stateDB: {}, statusBar: {}, webdavFactory: {},
   } as never);
   return (engine as unknown as { isSystemExcluded(p: string): boolean }).isSystemExcluded(path);
@@ -53,6 +54,60 @@ describe('[SPEC:EXCL-HARD-1] hard-excluded machine folders (.git / .trash)', () 
   it('does not touch ordinary vault files', () => {
     expect(isSystemExcluded('note.md')).toBe(false);
     expect(isSystemExcluded('folder/sub/doc.md')).toBe(false);
+  });
+});
+
+// [SPEC:EXCL-ALIAS-2] [SPEC:EXCL-ALIAS-3] The protected names match as a file system resolves them: a path whose first
+// segment is another spelling of `.git`, `.trash` or the config folder is as much out of scope as the exact spelling.
+// (docs/spec.md §9.3a; the spellings themselves are pinned in util/pathAliases.test.ts)
+describe('[SPEC:EXCL-ALIAS-2] .git and .trash match under every spelling', () => {
+  it.each([
+    '.GIT', '.Git/config', '.GIT/objects/ab/cdef', '.git./objects/x', '.git /x', '.git::$INDEX_ALLOCATION/x', 'GIT~1/objects/x',
+    '.TRASH', '.Trash/note.md', '.trash./note.md', 'TRASH~1/note.md',
+  ])('excludes %s', (path) => {
+    expect(isSystemExcluded(path)).toBe(true);
+  });
+
+  it('keeps matching at a folder boundary: prefix siblings, files and nested names stay in scope', () => {
+    expect(isSystemExcluded('.GITHUB/workflows/ci.yml')).toBe(false);
+    expect(isSystemExcluded('.GITIGNORE')).toBe(false);
+    expect(isSystemExcluded('.TRASHCAN/x.md')).toBe(false);
+    expect(isSystemExcluded('GIT/readme.md')).toBe(false);
+    expect(isSystemExcluded('.ARCHIVE/note.md')).toBe(false);
+  });
+});
+
+describe('[SPEC:EXCL-ALIAS-3] the config folder is recognised under every spelling; inclusion stays exact', () => {
+  const allOn = { syncConfigFolder: true, configSync: { bookmarks: true, others: true } };
+
+  it.each([
+    '.Obsidian/snippets/a.css', '.OBSIDIAN/snippets/a.css', '.obsidian./snippets/a.css', 'OBSIDI~1/snippets/a.css',
+    '.Obsidian/appearance.json', '.Obsidian/bookmarks.json', '.Obsidian',
+  ])('excludes %s with config sync off and with every category on', (path) => {
+    expect(isSystemExcluded(path)).toBe(true);
+    expect(isSystemExcluded(path, allOn)).toBe(true);
+  });
+
+  it('still includes the exact spelling of a config file the user turned on', () => {
+    expect(isSystemExcluded('.obsidian/appearance.json', allOn)).toBe(false);
+    expect(isSystemExcluded('.obsidian/bookmarks.json', allOn)).toBe(false);
+  });
+
+  it('recognises a renamed config folder under every spelling too', () => {
+    expect(isSystemExcluded('.config-x/app.json', allOn, '.config-x')).toBe(false);
+    expect(isSystemExcluded('.CONFIG-X/app.json', allOn, '.config-x')).toBe(true);
+    expect(isSystemExcluded('CONFIG~1/app.json', allOn, '.config-x')).toBe(true);
+    expect(isSystemExcluded('.obsidian/snippets/a.css', allOn, '.config-x')).toBe(false);
+  });
+
+  it('does not treat a prefix sibling or a nested name as the config folder', () => {
+    expect(isSystemExcluded('.obsidian-notes/a.md', allOn)).toBe(false);
+    expect(isSystemExcluded('.OBSIDIANX/a.md', allOn)).toBe(false);
+  });
+
+  it('keeps the user\'s own excluded folders case-sensitive', () => {
+    expect(isSystemExcluded('Private/a.md', { excludedFolders: ['Private'] })).toBe(true);
+    expect(isSystemExcluded('private/a.md', { excludedFolders: ['Private'] })).toBe(false);
   });
 });
 

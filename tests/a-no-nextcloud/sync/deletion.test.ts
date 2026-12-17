@@ -83,6 +83,10 @@ function makeEngine(opts?: EngineOptions) {
   };
   const engine = new SyncEngine({
     app,
+    // The scope guard in front of every deletion compares the path with the config folder; the `.obsidian/snippets`
+    // path below is a config file that syncs.
+    configDir: '.obsidian',
+    settings: { syncConfigFolder: true, configSync: { others: true, bookmarks: false } },
     // A trashed folder takes its contents with it, so the deletion sink enumerates the tracked subtree to forget it too.
     // A failed deletion invalidates the root ETag so the next sync rescans and retries.
     stateDB: { deleteFile, getAllFiles: () => [], getAllDirs: () => [], deleteDir, setRemoteRootEtag: jest.fn() },

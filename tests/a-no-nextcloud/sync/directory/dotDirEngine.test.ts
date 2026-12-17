@@ -659,3 +659,137 @@ describe('[SPEC:NDP-2][SPEC:NDP-3][SPEC:NDP-4] dot paths below a regular folder 
     expect(env.remote.files.get(SERVER_ONLY_FILE)).toBe('server');
   });
 });
+
+// [SPEC:EXCL-ALIAS-4] Another spelling of a protected name (`.git`, `.trash`, the config folder) is out of sync scope on
+// every route (docs/spec.md §9.3a). The disk double here is exact-spelling, so "never reaches the disk" is asserted on
+// the calls themselves.
+describe('[SPEC:EXCL-ALIAS-4] another spelling of a protected folder is out of scope through the whole engine', () => {
+  const REAL_FILE = '.obsidian/snippets/a.css';
+  const REAL_CONFIG = '.obsidian/app.json';
+  const ALIASED = [
+    '.Obsidian/snippets/a.css',
+    '.GIT/config',
+    '.Trash/note.md',
+    'OBSIDI~1/snippets/a.css',
+    'GIT~1/config',
+  ];
+  const ALIAS_ROOTS = ['.Obsidian', '.GIT', '.Trash', 'OBSIDI~1', 'GIT~1'];
+  const isAliasPath = (p: string): boolean => ALIAS_ROOTS.some((root) => p === root || p.includes(`${root}/`));
+  const aliasArgs = (...mocks: Array<{ mock: { calls: unknown[][] } }>): string[] =>
+    mocks.flatMap((m) => m.mock.calls.map((c) => String(c[0]))).filter(isAliasPath);
+  const aliasNodes = (env: Awaited<ReturnType<typeof build>>): string[] => [...env.disk.nodes.keys()].filter(isAliasPath);
+
+  const serverOnly = (): Setup => ({
+    files: [
+      { path: REAL_FILE, content: 'local', onDisk: true },
+      ...ALIASED.map((path) => ({ path, content: 'server', onServer: true })),
+    ],
+  });
+
+  const expectNeverReached = (env: Awaited<ReturnType<typeof build>>): void => {
+    expectNoSafetyStop(env.summary());
+    expect(env.remoteWrites()).toBe(0);
+    expect(aliasArgs(env.adapter.mkdir, env.adapter.write, env.adapter.writeBinary, env.adapter.remove, env.adapter.trashLocal)).toEqual([]);
+    expect(aliasArgs(env.localAdapter.atomicWrite, env.localAdapter.atomicWriteBinary, env.localAdapter.writeBinary)).toEqual([]);
+    expect(aliasArgs(env.client.downloadFile)).toEqual([]);
+    expect(aliasNodes(env)).toEqual([]);
+    expect(env.disk.contents.get(REAL_FILE)).toBe('local');
+    expect(env.disk.removed).toEqual([]);
+    for (const path of ALIASED) {
+      expect(env.db.getFile(path)).toBeUndefined();
+      expect(env.remote.files.get(path)).toBe('server');
+    }
+  };
+
+  it('[SPEC:EXCL-ALIAS-4] server-only files under another spelling are never downloaded: first sync and later syncs', async () => {
+    const env = await build(serverOnly());
+
+    for (let round = 1; round <= 3; round++) {
+      await env.fullSync();
+      expectNeverReached(env);
+    }
+  });
+
+  it('[SPEC:EXCL-ALIAS-4] a device that has never synced (empty State) does not download them either', async () => {
+    const env = await build(serverOnly());
+    // No tracked file and no token: the engine takes the first-sync path.
+    env.db.deleteFile('a.md');
+
+    await env.sync();
+
+    expectNeverReached(env);
+  });
+
+  it('[SPEC:EXCL-ALIAS-4] an incremental sync after the server gained such a file does not download it', async () => {
+    const env = await build({ files: [{ path: REAL_FILE, content: 'local', onDisk: true }] });
+    await env.fullSync();
+
+    for (const path of ALIASED) env.remote.addFile(path, 'server');
+    await env.fullSync();
+    await env.sync();
+
+    expectNeverReached(env);
+  });
+
+  it('[SPEC:EXCL-ALIAS-4] tracking an earlier version recorded under another spelling is dropped; the exact spelling keeps its tracking', async () => {
+    const env = await build({
+      settings: { syncConfigFolder: true, configSync: { others: true, bookmarks: true } },
+      files: [
+        { path: REAL_CONFIG, content: '{}', onDisk: true, onServer: true, tracked: true },
+        // On both sides and in State, as an earlier version left it.
+        { path: '.Obsidian/snippets/a.css', content: 'old', onDisk: true, onServer: true, tracked: true },
+        // Tracked, on disk, and gone from the server: without the scope rule this reads as a remote deletion.
+        { path: '.GIT/config', content: 'old', onDisk: true, onServer: false, tracked: true },
+        { path: 'OBSIDI~1/snippets/a.css', content: 'old', onDisk: true, onServer: false, tracked: true },
+      ],
+    });
+
+    await env.sync();
+
+    expectNoSafetyStop(env.summary());
+    expect(env.remoteWrites()).toBe(0);
+    expect(env.disk.removed).toEqual([]);
+    for (const path of ['.Obsidian/snippets/a.css', '.GIT/config', 'OBSIDI~1/snippets/a.css']) {
+      expect(env.db.getFile(path)).toBeUndefined();
+      expect(env.disk.contents.get(path)).toBe('old');
+    }
+    expect(env.db.getFile(REAL_CONFIG)).toBeDefined();
+    expect(env.disk.contents.get(REAL_CONFIG)).toBe('{}');
+  });
+
+  it('[SPEC:EXCL-ALIAS-4] tracked folders under another spelling that the server has and the disk lacks are not deleted from the server and leave State', async () => {
+    const env = await build({
+      remoteDirs: ['.GIT/objects', '.Trash/sub', 'OBSIDI~1/snippets'],
+      trackedDirs: ['.GIT/objects', '.Trash/sub', 'OBSIDI~1/snippets'],
+    });
+    expect(env.trackedDirs().filter(isAliasPath)).not.toEqual([]);
+
+    for (let round = 1; round <= 2; round++) {
+      await env.fullSync();
+
+      expectNoSafetyStop(env.summary());
+      expect(env.remoteWrites()).toBe(0);
+      expect(env.trackedDirs().filter(isAliasPath)).toEqual([]);
+      for (const dir of ['.GIT/objects', '.Trash/sub', 'OBSIDI~1/snippets']) expect(env.remote.folders.has(dir)).toBe(true);
+    }
+  });
+
+  it('[SPEC:EXCL-ALIAS-4] the guard of a remote deletion refuses a path under another spelling', async () => {
+    const env = await build({
+      files: ALIASED.map((path) => ({ path, content: 'on disk', onDisk: true })),
+    });
+    const summary: SyncSessionSummary = {
+      startedAt: 0, completedAt: null, uploadedCount: 0, downloadedCount: 0, deletedCount: 0, mergedCount: 0,
+      conflictedCount: 0, errorCount: 0, retriedFiles: [], pluginsNeedingRestart: [], errors: [],
+      oversizeSkippedPaths: new Set(), ceilingSkippedPaths: new Set(), quarantinedPaths: new Set(),
+    };
+    const deletion = (env.engine as unknown as {
+      deletion: { processRemoteDeletion(path: string, s: SyncSessionSummary): Promise<void> };
+    }).deletion;
+
+    for (const path of ALIASED) await deletion.processRemoteDeletion(path, summary);
+
+    expect(env.disk.removed).toEqual([]);
+    for (const path of ALIASED) expect(env.disk.contents.get(path)).toBe('on disk');
+  });
+});

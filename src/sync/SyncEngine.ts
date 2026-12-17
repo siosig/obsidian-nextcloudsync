@@ -31,6 +31,7 @@ import {
   isLocallyUnchanged as isLocallyUnchangedPure,
   isSystemExcluded as isSystemExcludedPure,
   isNestedDotPath,
+  isProtectedAliasSpelling,
 } from './policy';
 import { LocalScanner } from './scan/LocalScanner';
 import { RemoteListingSource } from './scan/RemoteListingSource';
@@ -501,7 +502,7 @@ export class SyncEngine {
       await this.ensureClient();
       this.plugins.begin(manual ? 'manual' : 'automatic');
       this.invalidateRootEtagOnScopeChange();
-      this.dropNestedDotTracking();
+      this.dropOutOfScopeTracking();
       this.syncProgress = { processed: 0, total: 0 };
       this.opts.statusBar.setStatus('syncing', { automatic: !manual });
 
@@ -555,16 +556,17 @@ export class SyncEngine {
     this.opts.stateDB.setSyncScopeFingerprint(fingerprint);
   }
 
-  // Dot paths below a regular folder are out of scope (docs/spec.md §9.3a). An earlier version tracked them; with
-  // the tracking left in place the local scan, which never lists them, would read each one as deleted locally.
-  private dropNestedDotTracking(): void {
+  // Dot paths below a regular folder, and another spelling of a protected folder, are out of scope (docs/spec.md §9.3a).
+  // An earlier version tracked them; with the tracking left in place the local scan, which never lists them, would
+  // read each one as deleted locally.
+  private dropOutOfScopeTracking(): void {
     const dropped = dropTrackingWhere({
       stateDB: this.opts.stateDB,
       mergeBase: this.mergeBase,
       dropCleanSnapshot: (p) => this.resolution.dropCleanSnapshot(p),
-    }, isNestedDotPath);
+    }, (p) => isNestedDotPath(p) || isProtectedAliasSpelling(p, this.opts.configDir));
     if (dropped.files + dropped.dirs > 0) {
-      void this.opts.logger?.log(`sync: nested dot paths are out of sync scope — dropped tracking for ${dropped.files} files / ${dropped.dirs} dirs`);
+      void this.opts.logger?.log(`sync: paths outside the sync scope — dropped tracking for ${dropped.files} files / ${dropped.dirs} dirs`);
     }
   }
 

@@ -206,6 +206,10 @@ export const CLAUSES: Clause[] = [
   { id: 'LOG-2', source: 'specs/main/spec.md §12 (log write failures surface as a Notice)', layer: 'a' },
   // EXCL-HARD: machine-managed folders (.git/.trash) permanently excluded from sync
   { id: 'EXCL-HARD-1', source: 'specs/main/spec.md §9.3 (.git and .trash are hard-excluded regardless of the user list; targeted, not blanket — .archive/.env still sync)', layer: 'a' },
+  { id: 'EXCL-ALIAS-1', source: 'docs/spec.md §9.3a (the canonical name and the Windows short-name rule; prefix siblings and nested names are no matches)', layer: 'a' },
+  { id: 'EXCL-ALIAS-2', source: 'docs/spec.md §9.3a (every spelling that matches .git or .trash is out of sync scope)', layer: 'a' },
+  { id: 'EXCL-ALIAS-3', source: 'docs/spec.md §9.3a, §7 (isUnderConfigDir uses the alias match, isIncluded stays exact; the user excludedFolders stay case-sensitive)', layer: 'a' },
+  { id: 'EXCL-ALIAS-4', source: 'docs/spec.md §9.3a (server-only paths under another spelling are never created, downloaded or deleted; their earlier tracking is dropped at session start)', layer: 'a' },
   // file-mix distribution
   { id: 'FR-017', source: 'spec 019', layer: 'a' },
   // Traceability mechanism
