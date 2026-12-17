@@ -11,6 +11,14 @@ and folded into the next stable entry.
 
 > A Japanese translation is available at [`CHANGELOG.ja.md`](CHANGELOG.ja.md).
 
+## [1.0.20] - 2026-12-17
+
+### Fixed
+- **Large files no longer make the mobile app run out of memory.** The app keeps a whole response in memory, so downloading a large file could make the mobile app run out of memory and close. A new setting, **Maximum request size (MB)**, limits how much one request may carry. On mobile it defaults to 20 MB; on desktop it defaults to `0`, meaning no limit. A file larger than the limit is downloaded 1 MiB at a time into a temporary file. Its length and SHA-256 are checked before it replaces the local file. A file over the limit is uploaded in chunks. Some files over the limit cannot be transferred this way: the server does not answer range requests, the file has no strong ETag, or the destination cannot take chunked uploads (a public-link share or plain WebDAV). These files are skipped rather than fetched in one request, and a manual sync ends with one notice that counts them. If the app stops twice while handling the same version of a file, that version is left out of sync, with a notice, until the file changes. A pane showing a file replaced this way can switch to an empty view.
+- **Files skipped by "Maximum file size" now sync once you raise the limit.** Previously, a skipped file could stay unsynced after the limit was raised: when nothing had changed on the server, the next sync ended early without looking at it. Now every sync checks all files while any file is skipped, so the file syncs at the next sync.
+- **Dot-prefixed folders are no longer deleted on the server.** Obsidian leaves every path with a dot-prefixed name out of its vault index, so a folder at the top of the vault such as `.config` was read as missing from the disk. The first sync created it from the server; the next sync then queued it for deletion on the server, and the mass-delete safeguard stopped the sync on every run. Now every folder queued for deletion on the server is checked against the disk first, and a folder that is still there is kept. If that check fails for any reason other than "not found", the folder is treated as present, so an I/O error can never cause a deletion. Dot-prefixed paths below a regular folder stay outside the sync scope. There is no setting for this.
+- **Protected folders are recognised under every spelling a file system resolves.** The folders the plugin never syncs (`.git`, `.trash` and Obsidian's config folder) were recognised by their exact spelling only. A file system can reach one folder under other names: another letter case, a trailing dot, a Windows short name. A path on the server under such a name is now treated like the folder itself: it is not downloaded, uploaded or deleted, and the tracking an earlier version kept for it is dropped at the start of the next sync. In addition, every place that changes the vault on behalf of the server (file writes, folder creation, removal) now checks the first part of the path against the vault root before it acts, and refuses a name that the file system resolves to a different existing entry. A refused path shows in the error list of the sync status and is refused again in each sync until the server entry is renamed or removed.
+
 ## [1.0.19] - 2026-12-06
 
 ### Fixed
@@ -543,6 +551,7 @@ Initial public releases (0.2.0 – 0.2.1) of the Nextcloud-specific sync engine:
 - **Clearer conflict outcomes in the dry-run** — the first-sync preview now explains what conflict resolution will produce, and each conflicted file is clickable to preview the exact merged before/after result.
 - **Faster than generic WebDAV** — by diffing content hashes against Nextcloud's `sync-token`, each sync transfers only what actually changed instead of recursively walking the entire remote tree on every run, so syncs complete noticeably faster than modification-time-based WebDAV plugins.
 
+[1.0.20]: https://github.com/siosig/obsidian-nextcloudsync/releases/tag/1.0.20
 [1.0.19]: https://github.com/siosig/obsidian-nextcloudsync/releases/tag/1.0.19
 [1.0.18]: https://github.com/siosig/obsidian-nextcloudsync/releases/tag/1.0.18
 [1.0.17]: https://github.com/siosig/obsidian-nextcloudsync/releases/tag/1.0.17
