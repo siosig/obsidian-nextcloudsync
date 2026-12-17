@@ -2,6 +2,7 @@ import { ConfigSyncCategories, DavSyncSettings } from '../types';
 import { LocalAdapter } from '../data/LocalAdapter';
 import type { PluginPathGate } from './plugins/PluginSyncCoordinator';
 import { PLUGIN_BUNDLE_FILES, parsePluginRel } from './plugins/pluginPaths';
+import { isUnderFolderAlias } from '../util/pathAliases';
 
 // An allowlist, not a denylist, so device-specific files (`workspace.json`) and community-origin files
 // are never swept in. `bookmarks.json` is absent on purpose: the Bookmarks category owns it.
@@ -90,8 +91,10 @@ export class ConfigSyncResolver {
     return path.slice(prefix.length);
   }
 
+  // Any spelling of the config folder is in its scope, while `isIncluded` stays exact: only the exact spelling can
+  // hold a file that syncs, so a path under another spelling is in scope but never included (docs/spec.md §9.3a).
   isUnderConfigDir(path: string): boolean {
-    return this.rel(path) !== null;
+    return isUnderFolderAlias(path, this.opts.configDir);
   }
 
   private isUnderPluginDir(path: string): boolean {
@@ -123,7 +126,9 @@ export class ConfigSyncResolver {
   }
 
   // Never lists `plugins/` (gated plugin files are stat'ed directly); every returned path satisfies `isIncluded`.
-  async enumerateIncludedPaths(): Promise<string[]> {
+  // `dirsOut`, when given, receives each included folder found under themes/ and snippets/ (not those two
+  // roots), so the directory reconciler sees them although the vault index does not (docs/spec.md §8a.1).
+  async enumerateIncludedPaths(dirsOut?: Set<string>): Promise<string[]> {
     if (!this.opts.settings.syncConfigFolder) return [];
     const cd = this.opts.configDir;
     const cs = this.opts.settings.configSync;
@@ -139,8 +144,8 @@ export class ConfigSyncResolver {
     }
 
     if (cs.others) {
-      await this.listRecursive(`${cd}/themes`, out);
-      await this.listRecursive(`${cd}/snippets`, out);
+      await this.listRecursive(`${cd}/themes`, out, dirsOut);
+      await this.listRecursive(`${cd}/snippets`, out, dirsOut);
     }
 
     await this.addGatedPluginFiles(out);
@@ -156,11 +161,14 @@ export class ConfigSyncResolver {
     }
   }
 
-  private async listRecursive(dir: string, out: string[]): Promise<void> {
+  private async listRecursive(dir: string, out: string[], dirsOut?: Set<string>): Promise<void> {
     try {
       const listing = await this.opts.localAdapter.list(dir);
       for (const f of listing.files) out.push(f);
-      for (const sub of listing.folders) await this.listRecursive(sub, out);
+      for (const sub of listing.folders) {
+        if (this.isIncluded(sub)) dirsOut?.add(sub);
+        await this.listRecursive(sub, out, dirsOut);
+      }
     } catch {
       // Absent or unreadable directory: nothing to inject.
     }

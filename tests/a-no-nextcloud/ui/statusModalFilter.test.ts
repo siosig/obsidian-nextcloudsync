@@ -25,6 +25,8 @@ function makeReport(): SyncStatusReport {
       retriedFiles: [], pluginsNeedingRestart: [],
       errors: [{ path: 'err.md', message: 'boom' }],
       oversizeSkippedPaths: new Set(),
+      ceilingSkippedPaths: new Set(),
+      quarantinedPaths: new Set(),
     },
     conflictedFiles: ['c.md'],
     retryFiles: ['r.md'],

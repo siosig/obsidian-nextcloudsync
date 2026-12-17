@@ -16,7 +16,11 @@ module.exports = {
   roots: ['<rootDir>/src', '<rootDir>/tests/b1-nextcloud-headless'],
   transform: {
     '^.+\\.tsx?$': ['ts-jest', { tsconfig: 'tsconfig.test.json' }],
+    // @noble/hashes ships ESM only; transpile it to CommonJS so jest can load it.
+    '^.+\\.js$': ['ts-jest', { tsconfig: { allowJs: true, module: 'commonjs', target: 'es2020', esModuleInterop: true } }],
   },
+  // Transform only @noble/hashes inside node_modules (flat and pnpm-nested layouts).
+  transformIgnorePatterns: ['/node_modules/(?!(\\.pnpm/@noble\\+hashes@|@noble/hashes/))'],
   // Live network round-trips are far slower than unit tests.
   testTimeout: 60000,
   passWithNoTests: true,

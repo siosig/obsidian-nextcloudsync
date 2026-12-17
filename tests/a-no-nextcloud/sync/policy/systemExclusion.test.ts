@@ -120,3 +120,18 @@ describe('isSystemExcluded — precedence, as the remote-deletion scope guard re
     }))).toBe(false);
   });
 });
+
+describe('isSystemExcluded — a dot folder below a regular folder is out of scope (docs/spec.md §9.3a)', () => {
+  it.each(['Example/.hidden', 'Example/.hidden/child', 'a/b/.c/d.md'])('excludes %s', (path) => {
+    expect(isSystemExcluded(path, ctx())).toBe(true);
+  });
+
+  it.each(['.archive', '.archive/x/.y', 'Notes/A', 'Notes/file.v2.md'])('keeps %s in scope', (path) => {
+    expect(isSystemExcluded(path, ctx())).toBe(false);
+  });
+
+  it('leaves the config-folder rules alone: an included theme folder stays in scope', () => {
+    const included = ctx({ isUnderConfigDir: (p) => p.startsWith('.obsidian'), isConfigPathIncluded: () => true });
+    expect(isSystemExcluded('.obsidian/themes/Minimal', included)).toBe(false);
+  });
+});

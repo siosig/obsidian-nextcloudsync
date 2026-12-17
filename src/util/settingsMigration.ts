@@ -140,6 +140,8 @@ export function resetDebugIdentityFields(
 //  - watchOnChangeEnabled = false: opt-in; watch mode runs only in the foreground and costs battery/data.
 //  - syncIntervalMinutes = 0: the OS suspends background timers (see applyAutoSyncInterval), so the
 //    disabled slider reads honestly instead of showing an inert 15.
+//  - maxRequestSizeMB = 20: one request body stays below the Android Java heap limit (a whole-body
+//    request over it crashes the app).
 // Run before pruneObsoleteSettings so the values are persisted.
 export function applyMobileFirstRunDefaults(
   saved: {
@@ -147,6 +149,7 @@ export function applyMobileFirstRunDefaults(
     maxFileSizeMB?: unknown;
     watchOnChangeEnabled?: unknown;
     syncIntervalMinutes?: unknown;
+    maxRequestSizeMB?: unknown;
   },
   settings: DavSyncSettings,
 ): void {
@@ -154,6 +157,7 @@ export function applyMobileFirstRunDefaults(
   if (saved.maxFileSizeMB === undefined) settings.maxFileSizeMB = 20;
   if (saved.watchOnChangeEnabled === undefined) settings.watchOnChangeEnabled = false;
   if (saved.syncIntervalMinutes === undefined) settings.syncIntervalMinutes = 0;
+  if (saved.maxRequestSizeMB === undefined) settings.maxRequestSizeMB = 20;
 }
 
 // Drops persisted keys that are no longer in DEFAULT_SETTINGS and returns the removed keys.

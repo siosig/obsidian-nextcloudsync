@@ -19,7 +19,8 @@ import {
   AppPasswordReader,
   CredentialsNotFoundError,
 } from '../types';
-import { IWebDAVClient } from './IWebDAVClient';
+import { IWebDAVClient, RangeResponse } from './IWebDAVClient';
+import { rangeRequestHeaders, toRangeResponse } from './rangeRequest';
 import { DavSyncSettings } from '../types';
 import { toRemotePath, hrefToRelative, encodeRemoteUrl, encodeServerUrl, ensureRemoteDir, mkcolStrict, prepareMissingParentRetry, isTransportFailure } from './remotePath';
 import { RemoteDirCache } from './RemoteDirCache';
@@ -213,6 +214,18 @@ export class StandardWebDAVClient implements IWebDAVClient {
     const res = await this.reqReadonly({ url: this.remoteUrl(remotePath), method: 'GET', headers: { Authorization: this.authHeader, ...NO_CACHE_HEADERS }, throw: false });
     if (res.status !== 200) throw new NetworkError(res.status, '', 'GET');
     return res.arrayBuffer;
+  }
+
+  // One block of a ranged download (docs/spec.md §9.4b). An HTTP status never throws here: the caller (the support probe or the
+  // ranged downloader) decides what a 200, 404, 412, 416 or 500 means. A rejection (no HTTP response) retries like any read-only GET.
+  async getRange(remotePath: string, start: number, endInclusive: number, etag: string): Promise<RangeResponse> {
+    const res = await this.reqReadonly({
+      url: this.remoteUrl(remotePath),
+      method: 'GET',
+      headers: rangeRequestHeaders(this.authHeader, start, endInclusive, etag),
+      throw: false,
+    });
+    return toRangeResponse(res);
   }
 
   async recalcChecksum(_remotePath: string): Promise<string | null> {

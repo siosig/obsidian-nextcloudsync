@@ -6,6 +6,7 @@ import { ResolutionService, ResolutionDeps } from '../../../../src/sync/resoluti
 import { SyncJournal } from '../../../../src/sync/session/SyncJournal';
 import { MergeBaseRecorder } from '../../../../src/sync/session/MergeBaseRecorder';
 import { TransferService } from '../../../../src/sync/transfer/TransferService';
+import type { RangedDownloader } from '../../../../src/sync/transfer/RangedDownloader';
 import { FileState, RemoteFileInfo } from '../../../../src/types';
 import { IWebDAVClient } from '../../../../src/network/IWebDAVClient';
 import { IUploadStrategy } from '../../../../src/sync/upload/IUploadStrategy';
@@ -28,7 +29,7 @@ interface Opts {
   remoteInfos?: RemoteFileInfo[]; // what getFiles(path) returns
   listFails?: boolean;
   oversize?: boolean;
-  upload?: 'ok' | 'skipped' | 'throw';
+  upload?: 'ok' | 'skipped' | 'ceiling-unsupported' | 'throw';
   snapshots?: Record<string, Snapshot>;
   conflicted?: string[];          // paths the state DB reports as conflicted
   localCtime?: number;            // creation time reported by the pre-write stat
@@ -75,7 +76,8 @@ function build(o: Opts = {}, over: Partial<ResolutionDeps> = {}) {
       calls.uploadCtimes.push(opts?.ctime);
       o.duringUpload?.((content, m) => { onDisk = content; diskMtime = m; });
       if (o.upload === 'throw') throw new Error('PUT failed');
-      return o.upload === 'skipped' ? 'skipped' : 'uploaded';
+      if (o.upload === 'skipped' || o.upload === 'ceiling-unsupported') return o.upload;
+      return 'uploaded';
     },
   } as unknown as IUploadStrategy;
 
@@ -119,6 +121,8 @@ function build(o: Opts = {}, over: Partial<ResolutionDeps> = {}) {
     } as unknown as TransferService,
     autoMergeFileTypes: () => ['md'],
     maxFileSizeMB: () => 100,
+    maxRequestSizeMB: () => 0,
+    ranged: {} as unknown as RangedDownloader,
     notify: (m: string) => { calls.notices.push(m); },
     ...over,
   };
@@ -220,6 +224,20 @@ describe('ResolutionService — force resolution by push / pull', () => {
     const { service, conn, calls } = build({ localContent: 'x', upload: 'skipped' });
     await expect(service.pushLocalToRemote(conn, 'note.md')).rejects.toThrow(/size limit/);
     expect(calls.setFile).toEqual([]);
+  });
+
+  it(`${spec('RQC-18')} push: rejects when the server cannot take the file in parts, recording nothing`, async () => {
+    const { service, conn, calls } = build(
+      { localContent: 'x', upload: 'ceiling-unsupported' },
+      { maxRequestSizeMB: () => 5 },
+    );
+    await expect(service.pushLocalToRemote(conn, 'note.md')).rejects.toThrow(
+      'Upload skipped (the server cannot receive files over the 5 MB request size limit in parts): note.md',
+    );
+    expect(calls.uploads).toEqual(['note.md']);
+    expect(calls.setFile).toEqual([]);
+    expect(calls.history).toEqual([]);
+    expect(calls.saved).toBe(0);
   });
 
   it('push: creates the remote when there is none, without a remote file id', async () => {
@@ -450,6 +468,25 @@ describe('ResolutionService — clean-side snapshots', () => {
     expect(calls.mergeBase).toEqual(['note.md']);
     expect(snaps.has('note.md')).toBe(false);
     expect(calls.setFile[0].isConflicted).toBe(false);
+  });
+
+  it(`${spec('RQC-18')} applyCleanLocal: rejects when the server cannot take the file in parts, leaving both sides and the snapshot`, async () => {
+    const { service, conn, calls, diskContent, snaps } = build(
+      { localContent: 'keep', snapshots: { 'note.md': snap() }, upload: 'ceiling-unsupported' },
+      { maxRequestSizeMB: () => 5 },
+    );
+    await expect(service.applyCleanLocal(conn, 'note.md')).rejects.toThrow(
+      'Upload skipped (the server cannot receive files over the 5 MB request size limit in parts): note.md',
+    );
+    expect(calls.uploads).toEqual(['note.md']);
+    expect(diskContent()).toBe('keep');
+    expect(calls.wroteBinary).toEqual([]);
+    expect(calls.setFile).toEqual([]);
+    expect(calls.history).toEqual([]);
+    expect(calls.mergeBase).toEqual([]);
+    expect(calls.saved).toBe(0);
+    expect(snaps.has('note.md')).toBe(true);
+    expect(calls.snapDeletes).toEqual([]);
   });
 
   it('applyCleanLocal: writes locally with the same mtime it uploads [SPEC:MT-5]', async () => {

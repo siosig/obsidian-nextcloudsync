@@ -115,6 +115,7 @@ function makeEnv(init: EnvInit = {}) {
       syncConfigFolder: init.syncConfigFolder ?? true,
       syncedCommunityPlugins: init.listed ?? [],
       maxFileSizeMB: init.maxFileSizeMB ?? 50,
+      maxRequestSizeMB: 0,
       otherFileStrategy: init.otherFileStrategy ?? 'latest-mtime',
     },
     localAdapter, stateDB, awaitingRestart,

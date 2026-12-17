@@ -1,6 +1,7 @@
 // [SPEC:MWM-2] While "Wi-Fi only" blocks on cellular, every watch operation ends with zero side effects and one log line (docs/spec.md §5.7c).
 import { WatchOperations, WatchDeps } from '../../../../src/sync/watch/WatchOperations';
 import { SyncJournal } from '../../../../src/sync/session/SyncJournal';
+import { createMemoryCrashGuard } from '../../../../src/sync/session/CrashGuard';
 import type { FileState } from '../../../../src/types';
 import { noPluginPath } from '../../support/pluginPorts';
 
@@ -60,6 +61,7 @@ function build(opts: { blocked: boolean; running?: boolean }): Harness {
 
   const deps = {
     localAdapter, stateDB, historyStore, statusBar, journal, mergeBase, transfer, deletion, resolution,
+    crashGuard: createMemoryCrashGuard(), maxRequestSizeMB: () => 0,
     isSystemExcluded, isPluginPath: noPluginPath, connect, renameTracker, isBlockedByWifiOnly, isSyncRunning, processFile,
     queueRetry, conflictEncounters, logger, notify,
   } as unknown as WatchDeps;

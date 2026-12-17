@@ -3,6 +3,7 @@
 import { LocalAdapter } from '../../../src/data/LocalAdapter';
 import type { CreationTimeSupport } from '../../../src/data/creationTimeProbe';
 import { DataAdapter, FileView, TFile, Vault, Workspace } from 'obsidian';
+import { rootListing } from '../support/rootListing';
 
 const CTIME = 1_700_000_000_000;
 const MTIME = 1_700_000_500_000;
@@ -23,6 +24,7 @@ function makeFake(): Fake {
     writeBinary: jest.fn(async (p: string, d: ArrayBuffer) => { files.set(p, d); }),
     append: jest.fn(async () => undefined),
     exists: jest.fn(async (p: string) => files.has(p)),
+    list: jest.fn(async () => rootListing(files.keys())),
     remove: jest.fn(async (p: string) => { files.delete(p); }),
     rename: jest.fn(async (from: string, to: string) => {
       files.set(to, files.get(from)!);

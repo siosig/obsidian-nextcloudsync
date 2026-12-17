@@ -28,6 +28,9 @@ export function massDeleteLimit(trackedCount: number): number {
   return Math.max(MASS_DELETE_MIN, Math.floor(trackedCount * MASS_DELETE_FRACTION));
 }
 
+// Disk checks run before the directory mass-delete breaker (docs/spec.md §8a.1). Not a user setting.
+export const LOCAL_PROBE_CONCURRENCY = 8;
+
 // Honours the `massDeleteLimit` setting: -1 (default) = automatic, 0 = unlimited (breaker off),
 // N > 0 = fixed limit. Any other negative value is treated as automatic.
 export function effectiveMassDeleteLimit(configured: number, trackedCount: number): number {
@@ -60,6 +63,35 @@ export function isAnomalousRemoteContent(remoteSize: number, receivedBytes: numb
 export function isOverFileSizeLimit(byteLength: number, maxFileSizeMB: number): boolean {
   if (maxFileSizeMB <= 0) return false;
   return byteLength / 1024 / 1024 > maxFileSizeMB;
+}
+
+const MIB = 1024 * 1024;
+
+// One range request's block. Fixed (docs/spec.md §9.4b); never a user setting.
+export const RANGE_BLOCK_MAX_BYTES = 1 * MIB;
+// Upper bound of one chunk of a chunked upload sent because of the request ceiling.
+export const CEILING_CHUNK_MAX_BYTES = 10 * MIB;
+
+// `maxRequestSizeMB` <= 0 means no ceiling. Same comparison as isOverFileSizeLimit.
+export function exceedsRequestCeiling(byteLength: number, maxRequestSizeMB: number): boolean {
+  return isOverFileSizeLimit(byteLength, maxRequestSizeMB);
+}
+
+// min(RANGE_BLOCK_MAX_BYTES, floor(maxRequestSizeMB x MiB)), and at least 2: a 1-byte range is
+// answered whole by sabre.
+export function rangeBlockBytes(maxRequestSizeMB: number): number {
+  return Math.max(2, Math.min(RANGE_BLOCK_MAX_BYTES, Math.floor(maxRequestSizeMB * MIB)));
+}
+
+// min(CEILING_CHUNK_MAX_BYTES, floor(maxRequestSizeMB x MiB)), and at least 1.
+export function chunkedUploadChunkBytes(maxRequestSizeMB: number): number {
+  return Math.max(1, Math.min(CEILING_CHUNK_MAX_BYTES, Math.floor(maxRequestSizeMB * MIB)));
+}
+
+// Non-empty and not a weak validator (no leading W/, case-insensitive).
+export function isStrongEtag(etag: string | null | undefined): boolean {
+  if (etag == null || etag === '') return false;
+  return !/^w\//i.test(etag);
 }
 
 // Network type is undetectable on iOS (no navigator.connection), so the setting is ignored there.

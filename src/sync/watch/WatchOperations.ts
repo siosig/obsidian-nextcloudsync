@@ -22,12 +22,14 @@ import { IStatusBar } from '../../ui/StatusBarItem';
 import { RenameTracker } from '../RenameTracker';
 import { SyncJournal } from '../session/SyncJournal';
 import { MergeBaseRecorder } from '../session/MergeBaseRecorder';
+import { CrashGuard, crashEntryFor } from '../session/CrashGuard';
 import { TransferService } from '../transfer/TransferService';
 import { DeletionService } from '../deletion/DeletionService';
 import { ResolutionService } from '../resolution/ResolutionService';
 import { isLocallyUnchanged } from '../policy';
 import { FileLogger } from '../../util/FileLogger';
 import { sha256 } from '../../util/hash';
+import { exceedsRequestCeiling } from '../../util/limits';
 import { AsyncMutex } from '../../util/AsyncMutex';
 
 // Operation names used in the "skipped on cellular" log line.
@@ -48,6 +50,11 @@ export interface WatchDeps {
   transfer: TransferService;
   deletion: DeletionService;
   resolution: Pick<ResolutionService, 'dropCleanSnapshot'>;
+  // Marks a file over the request ceiling as in flight while it is read and sent, and leaves out a version that
+  // stopped the app twice (docs/spec.md §9.4c).
+  crashGuard: CrashGuard;
+  // `maxRequestSizeMB` as read now; <= 0 means no ceiling, and then no file is marked.
+  maxRequestSizeMB(): number;
   isSystemExcluded(path: string): boolean;
   // Plugin files sync only in full runs; watch mode never handles them.
   isPluginPath(path: string): boolean;
@@ -145,9 +152,15 @@ export class WatchOperations {
     // Decide "nothing changed" from LOCAL data only, before touching the network: the stat-signature fast path
     // answers most saves without reading the file, and a miss falls back to hashing.
     if (base && this.locallyUnchanged(base, stat)) return;
-    const data = await this.deps.localAdapter.readBinary(path);
-    const localHash = await sha256(data);
-    if (base && localHash === base.localHash) return; // content unchanged (e.g. mtime-only touch)
+    // A file over the request ceiling is not read here: holding its whole body is what can stop the app, so the
+    // read waits until the crash guard has decided (docs/spec.md §9.4c). Within the ceiling nothing changes.
+    const ceilingMB = this.deps.maxRequestSizeMB();
+    const overCeiling = exceedsRequestCeiling(stat.size, ceilingMB);
+    let localHash: string | null = null;
+    if (!overCeiling) {
+      localHash = await this.hashLocal(path);
+      if (base && localHash === base.localHash) return; // content unchanged (e.g. mtime-only touch)
+    }
 
     const conn = await this.deps.connect();
     // A real summary: its counters decide whether to notify the user, and processFile maintains them as in a full sync.
@@ -159,16 +172,10 @@ export class WatchOperations {
       if (remote) {
         void this.deps.logger?.log(`watch: remote state fetched → classifying ${path}`);
         await this.deps.processFile(remote, summary);
+      } else if (localHash !== null) {
+        await this.uploadAsNew(conn, path, base, stat, localHash, summary);
       } else {
-        // Not on the server at all: a plain create. If-Match against a non-existent resource always fails,
-        // so keep the synthetic null etag.
-        void this.deps.logger?.log(`watch: not on remote → upload as new ${path}`);
-        await this.deps.transfer.uploadFile(
-          conn.client, conn.uploadStrategy,
-          path, localHash, base?.remoteId ?? localHash, base?.idType ?? 'sha256',
-          { path, fileId: base?.remoteFileId ?? null, checksum: null, etag: null, size: stat.size, lastModified: stat.mtime, creationTime: 0 },
-          summary,
-        );
+        await this.uploadAsNewGuarded(conn, path, base, stat, ceilingMB, summary);
       }
       // Coalesced via a trailing debounce so rapid edits do not each rewrite the state file; onunload flushes it.
       this.deps.stateDB.requestSave();
@@ -183,6 +190,43 @@ export class WatchOperations {
       this.end();
     }
     this.notifyWatchOutcome(path, summary, conflictsBefore);
+  }
+
+  private async hashLocal(path: string): Promise<string> {
+    return sha256(await this.deps.localAdapter.readBinary(path));
+  }
+
+  // Not on the server at all: a plain create. If-Match against a non-existent resource always fails, so keep the
+  // synthetic null etag.
+  private async uploadAsNew(
+    conn: Connection, path: string, base: FileState | undefined,
+    stat: { size: number; mtime: number }, localHash: string, summary: SyncSessionSummary,
+  ): Promise<void> {
+    void this.deps.logger?.log(`watch: not on remote → upload as new ${path}`);
+    await this.deps.transfer.uploadFile(
+      conn.client, conn.uploadStrategy,
+      path, localHash, base?.remoteId ?? localHash, base?.idType ?? 'sha256',
+      { path, fileId: base?.remoteFileId ?? null, checksum: null, etag: null, size: stat.size, lastModified: stat.mtime, creationTime: 0 },
+      summary,
+    );
+  }
+
+  // The create of a file over the request ceiling: read, hash and send happen only while the crash guard has the
+  // file marked. A version left out is recorded in the summary and never read; it changes no state and is not an
+  // error (docs/spec.md §9.4c). The path lock is already held, and the guard's own lock is taken inside it.
+  private async uploadAsNewGuarded(
+    conn: Connection, path: string, base: FileState | undefined,
+    stat: { size: number; mtime: number }, ceilingMB: number, summary: SyncSessionSummary,
+  ): Promise<void> {
+    await this.deps.crashGuard.guarded(
+      crashEntryFor(path, null, stat, ceilingMB),
+      (entry) => this.deps.journal.recordQuarantineSkip(summary, entry),
+      async () => {
+        const localHash = await this.hashLocal(path);
+        if (base && localHash === base.localHash) return; // content unchanged (e.g. mtime-only touch)
+        await this.uploadAsNew(conn, path, base, stat, localHash, summary);
+      },
+    );
   }
 
   // Runs the SAME guard as the full sync (applyLocalDeletion): delete only while the server's recomputed checksum

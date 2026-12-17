@@ -136,3 +136,24 @@ describe('[SPEC:MIR-1] SyncEngine.planRemoteMirror — connects on demand', () =
     expect(plan.downloads).toHaveLength(0);
   });
 });
+
+describe('[SPEC:EXCL-ALIAS-4] SyncEngine.planRemoteMirror — another spelling of a protected folder is out of scope', () => {
+  it('plans no download for a server path under another spelling of .git, .trash or the config folder', async () => {
+    const getFiles = jest.fn(async () => [
+      remote('a.md', 'ha'),
+      remote('.Obsidian/snippets/a.css', 'h1'),
+      remote('OBSIDI~1/snippets/a.css', 'h2'),
+      remote('.GIT/config', 'h3'),
+      remote('GIT~1/config', 'h4'),
+      remote('.Trash/n.md', 'h5'),
+      remote('.GITHUB/workflows/ci.yml', 'h6'),
+    ]);
+    const { engine } = makeEngine({ getFiles });
+
+    const plan = await engine.planRemoteMirror();
+
+    expect(plan.ok).toBe(true);
+    // `.GITHUB` only shares a prefix with `.git`: a root dot folder that syncs.
+    expect(plan.downloads.map((d) => d.path).sort()).toEqual(['.GITHUB/workflows/ci.yml', 'a.md']);
+  });
+});

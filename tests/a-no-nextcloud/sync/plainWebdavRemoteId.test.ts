@@ -4,6 +4,7 @@
 import { DataAdapter } from 'obsidian';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { TransferService } from '../../../src/sync/transfer/TransferService';
+import type { RangedDownloader } from '../../../src/sync/transfer/RangedDownloader';
 import { StateDB } from '../../../src/data/StateDB';
 import { SyncJournal } from '../../../src/sync/session/SyncJournal';
 import { MergeBaseRecorder } from '../../../src/sync/session/MergeBaseRecorder';
@@ -36,7 +37,7 @@ function memoryAdapter(): DataAdapter {
 
 const summary = (): SyncSessionSummary => ({
   startedAt: 0, completedAt: null, uploadedCount: 0, downloadedCount: 0, deletedCount: 0,
-  mergedCount: 0, conflictedCount: 0, errorCount: 0, retriedFiles: [], pluginsNeedingRestart: [], errors: [], oversizeSkippedPaths: new Set(),
+  mergedCount: 0, conflictedCount: 0, errorCount: 0, retriedFiles: [], pluginsNeedingRestart: [], errors: [], oversizeSkippedPaths: new Set(), ceilingSkippedPaths: new Set(), quarantinedPaths: new Set(),
 });
 
 // A remote file as the plain client reports it: an ETag and always a null checksum.
@@ -61,6 +62,8 @@ async function recordAfterUpload(
     journal: new SyncJournal({}) as unknown as SyncJournal,
     mergeBase: { record: () => undefined, recordBytes: () => undefined, drop: () => undefined } as unknown as MergeBaseRecorder,
     maxFileSizeMB: () => 0,
+    maxRequestSizeMB: () => 0,
+    ranged: {} as unknown as RangedDownloader,
     hasFilesLocking: () => false,
     // A plain WebDAV server: the client never fills in a checksum, for any file.
     clientReportsChecksums: () => opts.reportsChecksums ?? false,

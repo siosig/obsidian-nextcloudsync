@@ -53,10 +53,28 @@ function makeEngine(opts: {
   const setRemoteRootEtag = jest.fn();
   const setSyncToken = jest.fn();
   const adapter = {
+    // Like the real adapter, a folder that is on the disk answers too: the mirror asks the disk (not the vault
+    // index) whether a path that failed to be removed is still there.
     stat: opts.stat ?? jest.fn(async (p: string) => (
-      present.has(p) && opts.localFiles.includes(p) ? { size: 1, mtime: 0 } : null)),
+      present.has(p) ? { size: opts.localFiles.includes(p) ? 1 : 0, mtime: 0 } : null)),
     mkdir: opts.mkdir ?? jest.fn(async () => undefined),
     exists: jest.fn(async (p: string) => present.has(p)),
+    // The convergence pass walks the disk again, so the double answers the scanner's two reads from `present`:
+    // the vault index (files outside every dot-prefixed segment) and the adapter listing of a folder.
+    listVaultFiles: () => [...present]
+      .filter((p) => opts.localFiles.includes(p) && !p.split('/').some((s) => s.startsWith('.')))
+      .map((path) => ({ path, size: 1, mtime: 0 })),
+    list: jest.fn(async (dir: string) => {
+      const files: string[] = [];
+      const folders: string[] = [];
+      for (const p of present) {
+        if (dir !== '' && !p.startsWith(dir + '/')) continue;
+        const rest = dir === '' ? p : p.slice(dir.length + 1);
+        if (rest === '' || rest.includes('/')) continue;
+        (opts.localFiles.includes(p) ? files : folders).push(p);
+      }
+      return { files, folders };
+    }),
     remove: jest.fn(async () => undefined),
     // Trashing a folder registers its paths as the plugin's own events before the trash runs.
     ignore: jest.fn(),

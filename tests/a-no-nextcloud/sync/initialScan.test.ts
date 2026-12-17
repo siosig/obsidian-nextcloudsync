@@ -262,7 +262,7 @@ describe('SyncEngine.executePlan — reuses the scan (P0-C / FR-010, no double h
     (engine as unknown as { opts: { statusBar: unknown } }).opts.statusBar = { setProgress: jest.fn() };
 
     const localFiles: LocalFiles = new Map([['a.md', { size: 0, mtime: 1 }]]);
-    const summary = { uploadedCount: 0, oversizeSkippedPaths: new Set<string>() };
+    const summary = { uploadedCount: 0, oversizeSkippedPaths: new Set<string>(), ceilingSkippedPaths: new Set(), quarantinedPaths: new Set() };
     await (engine as unknown as {
       executePlan(p: unknown, r: unknown[], s: unknown, l: unknown): Promise<void>;
     }).executePlan(

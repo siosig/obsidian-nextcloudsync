@@ -13,15 +13,22 @@
 import { DeletionService, DeletionDeps } from '../../../../src/sync/deletion/DeletionService';
 import { SyncJournal } from '../../../../src/sync/session/SyncJournal';
 import { MergeBaseRecorder } from '../../../../src/sync/session/MergeBaseRecorder';
+import {
+  CrashGuard,
+  crashEntryFor,
+  crashGuardPath,
+  createMemoryCrashGuard,
+} from '../../../../src/sync/session/CrashGuard';
 import { TransferService } from '../../../../src/sync/transfer/TransferService';
-import { FileState, RemoteFileInfo, SyncSessionSummary, NetworkError } from '../../../../src/types';
+import { CrashEntry, FileState, RemoteFileInfo, SyncSessionSummary, NetworkError } from '../../../../src/types';
 import { IWebDAVClient } from '../../../../src/network/IWebDAVClient';
 import { TFile, TFolder, Notice } from '../../support/obsidian';
+import { rootListing } from '../../support/rootListing';
 
 function summary(): SyncSessionSummary {
   return {
     startedAt: 0, completedAt: null, uploadedCount: 0, downloadedCount: 0, deletedCount: 0,
-    mergedCount: 0, conflictedCount: 0, errorCount: 0, retriedFiles: [], pluginsNeedingRestart: [], errors: [], oversizeSkippedPaths: new Set(),
+    mergedCount: 0, conflictedCount: 0, errorCount: 0, retriedFiles: [], pluginsNeedingRestart: [], errors: [], oversizeSkippedPaths: new Set(), ceilingSkippedPaths: new Set(), quarantinedPaths: new Set(),
   };
 }
 
@@ -39,7 +46,7 @@ interface Opts {
   recalc?: string | null | 'throw';
   // Vault-tracked abstract files, by path.
   vaultFiles?: Record<string, 'file' | 'folder'>;
-  // Paths adapter.exists() reports.
+  // Paths on the disk outside the vault index: adapter.stat() reports them as files.
   adapterPaths?: string[];
   deleteFails?: number | 'error';
   trashFails?: boolean;
@@ -55,10 +62,13 @@ interface Opts {
 function build(o: Opts = {}, over: Partial<DeletionDeps> = {}) {
   let trackedFiles = [...(o.trackedFiles ?? [])];
   let trackedDirs = [...(o.trackedDirs ?? [])];
+  const onDisk = new Set(o.adapterPaths ?? []);
   const calls = {
     remoteDeletes: [] as string[],
     trashed: [] as string[],
     adapterRemoved: [] as string[],
+    // Paths moved to the system trash through adapter.trashSystem (the default Deleted files setting).
+    adapterTrashed: [] as string[],
     stateDeletes: [] as string[],
     stateDirDeletes: [] as string[],
     droppedBase: [] as string[],
@@ -99,9 +109,16 @@ function build(o: Opts = {}, over: Partial<DeletionDeps> = {}) {
           if (kind === 'folder') return new TFolder(p);
           return null;
         },
+        // A disk that only knows the paths the test lists: stat answers for them until they are trashed.
         adapter: {
-          exists: async (p: string) => o.adapterPaths?.includes(p) === true,
-          remove: async (p: string) => { calls.adapterRemoved.push(p); },
+          // `exists` and `list` answer from the same paths as `stat` (the guard of docs/spec.md §9.3a compares them).
+          exists: async (p: string) => onDisk.has(p),
+          list: async () => rootListing(onDisk),
+          stat: async (p: string) => (onDisk.has(p) ? { type: 'file', ctime: 0, mtime: 0, size: 0 } : null),
+          trashSystem: async (p: string) => { calls.adapterTrashed.push(p); onDisk.delete(p); return true; },
+          trashLocal: async (p: string) => { calls.adapterTrashed.push(p); onDisk.delete(p); },
+          rmdir: async (p: string) => { calls.adapterRemoved.push(p); onDisk.delete(p); },
+          remove: async (p: string) => { calls.adapterRemoved.push(p); onDisk.delete(p); },
         },
       },
       fileManager: {
@@ -145,6 +162,9 @@ function build(o: Opts = {}, over: Partial<DeletionDeps> = {}) {
       calls.markedOwn.push(p);
       calls.order.push(`ignore:${p}`);
     },
+    // No ceiling and an empty guard by default, so only the crash-guard tests below ever consult it.
+    crashGuard: createMemoryCrashGuard(),
+    maxRequestSizeMB: () => 0,
     ...over,
   };
 
@@ -269,10 +289,11 @@ describe('DeletionService.processRemoteDeletion — applying it locally', () => 
     expect(calls.trashed).toEqual(['Folder']);
   });
 
-  it('removes a config dotfile directly, since the vault does not track it', async () => {
+  it('removes a config dotfile through the Deleted files setting, since the vault does not index it', async () => {
     const { deletion, calls } = build({ adapterPaths: ['.obsidian/bookmarks.json'] });
     await deletion.processRemoteDeletion('.obsidian/bookmarks.json', summary());
-    expect(calls.adapterRemoved).toEqual(['.obsidian/bookmarks.json']);
+    expect(calls.adapterTrashed).toEqual(['.obsidian/bookmarks.json']);
+    expect(calls.adapterRemoved).toEqual([]); // never a raw remove outside the user's setting
     expect(calls.stateDeletes).toEqual(['.obsidian/bookmarks.json']);
   });
 
@@ -313,7 +334,7 @@ describe('[SPEC:MDF-1] DeletionService.processRemoteDeletion — the reported ou
     await expect(deletion.processRemoteDeletion('Folder', summary())).resolves.toEqual({ status: 'deleted' });
   });
 
-  it('reports deleted for a config dotfile removed through the adapter', async () => {
+  it('reports deleted for a config dotfile removed through the Deleted files setting', async () => {
     const { deletion } = build({ adapterPaths: ['.obsidian/bookmarks.json'] });
     await expect(deletion.processRemoteDeletion('.obsidian/bookmarks.json', summary()))
       .resolves.toEqual({ status: 'deleted' });
@@ -423,5 +444,153 @@ describe('DeletionService.deleteLocallyMissing — proof before an unlisted DELE
     await expect(go()).rejects.toThrow();
 
     expect(h.calls.stateDeletes).toEqual([]);
+  });
+});
+
+// A server copy over the request ceiling is processed under the crash guard (docs/spec.md §9.4c). A version that
+// stopped the app twice is left out: no DELETE, no restore, tracking and local state untouched, and the path is
+// reported through the journal. Anything else is handled exactly as without the guard.
+describe('[SPEC:CGD-5] DeletionService.deleteLocallyMissing — the crash guard', () => {
+  // 0.001 MB = floor(0.001 x 1048576) = 1048 bytes.
+  const LIMIT_MB = 0.001;
+  const OVER = 2048;
+  const AT_LIMIT = 1048;
+
+  // A guard that loaded a state file holding `count` stops for `entry`, as if the app had stopped that many
+  // times while processing that version.
+  async function guardWithStops(entry: CrashEntry, count: number): Promise<CrashGuard> {
+    const store = new Map<string, string>();
+    store.set(
+      crashGuardPath('.memory', 'dev'),
+      JSON.stringify({ version: 1, inFlight: null, crashes: [{ ...entry, count }] }),
+    );
+    const guard = new CrashGuard({
+      adapter: {
+        exists: async (p: string) => store.has(p),
+        read: async (p: string) => {
+          const content = store.get(p);
+          if (content === undefined) throw new Error(`ENOENT: ${p}`);
+          return content;
+        },
+        write: async (p: string, data: string) => { store.set(p, data); },
+        remove: async (p: string) => { store.delete(p); },
+      },
+      pluginDir: '.memory',
+      deviceId: 'dev',
+      removeStagingFor: async () => undefined,
+    });
+    await guard.load();
+    return guard;
+  }
+
+  // The entry the service computes for `statted` at the given ceiling (the version joins the etag and sizes).
+  function entryFor(statted: RemoteFileInfo): CrashEntry {
+    const entry = crashEntryFor('note.md', statted, null, LIMIT_MB);
+    if (entry === null) throw new Error('the test remote is not over the ceiling');
+    return entry;
+  }
+
+  // The server copy is over the ceiling and its checksum equals the base, so without the guard this is a DELETE.
+  const overRemote = (over: Partial<RemoteFileInfo> = {}): RemoteFileInfo =>
+    remote({ checksum: 'BASE-HASH', size: OVER, ...over });
+
+  const run = (statted: RemoteFileInfo, guard: CrashGuard, ceilingMB: number = LIMIT_MB) => {
+    const h = build(
+      { trackedFiles: ['note.md'], stat: statted },
+      { crashGuard: guard, maxRequestSizeMB: () => ceilingMB },
+    );
+    const s = summary();
+    const applySpy = jest.spyOn(h.deletion, 'applyLocalDeletion');
+    return { h, s, applySpy, go: () => h.deletion.deleteLocallyMissing(h.client, 'note.md', base(), s) };
+  };
+
+  it('a version that stopped the app twice is kept: applyLocalDeletion is not called and nothing changes', async () => {
+    const statted = overRemote();
+    const { h, s, applySpy, go } = run(statted, await guardWithStops(entryFor(statted), 2));
+
+    expect(await go()).toBe('kept');
+
+    expect(applySpy).not.toHaveBeenCalled();
+    expect(h.calls.stats).toEqual(['note.md']); // the Depth 0 probe still ran
+    expect(h.calls.remoteDeletes).toEqual([]);
+    expect(h.calls.downloads).toEqual([]);
+    expect(h.calls.stateDeletes).toEqual([]); // still tracked, so the next sync reaches the same decision
+    expect(h.calls.droppedBase).toEqual([]);
+    expect(h.calls.droppedSnapshot).toEqual([]);
+    expect(h.calls.history).toEqual([]);
+    expect(s.deletedCount).toBe(0);
+    expect([...s.quarantinedPaths]).toEqual(['note.md']);
+  });
+
+  it('a quarantined version is not restored either when the server copy diverged', async () => {
+    const statted = overRemote({ checksum: 'THEIR-EDIT' });
+    const { h, s, applySpy, go } = run(statted, await guardWithStops(entryFor(statted), 2));
+
+    expect(await go()).toBe('kept');
+
+    expect(applySpy).not.toHaveBeenCalled();
+    expect(h.calls.downloads).toEqual([]);
+    expect(h.calls.remoteDeletes).toEqual([]);
+    expect([...s.quarantinedPaths]).toEqual(['note.md']);
+  });
+
+  it('a quarantined version stays kept on every call and is listed once', async () => {
+    const statted = overRemote();
+    const { h, s, applySpy, go } = run(statted, await guardWithStops(entryFor(statted), 2));
+
+    expect(await go()).toBe('kept');
+    expect(await go()).toBe('kept');
+
+    expect(applySpy).not.toHaveBeenCalled();
+    expect(h.calls.remoteDeletes).toEqual([]);
+    expect([...s.quarantinedPaths]).toEqual(['note.md']);
+  });
+
+  it('one stop is not enough: the version is processed as usual', async () => {
+    const statted = overRemote();
+    const { h, s, applySpy, go } = run(statted, await guardWithStops(entryFor(statted), 1));
+
+    expect(await go()).toBe('deleted');
+
+    expect(applySpy).toHaveBeenCalledTimes(1);
+    expect(h.calls.remoteDeletes).toEqual(['note.md']);
+    expect(h.calls.stateDeletes).toEqual(['note.md']);
+    expect(h.calls.droppedSnapshot).toEqual(['note.md']);
+    expect(s.quarantinedPaths.size).toBe(0);
+  });
+
+  it('a changed version of the same path is processed as usual', async () => {
+    const stopped = overRemote({ etag: '"old"' });
+    const { h, s, applySpy, go } = run(overRemote({ etag: '"new"' }), await guardWithStops(entryFor(stopped), 2));
+
+    expect(await go()).toBe('deleted');
+
+    expect(applySpy).toHaveBeenCalledTimes(1);
+    expect(h.calls.remoteDeletes).toEqual(['note.md']);
+    expect(s.quarantinedPaths.size).toBe(0);
+  });
+
+  it('a ceiling of 0 never guards, even when the guard holds two stops for that version', async () => {
+    const statted = overRemote();
+    const { h, s, applySpy, go } = run(statted, await guardWithStops(entryFor(statted), 2), 0);
+
+    expect(await go()).toBe('deleted');
+
+    expect(applySpy).toHaveBeenCalledTimes(1);
+    expect(h.calls.remoteDeletes).toEqual(['note.md']);
+    expect(s.quarantinedPaths.size).toBe(0);
+  });
+
+  it('a server copy at the ceiling is not guarded, even when the guard holds two stops for its version', async () => {
+    // The two stops were recorded for the same path and etag when the copy was over the ceiling.
+    const stopped = overRemote();
+    const atLimit = overRemote({ size: AT_LIMIT });
+    const { h, s, applySpy, go } = run(atLimit, await guardWithStops(entryFor(stopped), 2));
+
+    expect(await go()).toBe('deleted');
+
+    expect(applySpy).toHaveBeenCalledTimes(1);
+    expect(h.calls.remoteDeletes).toEqual(['note.md']);
+    expect(s.quarantinedPaths.size).toBe(0);
   });
 });

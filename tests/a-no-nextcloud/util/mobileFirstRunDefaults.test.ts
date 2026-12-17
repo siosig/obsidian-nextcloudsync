@@ -28,6 +28,11 @@ describe('applyMobileFirstRunDefaults (§15.3)', () => {
       applyMobileFirstRunDefaults({}, s);
       expect(s.watchOnChangeEnabled).toBe(false);
     });
+    it('[SPEC:RQC-1] maxRequestSizeMB defaults to 20 on mobile (one request body stays below the Android heap limit)', () => {
+      const s = freshSettings();
+      applyMobileFirstRunDefaults({}, s);
+      expect(s.maxRequestSizeMB).toBe(20);
+    });
   });
 
   describe('existing user (key persisted) → saved value is preserved, never overwritten', () => {
@@ -56,6 +61,35 @@ describe('applyMobileFirstRunDefaults (§15.3)', () => {
       expect(s.maxFileSizeMB).toBe(100);
       expect(s.watchOnChangeEnabled).toBe(true);
     });
+    it('[SPEC:RQC-1] keeps a persisted maxRequestSizeMB of 0 (the explicit "no ceiling" choice) rather than forcing 20', () => {
+      const s = freshSettings();
+      s.maxRequestSizeMB = 0;
+      applyMobileFirstRunDefaults({ maxRequestSizeMB: 0 }, s);
+      expect(s.maxRequestSizeMB).toBe(0);
+    });
+    it('[SPEC:RQC-1] keeps a persisted maxRequestSizeMB of 64 rather than forcing 20', () => {
+      const s = freshSettings();
+      s.maxRequestSizeMB = 64;
+      applyMobileFirstRunDefaults({ maxRequestSizeMB: 64 }, s);
+      expect(s.maxRequestSizeMB).toBe(64);
+    });
+    it('[SPEC:RQC-1] an existing mobile user whose data.json has no maxRequestSizeMB key gets 20 while the other saved keys stay intact', () => {
+      // Simulates an update: every other key is already persisted, only the new key is absent.
+      const saved = {
+        syncOnWifiOnly: false,
+        maxFileSizeMB: 100,
+        watchOnChangeEnabled: true,
+        syncIntervalMinutes: 30,
+      };
+      const s = freshSettings();
+      Object.assign(s, saved);
+      applyMobileFirstRunDefaults(saved, s);
+      expect(s.maxRequestSizeMB).toBe(20);
+      expect(s.syncOnWifiOnly).toBe(false);
+      expect(s.maxFileSizeMB).toBe(100);
+      expect(s.watchOnChangeEnabled).toBe(true);
+      expect(s.syncIntervalMinutes).toBe(30);
+    });
   });
 
   it('mixed: fills only the absent keys, leaving persisted ones intact', () => {
@@ -66,9 +100,18 @@ describe('applyMobileFirstRunDefaults (§15.3)', () => {
     expect(s.syncIntervalMinutes).toBe(0);  // filled
     expect(s.syncOnWifiOnly).toBe(true);    // filled
     expect(s.watchOnChangeEnabled).toBe(false); // filled
+    expect(s.maxRequestSizeMB).toBe(20);    // filled
   });
 
   it('desktop default remains 15 (mobile override does not touch DEFAULT_SETTINGS)', () => {
     expect(DEFAULT_SETTINGS.syncIntervalMinutes).toBe(15);
+  });
+
+  it('[SPEC:RQC-1] desktop default maxRequestSizeMB remains 0 (mobile override does not touch DEFAULT_SETTINGS)', () => {
+    expect(DEFAULT_SETTINGS.maxRequestSizeMB).toBe(0);
+    const s = freshSettings();
+    applyMobileFirstRunDefaults({}, s);
+    expect(s.maxRequestSizeMB).toBe(20);
+    expect(DEFAULT_SETTINGS.maxRequestSizeMB).toBe(0);
   });
 });

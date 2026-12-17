@@ -4,6 +4,7 @@ import {
   CORE_PLUGIN_CONFIG_FILES,
 } from '../../../src/sync/ConfigSyncResolver';
 import { ConfigSyncCategories } from '../../../src/types';
+import { isSystemExcluded } from '../../../src/sync/policy';
 import { emptyPluginGate } from '../support/pluginPorts';
 import type { PluginPathGate } from '../../../src/sync/plugins/PluginSyncCoordinator';
 
@@ -55,6 +56,69 @@ describe('[SPEC:CPS-1] the plugin\'s own folder never syncs', () => {
     for (const f of ['manifest.json', 'main.js', 'styles.css', 'data.json']) {
       expect(r.isIncluded(`${PLUGIN_DIR}/${f}`)).toBe(false);
     }
+  });
+});
+
+describe('[SPEC:EXCL-ALIAS-3] isUnderConfigDir matches every spelling of the config folder; isIncluded stays exact', () => {
+  const allOn = { syncConfigFolder: true, configSync: { others: true, bookmarks: true } };
+
+  it.each([
+    '.obsidian', '.obsidian/app.json', '.Obsidian', '.OBSIDIAN/snippets/a.css', '.obsidian./app.json',
+    '.obsidian::$INDEX_ALLOCATION/app.json', 'OBSIDI~1/app.json',
+  ])('treats %s as under the config folder', (path) => {
+    expect(makeResolver(allOn).isUnderConfigDir(path)).toBe(true);
+  });
+
+  it.each(['.obsidian-notes/a.md', '.OBSIDIANX/a.md', 'Notes/.obsidian/app.json', 'obsidian/app.json', 'note.md', ''])(
+    'does not treat %j as under the config folder',
+    (path) => {
+      expect(makeResolver(allOn).isUnderConfigDir(path)).toBe(false);
+    },
+  );
+
+  it('never includes a path under another spelling, whatever the toggles say', () => {
+    const r = makeResolver(allOn, fakeGate(['p']));
+    expect(r.isIncluded('.obsidian/app.json')).toBe(true);
+    expect(r.isIncluded('.Obsidian/app.json')).toBe(false);
+    expect(r.isIncluded('.OBSIDIAN/bookmarks.json')).toBe(false);
+    expect(r.isIncluded('.Obsidian/plugins/p/main.js')).toBe(false);
+    expect(r.isConfigFolderConflictPath('.Obsidian/app.json')).toBe(false);
+  });
+
+  it('applies the same rule to a renamed config folder', () => {
+    const r = makeResolver({ ...allOn, configDir: '.config-x' });
+    expect(r.isUnderConfigDir('.CONFIG-X/app.json')).toBe(true);
+    expect(r.isUnderConfigDir('CONFIG~1/app.json')).toBe(true);
+    expect(r.isUnderConfigDir('.obsidian/app.json')).toBe(false);
+    expect(r.isIncluded('.config-x/app.json')).toBe(true);
+    expect(r.isIncluded('.CONFIG-X/app.json')).toBe(false);
+  });
+});
+
+// Only the first segment is folded, so the rest of a path below the exact config folder must keep deciding by exact
+// names: every category rule, the `plugins/` branch and the allowlist gate compare spellings exactly.
+describe('[SPEC:EXCL-ALIAS-3] below the exact config folder only an exact spelling is in scope', () => {
+  const r = makeResolver({ syncConfigFolder: true, configSync: { others: true, bookmarks: true } }, fakeGate(['y']));
+  const excluded = (path: string): boolean => isSystemExcluded(path, {
+    excludedFolders: [],
+    isUnderConfigDir: (p) => r.isUnderConfigDir(p),
+    isConfigPathIncluded: (p) => r.isIncluded(p),
+  });
+
+  it.each([
+    '.obsidian/plugins/y/main.js', '.obsidian/plugins/y/manifest.json', '.obsidian/app.json',
+    '.obsidian/snippets/a.css', '.obsidian/themes/t/theme.css', '.obsidian/bookmarks.json',
+  ])('keeps %s in scope', (path) => {
+    expect(excluded(path)).toBe(false);
+  });
+
+  it.each([
+    '.obsidian/Plugins/y/main.js', '.obsidian/plugins./y/main.js', '.obsidian/plugins/Y/main.js',
+    '.obsidian/plugins/y./main.js', '.obsidian/plugins/y/Main.js', '.obsidian/plugins/y/main.js.',
+    '.obsidian/APP.json', '.obsidian/app.json.', '.obsidian/Snippets/a.css', '.obsidian/snippets./a.css',
+    '.obsidian/Themes/t.css', '.obsidian/BOOKMARKS.json',
+  ])('puts %s out of scope', (path) => {
+    expect(excluded(path)).toBe(true);
   });
 });
 
@@ -261,6 +325,94 @@ describe('ConfigSyncResolver.enumerateIncludedPaths', () => {
     expect(paths.some(p => p.includes('/plugins/'))).toBe(false);
     // Every enumerated path must agree with the predicate.
     for (const p of paths) expect(r.isIncluded(p)).toBe(true);
+  });
+});
+
+describe('ConfigSyncResolver.enumerateIncludedPaths(dirsOut)', () => {
+  const THEMES = `${CONFIG_DIR}/themes`;
+  const SNIPPETS = `${CONFIG_DIR}/snippets`;
+
+  // themes/Minimal/{theme.css, img/} and snippets/sub/a.css, with img/ holding no files.
+  function themesAndSnippetsTree() {
+    return {
+      files: {},
+      dirs: {
+        [THEMES]: { files: [], folders: [`${THEMES}/Minimal`] },
+        [`${THEMES}/Minimal`]: { files: [`${THEMES}/Minimal/theme.css`], folders: [`${THEMES}/Minimal/img`] },
+        [`${THEMES}/Minimal/img`]: { files: [], folders: [] },
+        [SNIPPETS]: { files: [], folders: [`${SNIPPETS}/sub`] },
+        [`${SNIPPETS}/sub`]: { files: [`${SNIPPETS}/sub/a.css`], folders: [] },
+      },
+    };
+  }
+
+  it('[SPEC:LDE-12] records the included folders under themes/ and snippets/ but not those two roots', async () => {
+    const adapter = makeAdapter(themesAndSnippetsTree());
+    const r = makeResolver({ syncConfigFolder: true, configSync: { others: true }, adapter });
+    const dirsOut = new Set<string>();
+
+    await r.enumerateIncludedPaths(dirsOut);
+
+    expect(dirsOut.has(`${THEMES}/Minimal`)).toBe(true);
+    expect(dirsOut.has(`${THEMES}/Minimal/img`)).toBe(true);
+    expect(dirsOut.has(`${SNIPPETS}/sub`)).toBe(true);
+    expect(dirsOut.has(THEMES)).toBe(false);
+    expect(dirsOut.has(SNIPPETS)).toBe(false);
+    expect([...dirsOut].sort()).toEqual([`${THEMES}/Minimal`, `${THEMES}/Minimal/img`, `${SNIPPETS}/sub`].sort());
+  });
+
+  it('[SPEC:LDE-12] leaves a listed folder out of dirsOut when isIncluded is false for it', async () => {
+    const tree = themesAndSnippetsTree();
+    const underPluginDir = `${PLUGIN_DIR}/stray`;
+    const outsideConfigDir = 'elsewhere/Minimal';
+    tree.dirs[THEMES] = { files: [], folders: [`${THEMES}/Minimal`, underPluginDir, outsideConfigDir] };
+    const adapter = makeAdapter(tree);
+    const r = makeResolver({ syncConfigFolder: true, configSync: { others: true }, adapter });
+    // Preconditions: the predicate rejects both stray folders, so the test is not vacuous.
+    expect(r.isIncluded(underPluginDir)).toBe(false);
+    expect(r.isIncluded(outsideConfigDir)).toBe(false);
+    const dirsOut = new Set<string>();
+
+    await r.enumerateIncludedPaths(dirsOut);
+
+    expect(dirsOut.has(underPluginDir)).toBe(false);
+    expect(dirsOut.has(outsideConfigDir)).toBe(false);
+    expect(dirsOut.has(`${THEMES}/Minimal`)).toBe(true);
+    for (const d of dirsOut) expect(r.isIncluded(d)).toBe(true);
+  });
+
+  it('[SPEC:LDE-12] leaves dirsOut empty when config-folder sync is off', async () => {
+    const adapter = makeAdapter(themesAndSnippetsTree());
+    const r = makeResolver({ syncConfigFolder: false, configSync: { others: true }, adapter });
+    const dirsOut = new Set<string>();
+
+    await r.enumerateIncludedPaths(dirsOut);
+
+    expect(dirsOut.size).toBe(0);
+  });
+
+  it('[SPEC:LDE-12] leaves dirsOut empty when "Other settings" is off', async () => {
+    const adapter = makeAdapter(themesAndSnippetsTree());
+    const r = makeResolver({ syncConfigFolder: true, configSync: { bookmarks: true, others: false }, adapter });
+    const dirsOut = new Set<string>();
+
+    await r.enumerateIncludedPaths(dirsOut);
+
+    expect(dirsOut.size).toBe(0);
+  });
+
+  it('[SPEC:LDE-12] returns the same paths with and without dirsOut', async () => {
+    const adapter = makeAdapter(themesAndSnippetsTree());
+    const r = makeResolver({ syncConfigFolder: true, configSync: { others: true }, adapter });
+
+    const without = await r.enumerateIncludedPaths();
+    const dirsOut = new Set<string>();
+    const withSet = await r.enumerateIncludedPaths(dirsOut);
+
+    // Non-vacuous: the files are there and the folders were recorded, yet the array is unchanged.
+    expect(without).toEqual(expect.arrayContaining([`${THEMES}/Minimal/theme.css`, `${SNIPPETS}/sub/a.css`]));
+    expect(dirsOut.size).toBeGreaterThan(0);
+    expect(withSet).toEqual(without);
   });
 });
 

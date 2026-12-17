@@ -1,3 +1,5 @@
+import { isAliasSpelling, isUnderFolderAlias } from './pathAliases';
+
 // A file is excluded when its path equals an entry or lies under "entry/" (folder-boundary prefix
 // match, not substring: "Attachments" never captures "Attachments-old"). No globs, to keep the
 // setting fool-proof.
@@ -22,7 +24,8 @@ export function normalizeExcludedFolder(input: string): string | null {
   return p;
 }
 
-// Case-sensitive, matching Obsidian's logical vault paths.
+// Case-sensitive, matching Obsidian's logical vault paths. This is the user's list; the protected names above are
+// matched by `isUnderHardExcludedFolder`.
 export function isUnderExcludedFolder(path: string, folders: readonly string[]): boolean {
   if (!folders || folders.length === 0) return false;
   for (const entry of folders) {
@@ -30,6 +33,21 @@ export function isUnderExcludedFolder(path: string, folders: readonly string[]):
     if (path === entry || path.startsWith(entry + '/')) return true;
   }
   return false;
+}
+
+// The same folder-boundary rule for `HARD_EXCLUDED_FOLDERS`, but a name matches under every spelling a file system
+// resolves to the same entry (docs/spec.md §9.3a).
+export function isUnderHardExcludedFolder(path: string): boolean {
+  return HARD_EXCLUDED_FOLDERS.some((folder) => isUnderFolderAlias(path, folder));
+}
+
+/**
+ * True for a path under another spelling of a protected folder (`.git`, `.trash`, the config folder), as in
+ * `.Obsidian/x`; the exact spelling is not one (docs/spec.md §9.3a). `configDir` is left out when it is not known.
+ */
+export function isProtectedAliasSpelling(path: string, configDir?: string): boolean {
+  const protectedFolders = configDir ? [...HARD_EXCLUDED_FOLDERS, configDir] : HARD_EXCLUDED_FOLDERS;
+  return protectedFolders.some((folder) => isAliasSpelling(path, folder));
 }
 
 // Suggestions for the "Add excluded folder" input. Output preserves input order, so pass a sorted

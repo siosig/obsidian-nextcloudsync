@@ -102,8 +102,8 @@ describe('SyncEngine root-ETag short-circuit and creation time', () => {
     expect(env.localAdapter.creationTimeSupport).not.toHaveBeenCalled();
   });
 
-  it(`${spec('CT-11')} the sync-scope fingerprint carries the scope-v2 version`, () => {
-    expect(computeSyncScopeFingerprint(DEFAULT_SETTINGS)).toContain('scope-v2');
+  it(`${spec('CT-11')} the sync-scope fingerprint carries the scope-v3 version`, () => {
+    expect(computeSyncScopeFingerprint(DEFAULT_SETTINGS)).toContain('scope-v3');
     expect(computeSyncScopeFingerprint(DEFAULT_SETTINGS)).not.toContain('scope-v1');
   });
 

@@ -144,11 +144,17 @@ export interface Vault {
   trash(file: TFile, system: boolean): Promise<void>;
 }
 
+export interface DataWriteOptions {
+  ctime?: number;
+  mtime?: number;
+}
+
 export interface DataAdapter {
   read(path: string): Promise<string>;
   write(path: string, data: string): Promise<void>;
   readBinary(path: string): Promise<ArrayBuffer>;
   writeBinary(path: string, data: ArrayBuffer): Promise<void>;
+  appendBinary(path: string, data: ArrayBuffer, options?: DataWriteOptions): Promise<void>;
   exists(path: string): Promise<boolean>;
   remove(path: string): Promise<void>;
   rename(from: string, to: string): Promise<void>;

@@ -8,8 +8,8 @@
 // DEFAULT_SETTINGS, both directions.
 //
 // Coverage is deliberately asymmetric: `control` rows carry a `key`, so key/type integrity IS checkable
-// (about 14 rows); `render` rows carry no key (about 10 rows: the numeric input beside each slider, the
-// SecretComponent for the app password), so only presence, order and search visibility are asserted.
+// (14 of the 28 rows); `render` rows carry no key (the numeric input beside each of the 6 sliders, the
+// SecretComponent for the app password, and others), so only presence, order and search visibility are asserted.
 //
 // Row counts are hardcoded, not derived: a derivation that silently skips a row would produce a green
 // test asserting the wrong shape.
@@ -20,7 +20,9 @@ import {
   UI_LESS_SETTING_KEYS,
   type SettingDefinitionsHost,
 } from '../../../src/settings/settingDefinitions';
+import { SLIDER_LIMITS } from '../../../src/settings/sliderLimits';
 import { DEFAULT_SETTINGS, type DavSyncSettings } from '../../../src/types';
+import { normalizeNumericInput } from '../../../src/util/numericInput';
 
 // Expected static structure: section headings and the rows each holds.
 const BASELINE: { heading: string | null; rows: string[] }[] = [
@@ -46,6 +48,7 @@ const BASELINE: { heading: string | null; rows: string[] }[] = [
       'Sync on Wi-Fi only',
       'Sync on file change',
       'Maximum file size (MB)',
+      'Maximum request size (MB)',
     ],
   },
   {
@@ -65,7 +68,7 @@ const BASELINE: { heading: string | null; rows: string[] }[] = [
   { heading: 'Maintenance', rows: ['Reset vault index', 'Mirror from remote', 'Last session summary'] },
 ];
 
-const STATIC_ROW_COUNT = BASELINE.reduce((n, s) => n + s.rows.length, 0); // 27
+const STATIC_ROW_COUNT = BASELINE.reduce((n, s) => n + s.rows.length, 0); // 28
 
 function makeHost(over: Partial<SettingDefinitionsHost> = {}): SettingDefinitionsHost {
   return {
@@ -182,7 +185,7 @@ describe('[SPEC:DSD-2] row count is dynamic, not a constant', () => {
     { syncConfigFolder: true, syncedCommunityPlugins: [] },
     { syncConfigFolder: true, syncedCommunityPlugins: ['a', 'b'] },
     { syncConfigFolder: true, syncedCommunityPlugins: ['a', 'b'], excludedFolders: ['x', 'y', 'z'] },
-  ])('counts 27 + excluded + (master ? 4 + plugins : 0) rows for %j', (s) => {
+  ])('counts 28 + excluded + (master ? 4 + plugins : 0) rows for %j', (s) => {
     expect(countRows(s)).toBe(expected(s));
   });
 
@@ -418,6 +421,100 @@ describe('[SPEC:FR-007] Server URL row always shows the full-endpoint guidance',
     expect(desc).toContain('/remote.php/dav/files/<user>/');
     expect(desc).toContain('HTTP 405');
     expect(desc).toContain('subfolder');
+  });
+});
+
+describe('[SPEC:RQC-2] "Maximum request size (MB)" row', () => {
+  const ROW = 'Maximum request size (MB)';
+  const ALIASES = ['request size', 'large files', 'range', 'chunk', 'memory', 'crash'];
+
+  const rowIn = (host: SettingDefinitionsHost) => rowsOf(buildSettingDefinitions(host)).find((r) => r.name === ROW)!;
+  const syncRowNames = (host: SettingDefinitionsHost): string[] =>
+    (buildSettingDefinitions(host).filter(isGroup).find((g) => g.heading === 'Sync')!.items ?? [])
+      .map((i: any) => i.name);
+
+  // Runs the row's `render` against a host whose renderNumberSlider records the options it receives.
+  const renderedOptions = (host: SettingDefinitionsHost) => {
+    const renderNumberSlider = jest.fn();
+    const hostWithSpy = { ...host, renderNumberSlider };
+    rowIn(hostWithSpy).render({} as never);
+    expect(renderNumberSlider).toHaveBeenCalledTimes(1);
+    return renderNumberSlider.mock.calls[0][1] as {
+      min: number; max: number; step: number; get(): number; set(v: number): void; apply?: unknown;
+    };
+  };
+
+  it('sits directly after "Maximum file size (MB)" in the Sync section', () => {
+    const names = syncRowNames(makeHost());
+    const at = names.indexOf('Maximum file size (MB)');
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(names[at + 1]).toBe(ROW);
+    expect(names.filter((n) => n === ROW)).toHaveLength(1);
+  });
+
+  it('offers the range 0 to 2048 with step 16, taken from SLIDER_LIMITS', () => {
+    const o = renderedOptions(makeHost());
+    expect({ min: o.min, max: o.max, step: o.step }).toEqual({ min: 0, max: 2048, step: 16 });
+    expect({ min: o.min, max: o.max, step: o.step }).toEqual(SLIDER_LIMITS.maxRequestSize);
+  });
+
+  it('reads and writes maxRequestSizeMB on every use, so a change during a sync applies from the next decision', () => {
+    const host = makeHost({ settings: { ...DEFAULT_SETTINGS, maxRequestSizeMB: 0 } });
+    const o = renderedOptions(host);
+    expect(o.get()).toBe(0);
+    host.settings.maxRequestSizeMB = 20;
+    expect(o.get()).toBe(20);
+    o.set(64);
+    expect(host.settings.maxRequestSizeMB).toBe(64);
+    expect(o.get()).toBe(64);
+  });
+
+  it('passes no apply callback (the value needs no connection rebuild)', () => {
+    const o = renderedOptions(makeHost());
+    expect('apply' in o).toBe(false);
+  });
+
+  it('clamps a typed value to [0, 2048] and rounds it to an integer', () => {
+    const o = renderedOptions(makeHost({ settings: { ...DEFAULT_SETTINGS, maxRequestSizeMB: 20 } }));
+    const typed = (raw: string): number => normalizeNumericInput(raw, o.min, o.max, o.get());
+    expect(typed('5000')).toBe(2048);
+    expect(typed('2048')).toBe(2048);
+    expect(typed('-7')).toBe(0);
+    expect(typed('0')).toBe(0);
+    expect(typed('20.4')).toBe(20);
+    expect(typed('20.6')).toBe(21);
+    expect(typed('2047.6')).toBe(2048);
+    // Off-grid values stay reachable by keyboard (the mobile default 20 is not a multiple of 16).
+    expect(typed('20')).toBe(20);
+    // Invalid input keeps the stored value.
+    expect(typed('')).toBe(20);
+    expect(typed('abc')).toBe(20);
+  });
+
+  it('shows the same non-empty description on every platform', () => {
+    const descs = [
+      makeHost({ isMobile: false, isIosApp: false }),
+      makeHost({ isMobile: true, isIosApp: false }),
+      makeHost({ isMobile: true, isIosApp: true }),
+    ].map((host) => String(rowIn(host).desc));
+    expect(descs[0]).toContain('Largest file body sent or received in one request');
+    expect(descs[0]).toContain('range requests for downloads, chunked upload for uploads');
+    expect(descs[0]).toContain('0 = no limit');
+    expect(descs[0]).toContain('On mobile, a large single request can crash the app.');
+    expect(descs[1]).toBe(descs[0]);
+    expect(descs[2]).toBe(descs[0]);
+  });
+
+  it('is searchable and found by each of its aliases', () => {
+    const row = rowIn(makeHost());
+    expect(row.searchable).not.toBe(false);
+    expect(row.aliases).toEqual(ALIASES);
+  });
+
+  it('is declared as a render-only setting key, and DEFAULT_SETTINGS carries it', () => {
+    expect(RENDER_ONLY_ROWS.settingKeys).toContain('maxRequestSizeMB');
+    expect(UI_LESS_SETTING_KEYS).not.toContain('maxRequestSizeMB');
+    expect(Object.keys(DEFAULT_SETTINGS)).toContain('maxRequestSizeMB');
   });
 });
 

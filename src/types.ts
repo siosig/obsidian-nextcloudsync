@@ -67,6 +67,11 @@ export interface DavSyncSettings {
   deviceId: string;
   /** Absolute file-size cap (MB). Files exceeding this are skipped (see docs/spec.md §9.4a). 0 = unlimited. */
   maxFileSizeMB: number;
+  /**
+   * Largest file body (MB) sent or received in one HTTP request; larger files are transferred in parts
+   * (docs/spec.md §9.4b). 0 = no limit.
+   */
+  maxRequestSizeMB: number;
   /** Watch mode: sync local edits immediately. */
   watchOnChangeEnabled: boolean;
   /** Startup sync delay in seconds, 0-10; 0 = no startup sync. */
@@ -120,6 +125,7 @@ export const DEFAULT_SETTINGS: DavSyncSettings = {
   networkTimeoutSeconds: 30,
   deviceId: '',
   maxFileSizeMB: 0, // desktop default; mobile gets a cap in loadSettings()
+  maxRequestSizeMB: 0, // desktop default; mobile gets 20 in loadSettings()
   watchOnChangeEnabled: true,
   startupSyncDelaySeconds: 1,
   networkConcurrency: 16, // overridden on first run by autoNetworkConcurrency()
@@ -339,6 +345,54 @@ export interface OversizeSkip {
   direction: OversizeSkipDirection;
 }
 
+/** Why a file over `maxRequestSizeMB` could not be transferred in parts (docs/spec.md §9.4b). */
+export type CeilingSkipReason =
+  | 'no-partial-response' // a range request was answered with 200 and the whole body
+  | 'content-range-mismatch' // the 206 Content-Range differs from the requested range
+  | 'content-encoding' // the 206 carries a Content-Encoding other than identity
+  | 'if-match-mismatch' // the server answered 412 although the ETag has not changed
+  | 'weak-etag' // the file has no strong ETag (not remembered for the connection verdict)
+  | 'unknown' // no candidate to probe with, so range support cannot be decided (not remembered)
+  | 'chunked-upload-unavailable'; // the server or share cannot use chunked upload
+
+/** One file skipped because it could not be transferred in parts (docs/spec.md §9.4b). */
+export interface CeilingSkip {
+  path: string;
+  sizeBytes: number;
+  /** The `maxRequestSizeMB` value used for the decision. */
+  limitMB: number;
+  direction: OversizeSkipDirection;
+  reason: CeilingSkipReason;
+}
+
+/** Reasons a server is judged not to honour range requests (docs/spec.md §9.4b). */
+export type RangeUnsupportedReason =
+  | 'no-partial-response'
+  | 'content-range-mismatch'
+  | 'content-encoding'
+  | 'if-match-mismatch';
+
+/** Whether the connected server honours range requests; `unknown` is never remembered. */
+export type RangeSupportVerdict =
+  | { kind: 'supported' }
+  | { kind: 'unsupported'; reason: RangeUnsupportedReason }
+  | { kind: 'unknown' };
+
+export type CrashDirection = 'down' | 'up' | 'both';
+
+/** A file over the request ceiling that was being processed when the app may have stopped (docs/spec.md §9.4c). */
+export interface CrashEntry {
+  path: string;
+  direction: CrashDirection;
+  /** `r=<remote ETag or ->;l=<local size:mtime or ->` identifying the processed version. */
+  version: string;
+}
+
+/** A recorded stop while processing `version` of `path`; `count` is how many times it happened. */
+export interface CrashRecord extends CrashEntry {
+  count: number;
+}
+
 export interface SyncSessionSummary {
   startedAt: number;
   completedAt: number | null;
@@ -357,6 +411,10 @@ export interface SyncSessionSummary {
   errors: SyncErrorDetail[];
   /** Paths skipped over the size limit in this session; deduplicated, never persisted (docs/spec.md §9.4a). */
   oversizeSkippedPaths: Set<string>;
+  /** Paths skipped because they could not be transferred in parts (docs/spec.md §9.4b). */
+  ceilingSkippedPaths: Set<string>;
+  /** Paths skipped because the app stopped twice while processing the same version (docs/spec.md §9.4c). */
+  quarantinedPaths: Set<string>;
 }
 
 export type SyncStatus = 'idle' | 'syncing' | 'error' | 'conflict';

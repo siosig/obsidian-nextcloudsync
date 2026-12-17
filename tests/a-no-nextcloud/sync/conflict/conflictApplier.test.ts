@@ -21,7 +21,7 @@ import type { PluginConflictRule } from '../../../../src/sync/plugins/PluginSync
 function summary(): SyncSessionSummary {
   return {
     startedAt: 0, completedAt: null, uploadedCount: 0, downloadedCount: 0, deletedCount: 0,
-    mergedCount: 0, conflictedCount: 0, errorCount: 0, retriedFiles: [], pluginsNeedingRestart: [], errors: [], oversizeSkippedPaths: new Set(),
+    mergedCount: 0, conflictedCount: 0, errorCount: 0, retriedFiles: [], pluginsNeedingRestart: [], errors: [], oversizeSkippedPaths: new Set(), ceilingSkippedPaths: new Set(), quarantinedPaths: new Set(),
   };
 }
 
@@ -176,6 +176,7 @@ function build(o: Opts = {}, over: Partial<ConflictDeps> = {}) {
     pluginConflictRule: noPluginConflictRule,
     resolverConfig: () => ({ ...CONFIG, ...o.config }),
     maxFileSizeMB: () => 100,
+    maxRequestSizeMB: () => 0,
     logger,
     queueRetry: (p: string) => { calls.retries.push(p); },
     onConflictEncountered: () => { calls.conflicts++; },

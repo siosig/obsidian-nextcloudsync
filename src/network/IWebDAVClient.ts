@@ -1,5 +1,17 @@
 import { NextcloudFeatures, RemoteFileInfo, RemoteDirInfo, SyncChanges, FileVersion, VaultRootOutcome } from '../types';
 
+/** The outcome of a range GET. An HTTP status never throws; the caller decides what a status means (docs/spec.md §9.4b). */
+export interface RangeResponse {
+  /** HTTP status as returned. */
+  status: number;
+  /** The Content-Range header (case-insensitive lookup), or null when absent. */
+  contentRange: string | null;
+  /** The Content-Encoding header (case-insensitive lookup), or null when absent. */
+  contentEncoding: string | null;
+  /** The body for a 206; an empty ArrayBuffer for every other status. */
+  body: ArrayBuffer;
+}
+
 export interface IWebDAVClient {
   connect(): Promise<NextcloudFeatures>;
   /**
@@ -47,6 +59,11 @@ export interface IWebDAVClient {
   getChanges(syncToken: string): Promise<SyncChanges>;
   /** Downloads a remote file and returns its bytes (returned, not stored in a field, so concurrent downloads cannot race). */
   downloadFile(remotePath: string): Promise<ArrayBuffer>;
+  /**
+   * GET bytes [start, endInclusive] of `remotePath` with If-Match on `etag` (quotes stripped or not).
+   * Never throws on an HTTP status; transport errors propagate as today.
+   */
+  getRange(remotePath: string, start: number, endInclusive: number, etag: string): Promise<RangeResponse>;
   /**
    * Uploads via a single PUT.
    * @param mtime ms epoch; sent as X-OC-MTime so Nextcloud preserves the timestamp.

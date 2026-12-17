@@ -2,6 +2,7 @@ import { StateDB } from '../../../src/data/StateDB';
 import { DavSyncSettings, DEFAULT_SETTINGS, FileState, RemoteFileInfo, SyncSessionSummary } from '../../../src/types';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { sha256 } from '../../../src/util/hash';
+import { rootListing } from '../support/rootListing';
 
 // Simplified 3-point comparison logic extracted for unit testing
 function classify(
@@ -93,7 +94,7 @@ describe('SyncEngine.handleConflict — strategy actions (feature 037)', () => {
   function makeSummary(): SyncSessionSummary {
     return {
       startedAt: 0, completedAt: null, uploadedCount: 0, downloadedCount: 0,
-      deletedCount: 0, mergedCount: 0, conflictedCount: 0, errorCount: 0, retriedFiles: [], pluginsNeedingRestart: [], errors: [], oversizeSkippedPaths: new Set(),
+      deletedCount: 0, mergedCount: 0, conflictedCount: 0, errorCount: 0, retriedFiles: [], pluginsNeedingRestart: [], errors: [], oversizeSkippedPaths: new Set(), ceilingSkippedPaths: new Set(), quarantinedPaths: new Set(),
     };
   }
 
@@ -292,19 +293,39 @@ describe('SyncEngine.processRemoteDeletion — out-of-scope safety', () => {
   function makeSummary(): SyncSessionSummary {
     return {
       startedAt: 0, completedAt: null, uploadedCount: 0, downloadedCount: 0,
-      deletedCount: 0, mergedCount: 0, conflictedCount: 0, errorCount: 0, retriedFiles: [], pluginsNeedingRestart: [], errors: [], oversizeSkippedPaths: new Set(),
+      deletedCount: 0, mergedCount: 0, conflictedCount: 0, errorCount: 0, retriedFiles: [], pluginsNeedingRestart: [], errors: [], oversizeSkippedPaths: new Set(), ceilingSkippedPaths: new Set(), quarantinedPaths: new Set(),
     };
   }
 
-  function buildHarness(getAbstractFile: (p: string) => unknown, opts: { bookmarks?: boolean } = {}) {
+  // `onDisk` is the fake disk the adapter reads; a path outside the vault index is removed through the
+  // adapter following the "Deleted files" setting (no `getConfig` on the fake vault → the default, system trash).
+  function buildHarness(
+    getAbstractFile: (p: string) => unknown,
+    opts: { bookmarks?: boolean; onDisk?: Record<string, 'file' | 'folder'> } = {},
+  ) {
+    const disk = new Map(Object.entries(opts.onDisk ?? {}));
+    const stat = jest.fn(async (p: string) => {
+      const type = disk.get(p);
+      return type ? { type, size: 0, mtime: 0, ctime: 0 } : null;
+    });
+    const trashSystem = jest.fn(async (p: string) => { disk.delete(p); return true; });
+    const trashLocal = jest.fn(async () => undefined);
     const remove = jest.fn(async () => undefined);
+    const rmdir = jest.fn(async () => undefined);
     const trashFile = jest.fn(async () => undefined);
-    const exists = jest.fn(async () => true);
     const getAbstractFileByPath = jest.fn((p: string) => getAbstractFile(p));
     const deleteFile = jest.fn();
 
     const app = {
-      vault: { adapter: { exists, remove }, getAbstractFileByPath },
+      vault: { adapter: {
+          // `exists` and `list` answer from the same disk as `stat` (the guard of docs/spec.md §9.3a compares them).
+          exists: async (p: string) => disk.has(p),
+          list: async () => rootListing(
+            [...disk].filter(([, kind]) => kind === 'file').map(([p]) => p),
+            [...disk].filter(([, kind]) => kind === 'folder').map(([p]) => p),
+          ),
+          stat, trashSystem, trashLocal, remove, rmdir,
+        }, getAbstractFileByPath },
       fileManager: { trashFile },
     };
     // getAllFiles/getAllDirs/deleteDir: the deletion sink forgets a trashed folder's whole subtree, so it
@@ -326,53 +347,64 @@ describe('SyncEngine.processRemoteDeletion — out-of-scope safety', () => {
         processRemoteDeletion(p: string, s: SyncSessionSummary): Promise<void>;
       }).processRemoteDeletion(path, summary);
 
-    return { invoke, remove, trashFile, exists, getAbstractFileByPath, deleteFile };
+    return { invoke, trashSystem, trashLocal, remove, rmdir, trashFile, getAbstractFileByPath, deleteFile };
+  }
+
+  function expectNothingRemoved(h: ReturnType<typeof buildHarness>): void {
+    for (const fn of [h.trashSystem, h.trashLocal, h.remove, h.rmdir, h.trashFile]) {
+      expect(fn).not.toHaveBeenCalled();
+    }
   }
 
   it('IGNORES a server-reported deletion that targets the Obsidian config folder (.obsidian/plugins/...)', async () => {
     // A malicious/compromised server could fabricate this deletion to destroy other plugins' code.
-    const h = buildHarness(() => null);
+    const path = '.obsidian/plugins/some-plugin/main.js';
+    const h = buildHarness(() => null, { onDisk: { [path]: 'file' } });
     const summary = makeSummary();
-    await h.invoke('.obsidian/plugins/some-plugin/main.js', summary);
+    await h.invoke(path, summary);
 
     // The destructive sinks must never be reached for an out-of-scope path.
-    expect(h.remove).not.toHaveBeenCalled();
-    expect(h.trashFile).not.toHaveBeenCalled();
+    expectNothingRemoved(h);
     expect(h.getAbstractFileByPath).not.toHaveBeenCalled();
     expect(summary.downloadedCount).toBe(0);
   });
 
   it('also ignores deletion of the config folder root itself', async () => {
-    const h = buildHarness(() => null);
+    const h = buildHarness(() => null, { onDisk: { '.obsidian': 'folder' } });
     const summary = makeSummary();
     await h.invoke('.obsidian', summary);
-    expect(h.remove).not.toHaveBeenCalled();
-    expect(h.trashFile).not.toHaveBeenCalled();
+    expectNothingRemoved(h);
   });
 
-  it('still deletes an in-scope file that reaches the raw sink (regression: legitimate deletions work)', async () => {
-    // Untracked file (getAbstractFileByPath → null) in a non-excluded location → raw remove proceeds.
-    const h = buildHarness(() => null);
+  it('still deletes an in-scope file outside the vault index (regression: legitimate deletions work)', async () => {
+    // Untracked file (getAbstractFileByPath → null) in a non-excluded location → removed per "Deleted files".
+    const h = buildHarness(() => null, { onDisk: { 'notes.md': 'file' } });
     const summary = makeSummary();
     await h.invoke('notes.md', summary);
 
-    expect(h.remove).toHaveBeenCalledWith('notes.md');
+    expect(h.trashSystem).toHaveBeenCalledTimes(1);
+    expect(h.trashSystem).toHaveBeenCalledWith('notes.md');
+    expect(h.trashLocal).not.toHaveBeenCalled();
+    expect(h.remove).not.toHaveBeenCalled();
+    expect(h.rmdir).not.toHaveBeenCalled();
     expect(h.deleteFile).toHaveBeenCalledWith('notes.md');
     expect(summary.downloadedCount).toBe(1);
   });
 
   it('processes bookmarks deletion only when the bookmarks config-sync category is enabled', async () => {
+    const bookmarks = '.obsidian/bookmarks.json';
     // master + bookmarks category ON → bookmarks.json is in scope → deletion proceeds.
-    const on = buildHarness(() => null, { bookmarks: true });
+    const on = buildHarness(() => null, { bookmarks: true, onDisk: { [bookmarks]: 'file' } });
     const summaryOn = makeSummary();
-    await on.invoke('.obsidian/bookmarks.json', summaryOn);
-    expect(on.remove).toHaveBeenCalledTimes(1);
+    await on.invoke(bookmarks, summaryOn);
+    expect(on.trashSystem).toHaveBeenCalledTimes(1);
+    expect(on.trashSystem).toHaveBeenCalledWith(bookmarks);
 
     // bookmarks OFF (master off) → excluded → ignored.
-    const off = buildHarness(() => null, { bookmarks: false });
+    const off = buildHarness(() => null, { bookmarks: false, onDisk: { [bookmarks]: 'file' } });
     const summaryOff = makeSummary();
-    await off.invoke('.obsidian/bookmarks.json', summaryOff);
-    expect(off.remove).not.toHaveBeenCalled();
+    await off.invoke(bookmarks, summaryOff);
+    expectNothingRemoved(off);
   });
 });
 
@@ -380,7 +412,7 @@ describe('SyncEngine.processRemoteFile — stale conflict-flag clearing', () => 
   function makeSummary(): SyncSessionSummary {
     return {
       startedAt: 0, completedAt: null, uploadedCount: 0, downloadedCount: 0,
-      deletedCount: 0, mergedCount: 0, conflictedCount: 0, errorCount: 0, retriedFiles: [], pluginsNeedingRestart: [], errors: [], oversizeSkippedPaths: new Set(),
+      deletedCount: 0, mergedCount: 0, conflictedCount: 0, errorCount: 0, retriedFiles: [], pluginsNeedingRestart: [], errors: [], oversizeSkippedPaths: new Set(), ceilingSkippedPaths: new Set(), quarantinedPaths: new Set(),
     };
   }
 
@@ -442,7 +474,7 @@ describe('SyncEngine.processRemoteFile — divergent (corrupt) baseline detectio
   function makeSummary(): SyncSessionSummary {
     return {
       startedAt: 0, completedAt: null, uploadedCount: 0, downloadedCount: 0,
-      deletedCount: 0, mergedCount: 0, conflictedCount: 0, errorCount: 0, retriedFiles: [], pluginsNeedingRestart: [], errors: [], oversizeSkippedPaths: new Set(),
+      deletedCount: 0, mergedCount: 0, conflictedCount: 0, errorCount: 0, retriedFiles: [], pluginsNeedingRestart: [], errors: [], oversizeSkippedPaths: new Set(), ceilingSkippedPaths: new Set(), quarantinedPaths: new Set(),
     };
   }
 

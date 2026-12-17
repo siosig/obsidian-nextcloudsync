@@ -1,7 +1,7 @@
 // Records what the engine writes ABOUT a sync (session summary, per-file history, error list) and owns the
 // run start time those records are grouped by. Unlike the leaf modules it holds state: a journal without
 // a current run is not a journal.
-import { SyncSessionSummary, SyncFileOp, SyncHistoryDetail, OversizeSkip } from '../../types';
+import { SyncSessionSummary, SyncFileOp, SyncHistoryDetail, OversizeSkip, CeilingSkip, CrashEntry } from '../../types';
 import { SyncHistoryStore } from '../../data/SyncHistoryStore';
 import { FileLogger } from '../../util/FileLogger';
 
@@ -30,7 +30,7 @@ export class SyncJournal {
       uploadedCount: 0, downloadedCount: 0, deletedCount: 0,
       mergedCount: 0, conflictedCount: 0,
       errorCount: 0, retriedFiles: [], pluginsNeedingRestart: [], errors: [],
-      oversizeSkippedPaths: new Set(),
+      oversizeSkippedPaths: new Set(), ceilingSkippedPaths: new Set(), quarantinedPaths: new Set(),
     };
   }
 
@@ -42,7 +42,32 @@ export class SyncJournal {
   recordOversizeSkip(summary: SyncSessionSummary, skip: OversizeSkip): void {
     if (summary.oversizeSkippedPaths.has(skip.path)) return;
     summary.oversizeSkippedPaths.add(skip.path);
-    const msg = `size-limit: skipped ${skip.direction} (${skip.sizeBytes}B > ${skip.limitMB}MB) → ${skip.path}`;
+    this.logSkip(`size-limit: skipped ${skip.direction} (${skip.sizeBytes}B > ${skip.limitMB}MB) → ${skip.path}`);
+  }
+
+  /**
+   * Records a skip over the request ceiling (a file that could not be transferred in parts) in `summary`.
+   * The first record of a path adds it to `summary.ceilingSkippedPaths` and logs one line; later records of
+   * the same path do nothing. Never notifies and never touches `summary.errors` (docs/spec.md §9.4b).
+   */
+  recordCeilingSkip(summary: SyncSessionSummary, skip: CeilingSkip): void {
+    if (summary.ceilingSkippedPaths.has(skip.path)) return;
+    summary.ceilingSkippedPaths.add(skip.path);
+    this.logSkip(`request-limit: skipped ${skip.direction} (${skip.sizeBytes}B > ${skip.limitMB}MB, ${skip.reason}) → ${skip.path}`);
+  }
+
+  /**
+   * Records a crash-quarantined skip (the app stopped twice while processing the same version) in `summary`.
+   * Same dedupe, logging and no-notify rules as `recordCeilingSkip` (docs/spec.md §9.4c).
+   */
+  recordQuarantineSkip(summary: SyncSessionSummary, entry: CrashEntry): void {
+    if (summary.quarantinedPaths.has(entry.path)) return;
+    summary.quarantinedPaths.add(entry.path);
+    this.logSkip(`crash-guard: skipped ${entry.direction} (${entry.version}) → ${entry.path}`);
+  }
+
+  // Logging must never affect a sync: a logger that throws or rejects is swallowed.
+  private logSkip(msg: string): void {
     try {
       void Promise.resolve(this.deps.logger?.log(msg)).catch(() => undefined);
     } catch {

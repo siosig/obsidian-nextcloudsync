@@ -11,7 +11,7 @@ const TRIGGERS: SyncTrigger[] = ['manual', 'automatic'];
 const THREE_PATHS = ['secret/a.bin', 'b.bin', 'dir/sub/c.bin'];
 
 function summaryOf(paths: string[]): SyncSessionSummary {
-  return { ...makeSummary(), oversizeSkippedPaths: new Set(paths) };
+  return { ...makeSummary(), oversizeSkippedPaths: new Set(paths), ceilingSkippedPaths: new Set(), quarantinedPaths: new Set() };
 }
 
 interface LoggedLine { m: string; level?: string }
@@ -21,7 +21,7 @@ function setup(initialLimitMB = 20) {
   const notify = jest.fn<void, [string, number]>();
   const logged: LoggedLine[] = [];
   const logger = { log: jest.fn(async (m: string, level?: string) => { logged.push({ m, level }); }) };
-  const notifier = new OversizeSkipNotifier({ maxFileSizeMB: () => limit.mb, notify, logger });
+  const notifier = new OversizeSkipNotifier({ maxFileSizeMB: () => limit.mb, maxRequestSizeMB: () => 0, notify, logger });
   return { limit, notify, logged, logger, notifier };
 }
 
@@ -139,7 +139,7 @@ describe('[SPEC:OSN-2] OversizeSkipNotifier.sessionFinished', () => {
   it('[SPEC:OSN-2] does not let a logger that throws synchronously escape', () => {
     const notify = jest.fn<void, [string, number]>();
     const log = jest.fn((): Promise<void> => { throw new Error('log boom'); });
-    const notifier = new OversizeSkipNotifier({ maxFileSizeMB: () => 20, notify, logger: { log } });
+    const notifier = new OversizeSkipNotifier({ maxFileSizeMB: () => 20, maxRequestSizeMB: () => 0, notify, logger: { log } });
     for (const trigger of TRIGGERS) {
       expect(() => notifier.sessionFinished(summaryOf(THREE_PATHS), trigger)).not.toThrow();
     }
@@ -150,7 +150,7 @@ describe('[SPEC:OSN-2] OversizeSkipNotifier.sessionFinished', () => {
   it('[SPEC:OSN-2] does not let a logger that rejects escape', async () => {
     const notify = jest.fn<void, [string, number]>();
     const log = jest.fn(async (): Promise<void> => { throw new Error('log reject'); });
-    const notifier = new OversizeSkipNotifier({ maxFileSizeMB: () => 20, notify, logger: { log } });
+    const notifier = new OversizeSkipNotifier({ maxFileSizeMB: () => 20, maxRequestSizeMB: () => 0, notify, logger: { log } });
     for (const trigger of TRIGGERS) {
       expect(() => notifier.sessionFinished(summaryOf(THREE_PATHS), trigger)).not.toThrow();
     }
@@ -162,7 +162,7 @@ describe('[SPEC:OSN-2] OversizeSkipNotifier.sessionFinished', () => {
   it('[SPEC:OSN-2] survives a notify that throws together with a logger that throws', async () => {
     const notify = jest.fn<void, [string, number]>(() => { throw new Error('boom'); });
     const log = jest.fn((): Promise<void> => { throw new Error('log boom'); });
-    const notifier = new OversizeSkipNotifier({ maxFileSizeMB: () => 20, notify, logger: { log } });
+    const notifier = new OversizeSkipNotifier({ maxFileSizeMB: () => 20, maxRequestSizeMB: () => 0, notify, logger: { log } });
     expect(() => notifier.sessionFinished(summaryOf(THREE_PATHS), 'manual')).not.toThrow();
     await flush();
     expect(notify).toHaveBeenCalledTimes(1);
@@ -170,7 +170,7 @@ describe('[SPEC:OSN-2] OversizeSkipNotifier.sessionFinished', () => {
 
   it('[SPEC:OSN-2] works without a logger', () => {
     const notify = jest.fn<void, [string, number]>();
-    const notifier = new OversizeSkipNotifier({ maxFileSizeMB: () => 20, notify });
+    const notifier = new OversizeSkipNotifier({ maxFileSizeMB: () => 20, maxRequestSizeMB: () => 0, notify });
     expect(() => notifier.sessionFinished(summaryOf(THREE_PATHS), 'manual')).not.toThrow();
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith(oversizeSkipNoticeText(3, 20), 8000);
@@ -181,7 +181,7 @@ describe('[SPEC:OSN-2] OversizeSkipNotifier.sessionFinished', () => {
 
   it('[SPEC:OSN-2] works without a logger when notify throws', () => {
     const notify = jest.fn<void, [string, number]>(() => { throw new Error('boom'); });
-    const notifier = new OversizeSkipNotifier({ maxFileSizeMB: () => 20, notify });
+    const notifier = new OversizeSkipNotifier({ maxFileSizeMB: () => 20, maxRequestSizeMB: () => 0, notify });
     expect(() => notifier.sessionFinished(summaryOf(THREE_PATHS), 'manual')).not.toThrow();
     expect(notify).toHaveBeenCalledTimes(1);
   });

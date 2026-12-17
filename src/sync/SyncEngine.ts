@@ -20,7 +20,7 @@ import {
   AppPasswordReader,
   CredentialsNotFoundError,
 } from '../types';
-import { LocalAdapter } from '../data/LocalAdapter';
+import { LocalAdapter, type LocalStat } from '../data/LocalAdapter';
 import { StateDB } from '../data/StateDB';
 import type { MergeBaseStore } from '../data/MergeBaseStore';
 import type { CleanSideStore } from '../data/CleanSideStore';
@@ -30,14 +30,19 @@ import {
   isTextEligible,
   isLocallyUnchanged as isLocallyUnchangedPure,
   isSystemExcluded as isSystemExcludedPure,
+  isNestedDotPath,
 } from './policy';
+import { isProtectedAliasSpelling } from '../util/excludedFolders';
 import { LocalScanner } from './scan/LocalScanner';
 import { RemoteListingSource } from './scan/RemoteListingSource';
 import { SyncJournal } from './session/SyncJournal';
+import { CrashGuard, crashEntryFor, createMemoryCrashGuard } from './session/CrashGuard';
 import { OversizeSkipNotifier } from './session/OversizeSkipNotifier';
 import { MergeBaseRecorder } from './session/MergeBaseRecorder';
 import { LocalSignature, withPreReadSignature } from '../data/localSignature';
 import { TransferService } from './transfer/TransferService';
+import { RangeSupportProbe } from './transfer/RangeSupport';
+import { RangedDownloader } from './transfer/RangedDownloader';
 import { EXPECT_ABSENT, expectLocal, type LocalExpectation } from './transfer/localExpectation';
 import { VersionService } from './versions/VersionService';
 import { remoteIdOf } from './remoteIdentity';
@@ -59,13 +64,14 @@ import { partitionPluginManifestsLast, pluginDirPath } from './plugins/pluginPat
 import { fileSameContent } from './plugins/bundleDirection';
 import { collectCommunityPluginCandidates, type PluginCandidateList } from './plugins/candidates';
 import { computeSyncScopeFingerprint } from './plugins/scopeFingerprint';
-import { dropSubtreeTracking } from './deletion/subtreeTracking';
+import { dropSubtreeTracking, dropTrackingWhere } from './deletion/subtreeTracking';
 import { sha256 } from '../util/hash';
 import { FIXED, chunkThresholdMB } from '../util/fixedSyncConfig';
 import { FileLogger } from '../util/FileLogger';
 import {
   isCellularBlocked, MAX_HASH_SIZE,
   MAX_INFLIGHT_BYTES_DESKTOP, MAX_INFLIGHT_BYTES_MOBILE, effectiveMassDeleteLimit,
+  exceedsRequestCeiling, rangeBlockBytes,
 } from '../util/limits';
 import { createLimiter, ByteSemaphore } from '../util/ConcurrencyLimiter';
 import { MirrorPlan, MirrorResult } from './mirrorPlan';
@@ -109,6 +115,9 @@ interface SyncEngineOptions {
   // Plugin ids whose code was written and that still need an Obsidian restart. Shared with the host so it
   // outlives engine re-creation; a fresh set when omitted.
   pluginsAwaitingRestart?: Set<string>;
+  // The crash marker around files over the request ceiling (docs/spec.md §9.4c). Only the plugin host builds a persistent one;
+  // without it the engine keeps an in-memory guard that starts empty.
+  crashGuard?: CrashGuard;
 }
 
 export class SyncEngine {
@@ -128,11 +137,19 @@ export class SyncEngine {
   // Lets abortAndWait() await a running sync's wind-down (including its final state save) before a reset.
   private currentRun: Promise<void> | null = null;
   private readonly journal: SyncJournal;
+  // Marks a file over the request ceiling while it is processed, and leaves a version that stopped the app twice out of the
+  // sync (docs/spec.md §9.4c).
+  private readonly crashGuard: CrashGuard;
 
   private readonly mergeBase: MergeBaseRecorder;
   // One aligner shared by transfer, resolution and conflicts (docs/spec.md §9.7).
   private readonly creationTime: CreationTimeAligner;
   private readonly transfer: TransferService;
+  // Whether the connected server answers range requests; one verdict per client, forgotten at the start of each full sync
+  // (docs/spec.md §9.4b). Its candidates are the last PROPFIND listing plus the tracked files.
+  private readonly rangeProbe: RangeSupportProbe;
+  private readonly ranged: RangedDownloader;
+  private rangeProbeListing: readonly RemoteFileInfo[] = [];
 
   private readonly versions: VersionService;
 
@@ -169,6 +186,7 @@ export class SyncEngine {
   private readonly remoteListing: RemoteListingSource;
 
   constructor(private readonly opts: SyncEngineOptions) {
+    this.crashGuard = opts.crashGuard ?? createMemoryCrashGuard();
     this.pluginsAwaitingRestart = opts.pluginsAwaitingRestart ?? new Set();
     // Tolerates a bare engine built without a plugin folder (some suites construct one with only the fields they use).
     const pluginDir: string = opts.pluginDir ?? '';
@@ -197,13 +215,15 @@ export class SyncEngine {
       localAdapter: opts.localAdapter,
       isSystemExcluded: (p) => this.isSystemExcluded(p),
       isUnderConfigDir: (p) => this.configSync.isUnderConfigDir(p),
-      enumerateIncludedConfigPaths: () => this.configSync.enumerateIncludedPaths(),
+      enumerateIncludedConfigPaths: (dirsOut) => this.configSync.enumerateIncludedPaths(dirsOut),
+      logger: opts.logger,
     });
     this.journal = new SyncJournal({ historyStore: opts.historyStore, logger: opts.logger });
     this.mergeBase = new MergeBaseRecorder({
       baseStore: opts.baseStore,
       autoMergeFileTypes: () => this.opts.settings.autoMergeFileTypes,
       isPluginPath: (p) => this.plugins.isPluginPath(p),
+      maxRequestSizeMB: () => this.opts.settings.maxRequestSizeMB,
     });
     this.creationTime = new CreationTimeAligner({
       localAdapter: opts.localAdapter,
@@ -211,6 +231,14 @@ export class SyncEngine {
       isBeingEdited: (p) => this.opts.isBeingEdited?.(p) ?? false,
       logger: opts.logger,
     });
+    this.rangeProbe = new RangeSupportProbe({
+      candidates: () => [
+        ...this.rangeProbeListing.map((r) => ({ path: r.path, size: r.size })),
+        ...opts.stateDB.getAllFiles().map((f) => ({ path: f.path, size: f.size })),
+      ],
+      logger: opts.logger,
+    });
+    this.ranged = new RangedDownloader({ probe: this.rangeProbe, localAdapter: opts.localAdapter, logger: opts.logger });
     this.transfer = new TransferService({
       creationTime: this.creationTime,
       localAdapter: opts.localAdapter,
@@ -219,13 +247,20 @@ export class SyncEngine {
       journal: this.journal,
       mergeBase: this.mergeBase,
       maxFileSizeMB: () => this.opts.settings.maxFileSizeMB,
+      maxRequestSizeMB: () => this.opts.settings.maxRequestSizeMB,
+      ranged: this.ranged,
       hasFilesLocking: () => this.features?.hasFilesLocking === true,
       // Keyed on the connected client, not the server's self-report: only NextcloudClient fills in `checksum`.
       clientReportsChecksums: () => this.features?.isNextcloud === true,
       queueRetry: (p) => { this.retryQueue.push(p); },
       logger: opts.logger,
     });
-    this.versions = new VersionService({ localAdapter: opts.localAdapter, stateDB: opts.stateDB });
+    this.versions = new VersionService({
+      localAdapter: opts.localAdapter,
+      stateDB: opts.stateDB,
+      maxRequestSizeMB: () => this.opts.settings.maxRequestSizeMB,
+      ranged: this.ranged,
+    });
     this.deletion = new DeletionService({
       app: opts.app,
       stateDB: opts.stateDB,
@@ -235,6 +270,8 @@ export class SyncEngine {
       isSystemExcluded: (p) => this.isSystemExcluded(p),
       dropCleanSnapshot: (p) => this.resolution.dropCleanSnapshot(p),
       markOwnEvent: (p) => this.opts.localAdapter.ignore(p),
+      crashGuard: this.crashGuard,
+      maxRequestSizeMB: () => this.opts.settings.maxRequestSizeMB,
       logger: opts.logger,
     });
     this.resolution = new ResolutionService({
@@ -249,6 +286,8 @@ export class SyncEngine {
       transfer: this.transfer,
       autoMergeFileTypes: () => this.opts.settings.autoMergeFileTypes,
       maxFileSizeMB: () => this.opts.settings.maxFileSizeMB,
+      maxRequestSizeMB: () => this.opts.settings.maxRequestSizeMB,
+      ranged: this.ranged,
       logger: opts.logger,
     });
     this.conflicts = new ConflictApplier({
@@ -272,6 +311,7 @@ export class SyncEngine {
         conflictStrategy: this.opts.settings.conflictStrategy,
       }),
       maxFileSizeMB: () => this.opts.settings.maxFileSizeMB,
+      maxRequestSizeMB: () => this.opts.settings.maxRequestSizeMB,
       queueRetry: (p) => { this.retryQueue.push(p); },
       onConflictEncountered: () => { this.conflictEncounters++; },
       logger: opts.logger,
@@ -308,6 +348,8 @@ export class SyncEngine {
       processFile: (remote, summary) => this.processFileWithRetry(remote, summary),
       queueRetry: (p) => { this.retryQueue.push(p); },
       conflictEncounters: () => this.conflictEncounters,
+      crashGuard: this.crashGuard,
+      maxRequestSizeMB: () => this.opts.settings.maxRequestSizeMB,
       logger: opts.logger,
     });
     this.remoteListing = new RemoteListingSource({
@@ -318,6 +360,7 @@ export class SyncEngine {
     });
     this.oversizeSkips = new OversizeSkipNotifier({
       maxFileSizeMB: () => this.opts.settings.maxFileSizeMB,
+      maxRequestSizeMB: () => this.opts.settings.maxRequestSizeMB,
       notify: (m, t) => { new Notice(m, t); },
       logger: opts.logger,
     });
@@ -338,7 +381,7 @@ export class SyncEngine {
         tick: () => { this.tickProgress(); return this.syncProgress.processed; },
       },
       oversizeSkips: this.oversizeSkips,
-      enumerateIncludedConfigPaths: () => this.configSync.enumerateIncludedPaths(),
+      enumerateIncludedConfigPaths: (dirsOut) => this.configSync.enumerateIncludedPaths(dirsOut),
       isSystemExcluded: (p) => this.isSystemExcluded(p),
       persist: async () => {
         await opts.stateDB.save();
@@ -373,6 +416,7 @@ export class SyncEngine {
       configDir: this.opts.configDir,
       ownId: this.ownPluginId,
       isMobile: Platform.isMobile,
+      maxRequestSizeMB: () => this.opts.settings.maxRequestSizeMB,
       logger: this.opts.logger,
     });
   }
@@ -393,7 +437,11 @@ export class SyncEngine {
       this.connectedPassword = password;
       // Chunked upload needs the account-only uploads namespace, which a public link share lacks (docs/spec.md §3);
       // the threshold is platform-derived (docs/spec.md §15.1.2).
-      const uploadConfig = { maxFileSizeMB: () => this.opts.settings.maxFileSizeMB, uploadChunkThresholdMB: chunkThresholdMB(Platform.isMobile) };
+      const uploadConfig = {
+        maxFileSizeMB: () => this.opts.settings.maxFileSizeMB,
+        maxRequestSizeMB: () => this.opts.settings.maxRequestSizeMB,
+        uploadChunkThresholdMB: chunkThresholdMB(Platform.isMobile),
+      };
       this.uploadStrategy = (FIXED.chunkedUploadEnabled && features.isNextcloud && features.hasAccountDav)
         ? new ChunkedUploadStrategy(uploadConfig)
         : new SimpleUploadStrategy(uploadConfig);
@@ -454,6 +502,7 @@ export class SyncEngine {
       await this.ensureClient();
       this.plugins.begin(manual ? 'manual' : 'automatic');
       this.invalidateRootEtagOnScopeChange();
+      this.dropOutOfScopeTracking();
       this.syncProgress = { processed: 0, total: 0 };
       this.opts.statusBar.setStatus('syncing', { automatic: !manual });
 
@@ -507,6 +556,20 @@ export class SyncEngine {
     this.opts.stateDB.setSyncScopeFingerprint(fingerprint);
   }
 
+  // Dot paths below a regular folder, and another spelling of a protected folder, are out of scope (docs/spec.md §9.3a).
+  // An earlier version tracked them; with the tracking left in place the local scan, which never lists them, would
+  // read each one as deleted locally.
+  private dropOutOfScopeTracking(): void {
+    const dropped = dropTrackingWhere({
+      stateDB: this.opts.stateDB,
+      mergeBase: this.mergeBase,
+      dropCleanSnapshot: (p) => this.resolution.dropCleanSnapshot(p),
+    }, (p) => isNestedDotPath(p) || isProtectedAliasSpelling(p, this.opts.configDir));
+    if (dropped.files + dropped.dirs > 0) {
+      void this.opts.logger?.log(`sync: paths outside the sync scope — dropped tracking for ${dropped.files} files / ${dropped.dirs} dirs`);
+    }
+  }
+
   // Best-effort: a plugin-session failure must not escape the finally and mask the original error.
   private finishPluginSession(summary: SyncSessionSummary): void {
     try {
@@ -527,6 +590,13 @@ export class SyncEngine {
       console.error('[SyncEngine] Post-sync persistence failed:', persistErr);
       void this.opts.logger?.log(`sync: post-sync save failed — ${(persistErr as Error).message}`, 'error');
     }
+  }
+
+  // Keeps the listing the range probe may draw candidates from and forgets every cached verdict, so that a server that now
+  // answers range requests is used from this sync on (docs/spec.md §9.4b).
+  private beginRangeSession(remoteFiles: readonly RemoteFileInfo[]): void {
+    this.rangeProbeListing = remoteFiles;
+    this.rangeProbe.reset();
   }
 
   // Selects the listed plugins for this session, then forgets tracking of plugins that must not be treated as
@@ -675,10 +745,12 @@ export class SyncEngine {
     }
   }
 
-  // Resets only the tracking index; no vault or remote file is touched, so the next sync runs as a first sync.
+  // Resets only the tracking index and the crash records (docs/spec.md §9.4c); no vault or remote file is touched, so the next
+  // sync runs as a first sync.
   async resetIndex(): Promise<void> {
     await this.abortAndWait();
     await this.opts.stateDB.reset();
+    await this.crashGuard.reset();
   }
 
   // Read-only. The listing is a real PROPFIND (no root-ETag short-circuit); on failure the plan is ok:false so nothing is
@@ -691,6 +763,9 @@ export class SyncEngine {
   applyRemoteMirror(
     plan: MirrorPlan, onProgress?: (done: number, total: number) => void,
   ): Promise<MirrorResult> {
+    // The mirror's listing is the latest listing, so the range probe may draw its candidates from it; a cached verdict
+    // is kept, as only the start of a full sync forgets it (docs/spec.md §9.4b).
+    this.rangeProbeListing = plan.remoteFiles;
     return this.mirror.applyRemoteMirror(this.client!, plan, onProgress);
   }
 
@@ -808,8 +883,11 @@ export class SyncEngine {
       void this.opts.logger?.log('sync: INITIAL — no vault folder on the server yet; the first upload will create it');
       remoteFiles = [];
     }
+    this.beginRangeSession(remoteFiles);
     await this.preparePluginSession(client, remoteFiles);
-    const localFiles = await this.scanLocalFiles();
+    // Folders the disk scan finds outside Obsidian's vault index; directory reconciliation judges them on this.
+    const unindexedLocalDirs = new Set<string>();
+    const localFiles = await this.scanLocalFiles(unindexedLocalDirs);
 
     // Server-computed checksums (no download) let identical files count as unchanged rather than conflicts.
     await this.remoteListing.resolveRemoteChecksums(client, remoteFiles, localFiles);
@@ -827,7 +905,7 @@ export class SyncEngine {
     await this.executePlan(plan, remoteFiles, summary, localFiles);
 
     // A complete listing, so directory create/delete can be reconciled.
-    await this.reconcileDirectories(summary);
+    await this.reconcileDirectories(summary, unindexedLocalDirs);
 
     const token = await client.getSyncToken();
     this.opts.stateDB.setSyncToken(token);
@@ -894,6 +972,7 @@ export class SyncEngine {
 
     summary.retriedFiles = this.retryQueue.splice(0);
 
+    this.beginRangeSession(remoteFiles);
     await this.preparePluginSession(client, remoteFiles);
     const eligible = remoteFiles.filter(f => !this.isSystemExcluded(f.path));
     this.syncProgress = { processed: 0, total: eligible.length };
@@ -909,10 +988,12 @@ export class SyncEngine {
       true,
     );
 
-    await this.processLocalModifications(remoteFiles, summary, isFullScan);
+    // Folders the local scan finds outside Obsidian's vault index; directory reconciliation judges them on this.
+    const unindexedLocalDirs = new Set<string>();
+    await this.processLocalModifications(remoteFiles, summary, isFullScan, unindexedLocalDirs);
 
     // Only a COMPLETE listing can show directory absence; the token path's partial diff cannot.
-    if (isFullScan) await this.reconcileDirectories(summary, fullScanCachedDirs ?? undefined);
+    if (isFullScan) await this.reconcileDirectories(summary, unindexedLocalDirs, fullScanCachedDirs ?? undefined);
 
     // Drop captured clean sides for paths that converged, keeping snapshots bounded to currently-conflicted files.
     this.sweepResolvedSnapshots();
@@ -920,7 +1001,13 @@ export class SyncEngine {
     // Arm the root-ETag short-circuit only after a fully converged scan: with unresolved files, State may be stale against
     // an unchanged root ETag, and a short-circuit would resolve the remote change as local-wins and overwrite the other device's edit.
     // Invalidating the ETag forces a real full scan next time; convergence re-arms it (docs/spec.md §8a.5).
-    if (summary.conflictedCount > 0 || summary.errorCount > 0 || this.retryQueue.length > 0) {
+    // A file skipped over the size limit, over the request ceiling, or left out by the crash guard (docs/spec.md §9.4a, §9.4b, §9.4c)
+    // counts as unresolved too: State lacks it or is stale for it, and the remote is unchanged.
+    if (
+      summary.conflictedCount > 0 || summary.errorCount > 0 || this.retryQueue.length > 0
+      || summary.oversizeSkippedPaths.size > 0 || summary.ceilingSkippedPaths.size > 0
+      || summary.quarantinedPaths.size > 0
+    ) {
       this.opts.stateDB.setRemoteRootEtag(null);
     }
   }
@@ -997,6 +1084,21 @@ export class SyncEngine {
     const localStat = await this.opts.localAdapter.stat(remote.path);
     const { remoteId, idType } = remoteIdOf(remote);
 
+    // A file whose remote id and local signature both match its baseline is left alone, so it is not marked (docs/spec.md §9.4c).
+    const mayTransfer = !base || !localStat || base.remoteId !== remoteId || !this.isLocallyUnchanged(base, localStat);
+    const entry = mayTransfer ? crashEntryFor(remote.path, remote, localStat, this.opts.settings.maxRequestSizeMB) : null;
+    await this.crashGuard.guarded(
+      entry,
+      (e) => this.journal.recordQuarantineSkip(summary, e),
+      () => this.processRemoteFileBody(remote, summary, base, localStat, remoteId, idType),
+    );
+  }
+
+  // Everything processRemoteFile does once the baseline, the local stat and the remote id are known; the crash guard wraps it.
+  private async processRemoteFileBody(
+    remote: RemoteFileInfo, summary: SyncSessionSummary, base: FileState | undefined, localStat: LocalStat | null,
+    remoteId: string, idType: FileState['idType'],
+  ): Promise<void> {
     const remoteChanged = !base || base.remoteId !== remoteId;
     let localChanged = false;
     let localHash = base?.localHash ?? '';
@@ -1219,13 +1321,14 @@ export class SyncEngine {
 
   private async processLocalModifications(
     remoteFiles: RemoteFileInfo[], summary: SyncSessionSummary, isFullScan = false,
+    unindexedDirsOut?: Set<string>,
   ): Promise<void> {
     const remotePathSet = new Set(remoteFiles.map(f => f.path));
 
     const localStats = new Map<string, { size: number; mtime: number }>();
-    await this.collectLocalStats('', localStats);
+    await this.collectLocalStats('', localStats, unindexedDirsOut);
     // The config folder is not scanned recursively, so inject the enabled config-sync category files.
-    for (const p of await this.configSync.enumerateIncludedPaths()) {
+    for (const p of await this.configSync.enumerateIncludedPaths(unindexedDirsOut)) {
       const st = await this.opts.localAdapter.stat(p);
       if (st) localStats.set(p, { size: st.size, mtime: st.mtime });
     }
@@ -1243,18 +1346,26 @@ export class SyncEngine {
       ([, st]) => st.size,
       async ([path, st]) => {
         const base = this.opts.stateDB.getFile(path);
-        const data = await this.opts.localAdapter.readBinary(path);
-        const localHash = await sha256(data);
-        if (base && localHash === base.localHash) return;
-        // For new files, use the local hash as remoteId (= the server checksum after upload).
-        const remoteId = base?.remoteId ?? localHash;
-        const idType: FileState['idType'] = base?.idType ?? 'sha256';
-        void this.opts.logger?.log(`upload: ${path} (${base ? 'modified, re-upload' : 'new local file'})`);
+        // The marker wraps the read as well as the upload; the try/catch stays outside it, so a failure leaves the count as it was
+        // (docs/spec.md §9.4c).
         try {
-          await this.uploadFile(
-            path, localHash, remoteId, idType,
-            { path, fileId: base?.remoteFileId ?? null, checksum: null, etag: null, size: st.size, lastModified: st.mtime, creationTime: 0 },
-            summary,
+          await this.crashGuard.guarded(
+            crashEntryFor(path, null, st, this.opts.settings.maxRequestSizeMB),
+            (e) => this.journal.recordQuarantineSkip(summary, e),
+            async () => {
+              const data = await this.opts.localAdapter.readBinary(path);
+              const localHash = await sha256(data);
+              if (base && localHash === base.localHash) return;
+              // For new files, use the local hash as remoteId (= the server checksum after upload).
+              const remoteId = base?.remoteId ?? localHash;
+              const idType: FileState['idType'] = base?.idType ?? 'sha256';
+              void this.opts.logger?.log(`upload: ${path} (${base ? 'modified, re-upload' : 'new local file'})`);
+              await this.uploadFile(
+                path, localHash, remoteId, idType,
+                { path, fileId: base?.remoteFileId ?? null, checksum: null, etag: null, size: st.size, lastModified: st.mtime, creationTime: 0 },
+                summary,
+              );
+            },
           );
         } catch (err) {
           // One failing file (e.g. a server-side 403) must not abort the whole session.
@@ -1269,12 +1380,20 @@ export class SyncEngine {
 
     const rt = this.getOrCreateRenameTracker();
     // New (unsynced) local files, for hash-based rename detection.
-    const newLocalFiles = new Map<string, { hash: string; size: number }>();
+    // A version the crash guard left out is not read and takes no part in rename detection (docs/spec.md §9.4c).
+    type NewLocalFile = { hash: string; size: number };
+    const newLocalFiles = new Map<string, NewLocalFile>();
     for (const [path, st] of localStats) {
       if (!this.opts.stateDB.getFile(path)) {
-        const data = await this.opts.localAdapter.readBinary(path);
-        const hash = await sha256(data);
-        newLocalFiles.set(path, { hash, size: st.size });
+        const found = await this.crashGuard.guarded<NewLocalFile | null>(
+          crashEntryFor(path, null, st, this.opts.settings.maxRequestSizeMB),
+          (e) => { this.journal.recordQuarantineSkip(summary, e); return null; },
+          async () => {
+            const data = await this.opts.localAdapter.readBinary(path);
+            return { hash: await sha256(data), size: st.size };
+          },
+        );
+        if (found) newLocalFiles.set(path, found);
       }
     }
 
@@ -1358,8 +1477,10 @@ export class SyncEngine {
 
   // Runs only on a COMPLETE listing. Directories are first-class entities, never deleted merely for being empty
   // (docs/spec.md §8a.1, docs/plan.md §16).
-  private reconcileDirectories(summary: SyncSessionSummary, cachedDirs?: RemoteDirInfo[]): Promise<void> {
-    return this.directories.reconcileDirectories(this.client!, summary, cachedDirs);
+  private reconcileDirectories(
+    summary: SyncSessionSummary, unindexedLocalDirs: ReadonlySet<string>, cachedDirs?: RemoteDirInfo[],
+  ): Promise<void> {
+    return this.directories.reconcileDirectories(this.client!, summary, unindexedLocalDirs, cachedDirs);
   }
 
   private async buildInitialPlan(
@@ -1414,32 +1535,47 @@ export class SyncEngine {
         try {
           const lf = localFiles.get(path);
           if (!lf) return;
-          // Stat BEFORE the read: the signature must never be newer than the hashed bytes (docs/spec.md §5.3b). It also
-          // supplies the local creation time, which is read before the upload (docs/spec.md §9.7).
-          const before = await this.opts.localAdapter.stat(path);
-          const data = await this.opts.localAdapter.readBinary(path);
-          // Hash from the bytes just read; reused for the OC-Checksum upload header so the client does not hash twice.
-          const localHash = await sha256(data);
-          // A server value for the same path is honoured (docs/spec.md §9.7).
-          const ctime = uploadCreationTimeMs(before?.ctime, remoteMap.get(path)?.creationTime ?? 0);
-          const outcome = await this.uploadStrategy!.upload(this.client!, path, data, lf.mtime, { precomputedSha256: localHash, ctime });
-          if (outcome === 'skipped') {
-            // Over the size limit: counted for the end-of-sync notice (docs/spec.md §9.4a). This batch bypasses uploadFile.
-            this.journal.recordOversizeSkip(summary, {
-              path, sizeBytes: data.byteLength, limitMB: this.opts.settings.maxFileSizeMB, direction: 'upload',
-            });
-            this.tickProgress();
-            return;
-          }
-          summary.uploadedCount++;
-          this.recordHistory(path, 'uploaded');
-          const fs: FileState = {
-            path, localHash, remoteId: localHash, idType: 'sha256',
-            size: before?.size ?? lf.size, mtime: before?.mtime ?? 0, remoteFileId: null, isConflicted: false,
-          };
-          this.opts.stateDB.setFile(before ? withPreReadSignature(fs, before) : fs);
-          // This batch bypasses uploadFile, so it seeds its own merge base; without it a later concurrent edit duplicates shared blocks.
-          this.recordMergeBase(path, data);
+          // The marker wraps the work from the stat to the state record; the try/catch stays outside it, so a failure leaves the
+          // count as it was (docs/spec.md §9.4c). A file left out is still counted as processed.
+          await this.crashGuard.guarded(
+            crashEntryFor(path, null, lf, this.opts.settings.maxRequestSizeMB),
+            (e) => this.journal.recordQuarantineSkip(summary, e),
+            async () => {
+              // Stat BEFORE the read: the signature must never be newer than the hashed bytes (docs/spec.md §5.3b). It also
+              // supplies the local creation time, which is read before the upload (docs/spec.md §9.7).
+              const before = await this.opts.localAdapter.stat(path);
+              const data = await this.opts.localAdapter.readBinary(path);
+              // Hash from the bytes just read; reused for the OC-Checksum upload header so the client does not hash twice.
+              const localHash = await sha256(data);
+              // A server value for the same path is honoured (docs/spec.md §9.7).
+              const ctime = uploadCreationTimeMs(before?.ctime, remoteMap.get(path)?.creationTime ?? 0);
+              const outcome = await this.uploadStrategy!.upload(this.client!, path, data, lf.mtime, { precomputedSha256: localHash, ctime });
+              if (outcome === 'skipped') {
+                // Over the size limit: counted for the end-of-sync notice (docs/spec.md §9.4a). This batch bypasses uploadFile.
+                this.journal.recordOversizeSkip(summary, {
+                  path, sizeBytes: data.byteLength, limitMB: this.opts.settings.maxFileSizeMB, direction: 'upload',
+                });
+                return;
+              }
+              if (outcome === 'ceiling-unsupported') {
+                // Over the request ceiling with no chunked upload: a ceiling skip, no retry (docs/spec.md §9.4b).
+                this.journal.recordCeilingSkip(summary, {
+                  path, sizeBytes: data.byteLength, limitMB: this.opts.settings.maxRequestSizeMB,
+                  direction: 'upload', reason: 'chunked-upload-unavailable',
+                });
+                return;
+              }
+              summary.uploadedCount++;
+              this.recordHistory(path, 'uploaded');
+              const fs: FileState = {
+                path, localHash, remoteId: localHash, idType: 'sha256',
+                size: before?.size ?? lf.size, mtime: before?.mtime ?? 0, remoteFileId: null, isConflicted: false,
+              };
+              this.opts.stateDB.setFile(before ? withPreReadSignature(fs, before) : fs);
+              // This batch bypasses uploadFile, so it seeds its own merge base; without it a later concurrent edit duplicates shared blocks.
+              this.recordMergeBase(path, data);
+            },
+          );
         } catch (err) { this.recordError(summary, path, err); this.retryQueue.push(path); }
         this.tickProgress();
       },
@@ -1479,12 +1615,21 @@ export class SyncEngine {
     await this.runFileBatch(
       paths,
       (path) => path,
-      (path) => remoteMap.get(path)?.size ?? 0,
+      // A file over the request ceiling arrives block by block, so it holds one block of the in-flight budget, not its size.
+      (path) => {
+        const size = remoteMap.get(path)?.size ?? 0;
+        const ceilingMB = this.opts.settings.maxRequestSizeMB;
+        return exceedsRequestCeiling(size, ceilingMB) ? rangeBlockBytes(ceilingMB) : size;
+      },
       async (path) => {
         try {
           const remote = remoteMap.get(path)!;
           const { remoteId, idType } = remoteIdOf(remote);
-          await this.downloadFile(remote, remoteId, idType, summary, EXPECT_ABSENT);
+          await this.crashGuard.guarded(
+            crashEntryFor(path, remote, null, this.opts.settings.maxRequestSizeMB),
+            (e) => this.journal.recordQuarantineSkip(summary, e),
+            () => this.downloadFile(remote, remoteId, idType, summary, EXPECT_ABSENT),
+          );
         } catch (err) { this.recordError(summary, path, err); this.retryQueue.push(path); }
         this.tickProgress();
       },
@@ -1499,7 +1644,12 @@ export class SyncEngine {
       try {
         const remote = remoteMap.get(path)!;
         const { remoteId, idType } = remoteIdOf(remote);
-        await this.handleConflict(path, undefined, remote, remoteId, idType, summary);
+        const entry = crashEntryFor(path, remote, await this.opts.localAdapter.stat(path), this.opts.settings.maxRequestSizeMB);
+        await this.crashGuard.guarded(
+          entry,
+          (e) => this.journal.recordQuarantineSkip(summary, e),
+          () => this.handleConflict(path, undefined, remote, remoteId, idType, summary),
+        );
       } catch (err) { this.recordError(summary, path, err); this.retryQueue.push(path); }
       this.tickProgress();
     }
@@ -1513,12 +1663,14 @@ export class SyncEngine {
   }
 
 
-  private scanLocalFiles(): Promise<Map<string, { size: number; mtime: number }>> {
-    return this.localScanner.scanLocalFiles();
+  private scanLocalFiles(dirsOut?: Set<string>): Promise<Map<string, { size: number; mtime: number }>> {
+    return this.localScanner.scanLocalFiles(dirsOut);
   }
 
-  private collectLocalStats(_dir: string, out: Map<string, { size: number; mtime: number }>): Promise<void> {
-    return this.localScanner.collectLocalStats(out);
+  private collectLocalStats(
+    _dir: string, out: Map<string, { size: number; mtime: number }>, dirsOut?: Set<string>,
+  ): Promise<void> {
+    return this.localScanner.collectLocalStats(out, dirsOut);
   }
 
   private obtainFullScanListing(
