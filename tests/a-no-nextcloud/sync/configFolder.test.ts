@@ -5,6 +5,7 @@ import { DataAdapter, Vault } from 'obsidian';
 import { StateDB } from '../../../src/data/StateDB';
 import { sha256 } from '../../../src/util/hash';
 import { TFile } from '../support/obsidian';
+import { rootListing } from '../support/rootListing';
 
 function makeDataAdapter(overrides: Partial<DataAdapter> = {}): DataAdapter {
   return {
@@ -115,7 +116,15 @@ describe('SyncEngine remote-deletion scope guard (config folder hard exclusions)
     const getAbstractFileByPath = jest.fn(() => null);
     const deleteFile = jest.fn();
     const app = {
-      vault: { adapter: { stat, trashSystem, trashLocal, remove, rmdir }, getAbstractFileByPath },
+      vault: { adapter: {
+          // `exists` and `list` answer from the same disk as `stat` (the guard of docs/spec.md §9.3a compares them).
+          exists: async (p: string) => disk.has(p),
+          list: async () => rootListing(
+            [...disk].filter(([, kind]) => kind === 'file').map(([p]) => p),
+            [...disk].filter(([, kind]) => kind === 'folder').map(([p]) => p),
+          ),
+          stat, trashSystem, trashLocal, remove, rmdir,
+        }, getAbstractFileByPath },
       fileManager: { trashFile },
     };
     const engine = new SyncEngine({

@@ -31,8 +31,8 @@ import {
   isLocallyUnchanged as isLocallyUnchangedPure,
   isSystemExcluded as isSystemExcludedPure,
   isNestedDotPath,
-  isProtectedAliasSpelling,
 } from './policy';
+import { isProtectedAliasSpelling } from '../util/excludedFolders';
 import { LocalScanner } from './scan/LocalScanner';
 import { RemoteListingSource } from './scan/RemoteListingSource';
 import { SyncJournal } from './session/SyncJournal';

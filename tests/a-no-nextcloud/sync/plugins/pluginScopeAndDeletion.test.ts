@@ -6,6 +6,7 @@ import { StateDB } from '../../../../src/data/StateDB';
 import { DEFAULT_SETTINGS, DavSyncSettings, RemoteFileInfo } from '../../../../src/types';
 import { sha256 } from '../../../../src/util/hash';
 import { TFile } from '../../support/obsidian';
+import { rootListing } from '../../support/rootListing';
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -97,6 +98,7 @@ async function buildWorld(input: WorldInput) {
     vault: {
       adapter: {
         exists: jest.fn(async (p: string) => vault.has(p)),
+        list: jest.fn(async () => rootListing(vault.keys())),
         stat: jest.fn(async (p: string) => (
           vault.has(p) ? { type: 'file' as const, size: sizeOf(p), mtime: MTIME, ctime: MTIME } : null
         )),

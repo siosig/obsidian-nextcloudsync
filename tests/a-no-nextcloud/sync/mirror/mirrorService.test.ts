@@ -22,6 +22,8 @@ import { createMemoryCrashGuard } from '../../../../src/sync/session/CrashGuard'
 import { classifyDirectories } from '../../../../src/sync/directory/classify';
 import { localFolderSet } from '../../../../src/sync/scan/localPresence';
 import { CERT_TRUST_FAQ_TITLE, withCertTrustGuidance } from '../../../../src/network/certTrust';
+import { rootListing } from '../../support/rootListing';
+import { makeAliasingDisk, SOFT_HYPHEN } from '../../support/aliasingDisk';
 
 const remote = (path: string, over: Partial<RemoteFileInfo> = {}): RemoteFileInfo => ({
   path, fileId: `fid-${path}`, checksum: null, etag: '"e"', size: 10, lastModified: 1000, ...over,
@@ -450,6 +452,7 @@ describe('[SPEC:MIR-7][SPEC:MIR-8] mirror and the folders outside the vault inde
         return disk.has(p) ? { type: 'folder' as const, ctime: 1, mtime: 1, size: 0 } : null;
       }),
       exists: jest.fn(async (p: string) => disk.has(p)),
+      list: jest.fn(async () => rootListing([], disk)),
       mkdir: jest.fn(async (p: string) => { for (const a of withAncestors(p)) disk.add(a); }),
       trashSystem: jest.fn(trash),
       trashLocal: jest.fn(async (p: string) => { await trash(p); }),
@@ -600,5 +603,26 @@ describe('[SPEC:MIR-7][SPEC:MIR-8] mirror and the folders outside the vault inde
       expect(world.tracked.has(LOCAL_ONLY)).toBe(true);
       expect(world.tracked.has(SKILLS)).toBe(true);
     });
+  });
+});
+
+describe('[SPEC:EXCL-ALIAS-5] MirrorService.applyRemoteMirror asks the guard before it creates a local folder', () => {
+  it('refuses a folder the disk resolves into a protected entry, and creates the ordinary ones of the same plan', async () => {
+    const disk = makeAliasingDisk();
+    for (const folder of ['.git', '.git/hooks', 'Notes']) disk.addFolder(folder);
+    const alias = `.git${SOFT_HYPHEN}/hooks/sub`;
+    const { mirror, client } = build({
+      app: {
+        vault: { configDir: '.obsidian', getAllFolders: () => [], adapter: disk.adapter },
+      } as unknown as MirrorDeps['app'],
+    });
+
+    const result = await mirror.applyRemoteMirror(client, plan({ createDirs: [alias, 'Fresh', 'notes/sub'] }));
+
+    expect(result.errors.map((e) => e.path)).toEqual([alias]);
+    expect(result.errors[0].message).toContain('Refusing to change');
+    expect(result.createdDirs).toBe(2);
+    expect(disk.mutations).toEqual(['mkdir:Fresh', 'mkdir:Notes/sub']);
+    expect(disk.nodes.has('.git/hooks/sub')).toBe(false);
   });
 });

@@ -210,6 +210,7 @@ export const CLAUSES: Clause[] = [
   { id: 'EXCL-ALIAS-2', source: 'docs/spec.md §9.3a (every spelling that matches .git or .trash is out of sync scope)', layer: 'a' },
   { id: 'EXCL-ALIAS-3', source: 'docs/spec.md §9.3a, §7 (isUnderConfigDir uses the alias match, isIncluded stays exact; the user excludedFolders stay case-sensitive)', layer: 'a' },
   { id: 'EXCL-ALIAS-4', source: 'docs/spec.md §9.3a (server-only paths under another spelling are never created, downloaded or deleted; their earlier tracking is dropped at session start)', layer: 'a' },
+  { id: 'EXCL-ALIAS-5', source: 'docs/spec.md §9.3a (every local content write, folder creation and removal asks ProtectedPathGuard: refuse an alias spelling or a first segment the file system resolves to an unexplained entry; read-only; case-only renames keep working)', layer: 'a' },
   // file-mix distribution
   { id: 'FR-017', source: 'spec 019', layer: 'a' },
   // Traceability mechanism

@@ -2,6 +2,7 @@ import { StateDB } from '../../../src/data/StateDB';
 import { DavSyncSettings, DEFAULT_SETTINGS, FileState, RemoteFileInfo, SyncSessionSummary } from '../../../src/types';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { sha256 } from '../../../src/util/hash';
+import { rootListing } from '../support/rootListing';
 
 // Simplified 3-point comparison logic extracted for unit testing
 function classify(
@@ -316,7 +317,15 @@ describe('SyncEngine.processRemoteDeletion — out-of-scope safety', () => {
     const deleteFile = jest.fn();
 
     const app = {
-      vault: { adapter: { stat, trashSystem, trashLocal, remove, rmdir }, getAbstractFileByPath },
+      vault: { adapter: {
+          // `exists` and `list` answer from the same disk as `stat` (the guard of docs/spec.md §9.3a compares them).
+          exists: async (p: string) => disk.has(p),
+          list: async () => rootListing(
+            [...disk].filter(([, kind]) => kind === 'file').map(([p]) => p),
+            [...disk].filter(([, kind]) => kind === 'folder').map(([p]) => p),
+          ),
+          stat, trashSystem, trashLocal, remove, rmdir,
+        }, getAbstractFileByPath },
       fileManager: { trashFile },
     };
     // getAllFiles/getAllDirs/deleteDir: the deletion sink forgets a trashed folder's whole subtree, so it

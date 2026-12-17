@@ -1,5 +1,6 @@
 // Names under which a file system can reach one entry (docs/spec.md §9.3a): case folding, the NTFS stream suffix and
-// trailing dots and spaces, the zero-width code points HFS+ ignores, and Windows 8.3 short names. The rules are
+// trailing dots and spaces, the zero-width code points HFS+ ignores, composed and decomposed spellings (APFS and HFS+
+// compare names by normalisation), and Windows 8.3 short names. The rules are
 // those of the name-resolution documentation of these file systems; none is verified against a real volume here.
 
 // U+200C-U+200F, U+202A-U+202E, U+206A-U+206F and U+FEFF: the code points git ignores when it matches `.git` on HFS+.
@@ -32,6 +33,7 @@ export function canonicalName(name: string): string {
   return withoutStream
     .replace(IGNORABLE_CODE_POINTS, '')
     .replace(TRAILING_DOTS_AND_SPACES, '')
+    .normalize('NFC')
     .toUpperCase()
     .toLowerCase();
 }

@@ -16,6 +16,7 @@ import {
   removeLocalPath,
 } from '../../../../src/sync/deletion/localRemoval';
 import { TFile, TFolder } from '../../support/obsidian';
+import { rootListing } from '../../support/rootListing';
 
 type Kind = 'folder' | 'file';
 type VaultArg = Parameters<typeof readTrashOption>[0];
@@ -51,6 +52,12 @@ function build(opts: Options) {
   };
 
   const adapter = {
+    // `exists` and `list` answer from the same disk: the guard of docs/spec.md §9.3a compares them.
+    exists: jest.fn(async (p: string) => disk.has(p)),
+    list: jest.fn(async () => rootListing(
+      [...disk].filter(([, kind]) => kind === 'file').map(([p]) => p),
+      [...disk].filter(([, kind]) => kind === 'folder').map(([p]) => p),
+    )),
     stat: jest.fn(async (p: string) => {
       calls.push(`stat:${p}`);
       if (opts.statThrows) throw opts.statThrows;

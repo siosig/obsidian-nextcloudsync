@@ -5,6 +5,7 @@ import { StateDB } from '../../data/StateDB';
 import { FileLogger } from '../../util/FileLogger';
 import { isSafeVaultRelativePath } from '../../network/remotePath';
 import { collectSubtreePaths } from './subtreeTracking';
+import { ProtectedPathError, protectedPathGuardFor } from '../../data/ProtectedPathGuard';
 
 export type TrashOption = 'system' | 'local' | 'none';
 export type LocalRemovalTarget = 'folder' | 'any';
@@ -54,6 +55,15 @@ export async function removeLocalPath(
   path: string,
   target: LocalRemovalTarget,
 ): Promise<LocalRemovalOutcome> {
+  // A path that reaches a protected folder is never removed, whatever the route that asked (docs/spec.md §9.3a): it is
+  // skipped like an unsafe path, so the caller drops its tracking instead of retrying a removal that must not happen.
+  try {
+    await protectedPathGuardFor(deps.app.vault.adapter, deps.app.vault.configDir).assertAllowed(path);
+  } catch (err) {
+    if (!(err instanceof ProtectedPathError)) throw err;
+    void deps.logger?.log(`delete-local: refused a protected path — not removed → ${path}`);
+    return 'absent';
+  }
   const entry = deps.app.vault.getAbstractFileByPath(path);
   if (entry instanceof TFolder) {
     // trashFile takes the contents too and Obsidian fires a `delete` event for each; register the subtree

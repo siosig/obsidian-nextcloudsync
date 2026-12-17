@@ -1,4 +1,4 @@
-import { isUnderFolderAlias } from './pathAliases';
+import { isAliasSpelling, isUnderFolderAlias } from './pathAliases';
 
 // A file is excluded when its path equals an entry or lies under "entry/" (folder-boundary prefix
 // match, not substring: "Attachments" never captures "Attachments-old"). No globs, to keep the
@@ -39,6 +39,15 @@ export function isUnderExcludedFolder(path: string, folders: readonly string[]):
 // resolves to the same entry (docs/spec.md §9.3a).
 export function isUnderHardExcludedFolder(path: string): boolean {
   return HARD_EXCLUDED_FOLDERS.some((folder) => isUnderFolderAlias(path, folder));
+}
+
+/**
+ * True for a path under another spelling of a protected folder (`.git`, `.trash`, the config folder), as in
+ * `.Obsidian/x`; the exact spelling is not one (docs/spec.md §9.3a). `configDir` is left out when it is not known.
+ */
+export function isProtectedAliasSpelling(path: string, configDir?: string): boolean {
+  const protectedFolders = configDir ? [...HARD_EXCLUDED_FOLDERS, configDir] : HARD_EXCLUDED_FOLDERS;
+  return protectedFolders.some((folder) => isAliasSpelling(path, folder));
 }
 
 // Suggestions for the "Add excluded folder" input. Output preserves input order, so pass a sorted

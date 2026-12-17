@@ -12,6 +12,7 @@ import { TransferService } from '../../../../src/sync/transfer/TransferService';
 import { SyncSessionSummary, RemoteDirInfo, DirState } from '../../../../src/types';
 import { IWebDAVClient } from '../../../../src/network/IWebDAVClient';
 import { TFolder } from '../../support/obsidian';
+import { rootListing } from '../../support/rootListing';
 
 function summary(): SyncSessionSummary {
   return {
@@ -81,6 +82,9 @@ function build(world: Partial<World> = {}, over: Partial<DirectoryDeps> = {}) {
       vault: {
         adapter: {
           mkdir: async (p: string) => { calls.mkdir.push(p); },
+          // `exists` and `list` answer from the same paths as `stat` (the guard of docs/spec.md §9.3a compares them).
+          exists: async (p: string) => w.local.includes(p) || w.disk.includes(p) || w.diskFiles.includes(p),
+          list: async () => rootListing(w.diskFiles, [...w.local, ...w.disk]),
           // The disk, not the vault index: a folder is there if the index lists it or the disk walk found it.
           stat: async (p: string) => {
             if (w.local.includes(p) || w.disk.includes(p)) return { type: 'folder', size: 0, mtime: 0, ctime: 0 };

@@ -123,3 +123,15 @@ describe('[SPEC:EXCL-ALIAS-1] isAliasSpelling', () => {
     expect(isAliasSpelling(path, folder)).toBe(expected);
   });
 });
+
+describe('[SPEC:EXCL-ALIAS-1] the canonical form normalises to NFC', () => {
+  it('a composed and a decomposed spelling of one name are the same name', () => {
+    expect(canonicalName('\u00e9t\u00e9')).toBe(canonicalName('e\u0301te\u0301'));
+    expect(isNameAlias('e\u0301te\u0301', '\u00e9t\u00e9')).toBe(true);
+    expect(isUnderFolderAlias('Cafe\u0301/a.md', 'Caf\u00e9')).toBe(true);
+  });
+
+  it('names that only share a base letter stay different', () => {
+    expect(isNameAlias('e\u0301te', '\u00e9t\u00e9')).toBe(false);
+  });
+});

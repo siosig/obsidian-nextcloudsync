@@ -1,6 +1,7 @@
 import type { DataWriteOptions } from 'obsidian';
 import type { CreationTimeSupport } from './creationTimeProbe';
 import { isValidCreationMs } from '../util/creationTime';
+import { ProtectedPathGuard, protectedPathGuardFor } from './ProtectedPathGuard';
 import { DataAdapter, FileView, Notice, TFile, Vault, Workspace, normalizePath } from 'obsidian';
 
 export interface LocalFileEntry { path: string; size: number; mtime: number; }
@@ -93,13 +94,17 @@ export function isSyncTmpPath(path: string): boolean {
 export class LocalAdapter {
   private ignoreList: Map<string, number> = new Map();
   private creationTimeSupportPromise: Promise<CreationTimeSupport> | undefined = undefined;
+  // Shared with every other place that changes the disk for the server, so they keep one root listing (docs/spec.md §9.3a).
+  private readonly guard: ProtectedPathGuard;
 
   constructor(
     private readonly adapter: DataAdapter,
     private readonly vault?: Vault,
     private readonly workspace?: Workspace,
     private readonly creationTimeSupportSource?: CreationTimeSupportSource,
-  ) {}
+  ) {
+    this.guard = protectedPathGuardFor(adapter, vault?.configDir);
+  }
 
   /** Memoized result of the platform probe (docs/spec.md §9.7). Never rejects: a failing source yields 'untrusted'. */
   creationTimeSupport(): Promise<CreationTimeSupport> {
@@ -207,6 +212,7 @@ export class LocalAdapter {
   // otherwise tmp-write -> remove existing -> rename.
   async atomicWrite(targetPath: string, content: string, mtime?: number, ctime?: number): Promise<void> {
     targetPath = normalizePath(targetPath);
+    await this.guard.assertAllowed(targetPath);
     const effCtime = await this.effectiveCtime(ctime);
     const openFile = this.findOpenTFile(targetPath);
     if (openFile) {
@@ -241,6 +247,7 @@ export class LocalAdapter {
   // Same open-file in-place path as atomicWrite (Vault.modifyBinary); otherwise tmp-write -> remove -> rename with read-back verification.
   async atomicWriteBinary(targetPath: string, data: ArrayBuffer, mtime?: number, ctime?: number): Promise<void> {
     targetPath = normalizePath(targetPath);
+    await this.guard.assertAllowed(targetPath);
     const effCtime = await this.effectiveCtime(ctime);
     const openFile = this.findOpenTFile(targetPath);
     if (openFile) {
@@ -283,6 +290,7 @@ export class LocalAdapter {
   // a file over the ceiling is replaced by remove -> rename even while it is open in a leaf (docs/spec.md §9.5 exception).
   async beginStaging(targetPath: string, mtime?: number, ctime?: number): Promise<StagingWriter> {
     targetPath = normalizePath(targetPath);
+    await this.guard.assertAllowed(targetPath);
     const effCtime = await this.effectiveCtime(ctime);
     const tmpPath = tmpPathFor(targetPath);
     const adapter = this.adapter;

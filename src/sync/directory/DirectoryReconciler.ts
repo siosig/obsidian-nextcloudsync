@@ -5,7 +5,7 @@
 // Local existence is judged from the vault index PLUS the folders the disk scan found outside it: the index never
 // lists a path with a dot-prefixed segment, so without them every such folder reads as "deleted locally"
 // (docs/spec.md §8a.1).
-import { normalizePath, App } from 'obsidian';
+import { App } from 'obsidian';
 import { SyncSessionSummary, RemoteDirInfo, DirState } from '../../types';
 import { StateDB } from '../../data/StateDB';
 import { IWebDAVClient } from '../../network/IWebDAVClient';
@@ -18,6 +18,7 @@ import {
 import { hasDotSegment } from '../policy';
 import { dropSubtreeTracking } from '../deletion/subtreeTracking';
 import { removeLocalPath } from '../deletion/localRemoval';
+import { mkdirGuarded } from '../../data/ProtectedPathGuard';
 import { FileLogger } from '../../util/FileLogger';
 import { localFolderSet, probeLocalPresence, probeLocalPresenceAll } from '../scan/localPresence';
 
@@ -110,7 +111,7 @@ export class DirectoryReconciler {
     for (const p of mkdirLocal.sort(shallowFirst)) {
       if (this.deps.isCancelled()) break;
       try {
-        await this.deps.app.vault.adapter.mkdir(normalizePath(p));
+        await mkdirGuarded(this.deps.app.vault, p);
         this.deps.stateDB.setDir({ path: p, remoteFileId: remoteDirs.get(p)?.fileId ?? null });
         this.deps.journal.recordHistory(p, 'downloaded');
       } catch (err) {
@@ -211,7 +212,7 @@ export class DirectoryReconciler {
     if (category === 'deleteRemote') {
       if (choice === 'remote') {
         // Remote is correct: undo the apparent local deletion by recreating the folder locally.
-        await this.deps.app.vault.adapter.mkdir(normalizePath(path));
+        await mkdirGuarded(this.deps.app.vault, path);
         this.deps.stateDB.setDir({ path, remoteFileId: null });
       } else {
         // Local absence is correct: let the deletion proceed on the remote, unless the folder is on the disk

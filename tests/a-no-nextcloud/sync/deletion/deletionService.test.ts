@@ -23,6 +23,7 @@ import { TransferService } from '../../../../src/sync/transfer/TransferService';
 import { CrashEntry, FileState, RemoteFileInfo, SyncSessionSummary, NetworkError } from '../../../../src/types';
 import { IWebDAVClient } from '../../../../src/network/IWebDAVClient';
 import { TFile, TFolder, Notice } from '../../support/obsidian';
+import { rootListing } from '../../support/rootListing';
 
 function summary(): SyncSessionSummary {
   return {
@@ -110,6 +111,9 @@ function build(o: Opts = {}, over: Partial<DeletionDeps> = {}) {
         },
         // A disk that only knows the paths the test lists: stat answers for them until they are trashed.
         adapter: {
+          // `exists` and `list` answer from the same paths as `stat` (the guard of docs/spec.md §9.3a compares them).
+          exists: async (p: string) => onDisk.has(p),
+          list: async () => rootListing(onDisk),
           stat: async (p: string) => (onDisk.has(p) ? { type: 'file', ctime: 0, mtime: 0, size: 0 } : null),
           trashSystem: async (p: string) => { calls.adapterTrashed.push(p); onDisk.delete(p); return true; },
           trashLocal: async (p: string) => { calls.adapterTrashed.push(p); onDisk.delete(p); },

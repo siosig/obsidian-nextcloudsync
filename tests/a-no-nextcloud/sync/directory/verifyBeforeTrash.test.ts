@@ -10,6 +10,7 @@ import { TransferService } from '../../../../src/sync/transfer/TransferService';
 import { SyncSessionSummary, DirState } from '../../../../src/types';
 import { IWebDAVClient } from '../../../../src/network/IWebDAVClient';
 import { TFolder } from '../../support/obsidian';
+import { rootListing } from '../../support/rootListing';
 
 const summary = (): SyncSessionSummary => ({
   startedAt: 0, completedAt: null, uploadedCount: 0, downloadedCount: 0, deletedCount: 0,
@@ -36,6 +37,9 @@ function build(exists: boolean | (() => Promise<boolean>)) {
       vault: {
         adapter: {
           mkdir: async () => undefined,
+          // `exists` and `list` answer from the same path as `stat` (the guard of docs/spec.md §9.3a compares them).
+          exists: async (p: string) => p === 'Projects' || p === 'Projects/New',
+          list: async () => rootListing([], ['Projects/New']),
           stat: async (p: string) => (p === 'Projects/New' ? { type: 'folder', size: 0, mtime: 0, ctime: 0 } : null),
         },
         getAllFolders: () => [new TFolder('Projects/New')],

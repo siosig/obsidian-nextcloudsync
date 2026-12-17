@@ -179,7 +179,7 @@ describe('[SPEC:RQC-6] LocalAdapter.beginStaging appends blocks to the hidden te
       expect(asArray(files.get(TARGET))).toEqual([7]);
     });
 
-    it('does nothing when no block was appended (no adapter calls at all)', async () => {
+    it('changes nothing when no block was appended (the guard of docs/spec.md §9.3a only reads)', async () => {
       const { adapter, files, log } = makeStagingAdapter();
       const local = new LocalAdapter(adapter);
       const staging = await local.beginStaging(TARGET);
@@ -188,7 +188,6 @@ describe('[SPEC:RQC-6] LocalAdapter.beginStaging appends blocks to the hidden te
 
       expect(files.size).toBe(0);
       expect(log).toEqual([]);
-      expect(adapter.exists).not.toHaveBeenCalled();
       expect(adapter.remove).not.toHaveBeenCalled();
     });
 

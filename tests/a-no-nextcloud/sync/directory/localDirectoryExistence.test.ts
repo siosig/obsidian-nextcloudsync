@@ -10,6 +10,7 @@ import { TransferService } from '../../../../src/sync/transfer/TransferService';
 import { SyncSessionSummary, RemoteDirInfo, DirState } from '../../../../src/types';
 import { IWebDAVClient } from '../../../../src/network/IWebDAVClient';
 import { TFolder } from '../../support/obsidian';
+import { rootListing } from '../../support/rootListing';
 
 function summary(): SyncSessionSummary {
   return {
@@ -125,6 +126,9 @@ function build(world: Partial<World> = {}, over: Partial<DirectoryDeps> = {}, ad
             else w.index = [...w.index, p];
           },
           // The disk, not the vault index: a folder is there if the index lists it or the disk walk found it.
+          // `exists` and `list` answer from the same paths as `stat` (the guard of docs/spec.md §9.3a compares them).
+          exists: async (p: string) => w.index.includes(p) || w.disk.includes(p) || w.diskFiles.includes(p),
+          list: async () => rootListing(w.diskFiles, [...w.index, ...w.disk]),
           stat: async (p: string) => {
             calls.stat.push(p);
             if (w.statThrows.includes(p)) throw new Error(`EACCES: ${p}`);

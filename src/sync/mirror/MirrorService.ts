@@ -1,11 +1,12 @@
 // One-way reset: make the vault look like the server, then leave the state DB so the next ordinary sync
 // sees no difference. Planning and applying are separate calls; a plan that could not be built reliably
 // returns `ok: false` with no actions, so a failed remote listing yields ZERO deletions.
-import { App, normalizePath } from 'obsidian';
+import { App } from 'obsidian';
 import { FileState, RemoteFileInfo, RemoteDirInfo, SyncSessionSummary } from '../../types';
 import { buildMirrorPlan, MirrorPlan, MirrorResult, LocalFileEntry } from '../mirrorPlan';
 import { planStateConvergence, planDirConvergence, leftoverFileState } from './convergence';
 import { LocalAdapter } from '../../data/LocalAdapter';
+import { mkdirGuarded } from '../../data/ProtectedPathGuard';
 import { StateDB } from '../../data/StateDB';
 import { IStatusBar } from '../../ui/StatusBarItem';
 import { IWebDAVClient } from '../../network/IWebDAVClient';
@@ -197,7 +198,7 @@ export class MirrorService {
         // Remote folders missing locally; progress is not ticked because creation is not part of the total.
         for (const path of plan.createDirs) {
           try {
-            await this.deps.app.vault.adapter.mkdir(normalizePath(path));
+            await mkdirGuarded(this.deps.app.vault, path);
             result.createdDirs++;
           } catch (err) {
             result.errors.push({ path, message: (err as Error).message });

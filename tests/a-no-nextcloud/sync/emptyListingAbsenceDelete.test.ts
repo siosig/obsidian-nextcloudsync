@@ -15,6 +15,7 @@ import { StateDB } from '../../../src/data/StateDB';
 import { DEFAULT_SETTINGS, FileState, RemoteFileInfo, SyncSessionSummary } from '../../../src/types';
 import { sha256 } from '../../../src/util/hash';
 import { TFile } from '../support/obsidian';
+import { rootListing } from '../support/rootListing';
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -100,6 +101,7 @@ async function buildEngine(vault: Record<string, string>, world: RemoteWorld) {
     vault: {
       adapter: {
         exists: jest.fn(async (p: string) => p in vault),
+        list: jest.fn(async () => rootListing(Object.keys(vault))),
         remove: jest.fn(async (p: string) => { delete vault[p]; }),
         mkdir: jest.fn(async () => undefined),
       },

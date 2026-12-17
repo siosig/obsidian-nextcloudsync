@@ -2,8 +2,7 @@
 // ambient values such as the clock, so the safety-window boundaries are directly testable.
 import { FileState } from '../../types';
 import { SIGNATURE_SAFETY_WINDOW_MS } from '../../util/limits';
-import { isUnderExcludedFolder, isUnderHardExcludedFolder, HARD_EXCLUDED_FOLDERS } from '../../util/excludedFolders';
-import { isAliasSpelling } from '../../util/pathAliases';
+import { isUnderExcludedFolder, isUnderHardExcludedFolder } from '../../util/excludedFolders';
 import { isSyncTmpPath } from '../../data/LocalAdapter';
 import { DIR_BREAKER_REPORT_FILENAME, FILE_BREAKER_REPORT_FILENAME } from '../../ui/breakerReport';
 
@@ -26,11 +25,6 @@ export function hasDotSegment(path: string): boolean {
 export function isNestedDotPath(path: string): boolean {
   const segs = path.split('/');
   return segs.length > 1 && !segs[0].startsWith('.') && segs.slice(1).some((s) => s.startsWith('.'));
-}
-
-/** True for a path under another spelling of a protected folder (`.Obsidian/x`); the exact spelling is not one (docs/spec.md §9.3a). */
-export function isProtectedAliasSpelling(path: string, configDir: string): boolean {
-  return [...HARD_EXCLUDED_FOLDERS, configDir].some((folder) => isAliasSpelling(path, folder));
 }
 
 // Mtime granularity is coarse (1-2 s on some mobile storage), so a same-size in-place edit inside it is
