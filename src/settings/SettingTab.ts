@@ -8,6 +8,7 @@ import { normalizeExcludedFolder } from '../util/excludedFolders';
 import { normalizeNumericInput } from '../util/numericInput';
 import {
   buildSettingDefinitions,
+  changesRowSet,
   type NumberSliderOptions,
   type SettingDefinitionsHost,
 } from './settingDefinitions';
@@ -68,6 +69,8 @@ export class NextcloudSyncSettingTab extends PluginSettingTab implements Setting
     await this.plugin.saveSettings();
     // Re-arm the auto-sync timer immediately so a new interval takes effect without a reload.
     if (key === 'syncIntervalMinutes') this.plugin.applyAutoSyncInterval();
+    // Obsidian follows a control change with refreshDomState() only, which cannot add or remove rows (docs/spec.md §15).
+    if (changesRowSet(key)) this.update();
   }
 
 
