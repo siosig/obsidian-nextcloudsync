@@ -232,8 +232,6 @@ export interface FrontMatterInfo {
   contentStart: number;
 }
 
-export { getFrontMatterInfo } from '../../fixtures/frontMatterInfo';
-
 // Scalars become one-element arrays, entries are stringified and trimmed, a leading `#` is stripped;
 // null when the key is absent; duplicates preserved.
 export function parseFrontMatterStringArray(frontmatter: any, key: string | RegExp): string[] | null {

@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from 'fs';
 import { join } from 'path';
+import satisfies from 'semver/functions/satisfies';
 import { parseAllDocuments } from 'yaml';
 
 const REPO_ROOT = join(__dirname, '../../..');
@@ -18,6 +19,8 @@ const pkg = JSON.parse(readText('package.json')) as {
 };
 
 type Lock = {
+  packages: Record<string, unknown>;
+  patchedDependencies?: Record<string, string>;
   importers: Record<string, { dependencies?: LockSection; devDependencies?: LockSection }>;
 };
 
@@ -141,5 +144,45 @@ describe('[SPEC:DEP-5] toolchain agreement', () => {
       .find((line) => line.startsWith('| Node.js |'));
     expect(nodeRow).toBeDefined();
     expect(nodeRow).toMatch(/^\| Node\.js \| \*\*26\*\*/);
+  });
+});
+
+// Every version of a package in the lockfile, transitive copies included.
+function resolvedVersions(name: string): string[] {
+  return Object.keys(lock.packages)
+    .filter((key) => key.slice(0, key.lastIndexOf('@')) === name)
+    .map((key) => key.slice(key.lastIndexOf('@') + 1));
+}
+
+// Ranges the advisories declare as affected, merged per package.
+const AFFECTED_RANGES: ReadonlyArray<readonly [name: string, range: string]> = [
+  ['semver', '>=6.0.0 <6.3.2 || >=7.0.0 <7.8.6'],
+  ['tar', '<8.0.2'],
+  ['domutils', '>=1.3.0 <=4.0.2'],
+  ['axios', '>=1.0.0 <1.22.0'],
+  ['css-what', '>=3.0.0 <8.1.0'],
+  ['cross-spawn', '>=7.0.0 <7.1.1'],
+  ['minimatch', '>=7.0.0 <=11.0.7'],
+  ['glob', '>=13.0.5 <=14.0.5'],
+];
+
+describe('[SPEC:DEP-6] versions affected by an advisory stay out of the lockfile', () => {
+  it.each(AFFECTED_RANGES)('[SPEC:DEP-6] no resolved %s is in %s', (name, range) => {
+    const versions = resolvedVersions(name);
+    expect(versions.length).toBeGreaterThan(0);
+    expect(versions.filter((version) => satisfies(version, range))).toEqual([]);
+  });
+
+  it('[SPEC:DEP-6] no glob 9.x to 13.x is left to run on minimatch 11', () => {
+    expect(resolvedVersions('glob').filter((version) => satisfies(version, '>=9.0.0 <14.0.0'))).toEqual([]);
+  });
+
+  it('[SPEC:DEP-6] eslint-plugin-json-schema-validator uses the named minimatch export', () => {
+    const versions = resolvedVersions('eslint-plugin-json-schema-validator');
+    expect(versions.filter((version) => satisfies(version, '<5.3.2'))).toEqual([]);
+  });
+
+  it('[SPEC:DEP-6] domutils 4 is patched', () => {
+    expect(Object.keys(lock.patchedDependencies ?? {})).toContain('domutils@4');
   });
 });

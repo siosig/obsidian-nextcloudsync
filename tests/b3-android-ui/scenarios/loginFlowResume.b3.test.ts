@@ -44,13 +44,16 @@ describe('[SPEC:AND-1] b-3 — sign-in completes after a background/foreground c
       await p.saveData?.(p.settings);
     });
 
-    // Start the real flow via the settings tab entry point; window.open is stubbed because approval happens from the test process.
+    // Start the real flow via the settings tab entry point; the browser launch is stubbed because approval happens
+    // from the test process. Only http(s) URLs are caught: Obsidian itself opens the settings sheet with
+    // window.open('about:blank#sheet:...'), which has to reach the real function.
     const loginUrl = await browser.executeObsidian(async ({ app }, serverBase: string) => {
       const w = window as any;
       w.__b3Opened = null;
       const realOpen = w.open;
-      w.open = (url: string) => {
-        w.__b3Opened = url;
+      w.open = (...args: unknown[]) => {
+        if (!/^https?:/i.test(String(args[0]))) return realOpen.apply(w, args);
+        w.__b3Opened = String(args[0]);
         return null;
       };
       try {

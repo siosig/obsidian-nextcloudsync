@@ -1,9 +1,9 @@
 import type { IconName } from 'obsidian';
 
-// Mobile draws no ribbon bar (`.side-dock-ribbon` is display: none), but Obsidian republishes every registered
-// ribbon action in the navigation bar's "Open menu", so one addRibbonIcon call gives a two-tap mobile sync and a
-// one-click desktop sync. The menu builds its entries on tap, so probing the hidden container proves nothing;
-// tests/b3-android-ui/scenarios/ribbonVisibility.b3.test.ts opens the menu and asserts its contents.
+// Phones draw no ribbon bar (`.side-dock-ribbon` is display: none). Obsidian lists the ribbon actions in the
+// navigation bar's "Open menu", except with its native interface on, which has no such menu: there the "Sync now"
+// command is the route (docs/spec.md §13). The menu builds its entries on tap, so probing the hidden container
+// proves nothing; tests/b3-android-ui/scenarios/ribbonVisibility.b3.test.ts opens the menu and asserts its contents.
 
 export const SYNC_RIBBON_ICON: IconName = 'refresh-cw';
 

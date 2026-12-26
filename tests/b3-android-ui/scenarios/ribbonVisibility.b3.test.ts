@@ -4,6 +4,8 @@
 // opens the menu and asserts what is inside it.
 // The tap goes through WebDriver because a synthetic JS click does not open the menu; JS only chooses the element
 // (marked with a data attribute). Every assertion carries the probe so a failure reports the DOM it saw.
+// With Obsidian's "Native interface" setting on (the phone default where the app offers it) there is no such menu,
+// so the setting is turned off here; commandEntryPoints.b3.test.ts covers the default state.
 import { browser, expect } from '@wdio/globals';
 import { requireAndroidEnv, requireEnvOrSkip } from '../support/env';
 
@@ -46,6 +48,19 @@ describe('[SPEC:RIB-3] [SPEC:SEP-4] b-3 — ribbon actions reach mobile through 
 
   before(async function () {
     requireEnvOrSkip(this);
+
+    // A version without the setting ignores the key.
+    await browser.executeObsidian(({ app }) => {
+      (app.vault as any).setConfig('mobileNativeInterface', false);
+    });
+    await browser.waitUntil(
+      () =>
+        browser.executeObsidian(() => {
+          const bar = document.querySelector('.mobile-navbar');
+          return !!bar && getComputedStyle(bar).visibility === 'visible';
+        }),
+      { timeout: 15_000, timeoutMsg: 'the navigation bar never became visible' },
+    );
 
     closed = (await browser.executeObsidian(({ app }, mark: string) => {
       const q = (sel: string) => Array.from(document.querySelectorAll(sel));
@@ -129,6 +144,12 @@ describe('[SPEC:RIB-3] [SPEC:SEP-4] b-3 — ribbon actions reach mobile through 
     })) as { titles: string[]; menuCount: number };
 
     open = { tapped, menuCount: items.menuCount, menuItems: items.titles };
+  });
+
+  after(async function () {
+    await browser.executeObsidian(({ app }) => {
+      (app.vault as any).setConfig('mobileNativeInterface', true);
+    });
   });
 
   it('registers both ribbon actions, which Obsidian then declines to draw in a ribbon bar', async () => {

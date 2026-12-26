@@ -1,9 +1,9 @@
 import type { Command, IconName } from 'obsidian';
 
-// Mobile has no status bar, so the ribbon is the two-tap route: `.side-dock-ribbon` is hidden, but Obsidian
-// republishes every registered ribbon action in the navigation bar's "Open menu".
+// Mobile has no status bar. `.side-dock-ribbon` is hidden on phones, but Obsidian lists every ribbon action in the
+// navigation bar's "Open menu", except with its native interface on, where the commands are the only route.
 // The mirror gets its own ribbon action because runRemoteMirror always confirms with the download and
-// delete counts from every entry point. The commands below are the second route (pinnable to the mobile toolbar).
+// delete counts from every entry point. The commands can be pinned to the navigation bar or the editor toolbar.
 
 // Distinct from SYNC_RIBBON_ICON: the two buttons sit side by side.
 export const MIRROR_RIBBON_ICON: IconName = 'cloud-download';
