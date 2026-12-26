@@ -27,9 +27,9 @@ This plugin is still young and some behaviour can be rough around the edges. **P
 
 ---
 
-## What's new in this release (1.0.21-beta.1)
+## What's new in this release (1.0.21)
 
-- **Sync config folder now shows and hides its rows on the same screen (1.0.21-beta.1)** — Turning **Sync config folder** on did not show the category rows, the community plugin warning, the rows of the synced plugins or **Choose plugins…**, and turning it off left them on screen. Reopening the settings did not help: the rows appeared only after some other change rebuilt the settings screen, or after Obsidian was restarted. Now the rows appear within a second of switching the toggle on and disappear when it is switched off, without reopening the settings or restarting Obsidian. A settings search that is active while you switch keeps its text and is run again against the new rows. Other settings are untouched, so a field you are typing into keeps its focus and its text.
+- **Sync config folder now shows and hides its rows on the same screen (1.0.21)** — Turning **Sync config folder** on did not show the category rows, the community plugin warning, the rows of the synced plugins or **Choose plugins…**, and turning it off left them on screen. Reopening the settings did not help: the rows appeared only after some other change rebuilt the settings screen, or after Obsidian was restarted. Now the rows appear within a second of switching the toggle on and disappear when it is switched off, without reopening the settings or restarting Obsidian. A settings search that is active while you switch keeps its text and is run again against the new rows. Other settings are untouched, so a field you are typing into keeps its focus and its text.
 
 For the full version history of every release, see the **[changelog](CHANGELOG.md)**.
 

@@ -11,6 +11,11 @@ and folded into the next stable entry.
 
 > A Japanese translation is available at [`CHANGELOG.ja.md`](CHANGELOG.ja.md).
 
+## [1.0.21] - 2026-12-26
+
+### Fixed
+- **Sync config folder now shows and hides its rows on the same screen.** Turning **Sync config folder** on did not show the category rows, the community plugin warning, the rows of the synced plugins or **Choose plugins…**, and turning it off left them on screen. Reopening the settings did not help: the rows appeared only after some other change rebuilt the settings screen, or after Obsidian was restarted. Now the rows appear within a second of switching the toggle on and disappear when it is switched off, without reopening the settings or restarting Obsidian. A settings search that is active while you switch keeps its text and is run again against the new rows. Other settings are untouched, so a field you are typing into keeps its focus and its text.
+
 ## [1.0.20] - 2026-12-17
 
 ### Fixed
@@ -551,6 +556,7 @@ Initial public releases (0.2.0 – 0.2.1) of the Nextcloud-specific sync engine:
 - **Clearer conflict outcomes in the dry-run** — the first-sync preview now explains what conflict resolution will produce, and each conflicted file is clickable to preview the exact merged before/after result.
 - **Faster than generic WebDAV** — by diffing content hashes against Nextcloud's `sync-token`, each sync transfers only what actually changed instead of recursively walking the entire remote tree on every run, so syncs complete noticeably faster than modification-time-based WebDAV plugins.
 
+[1.0.21]: https://github.com/siosig/obsidian-nextcloudsync/releases/tag/1.0.21
 [1.0.20]: https://github.com/siosig/obsidian-nextcloudsync/releases/tag/1.0.20
 [1.0.19]: https://github.com/siosig/obsidian-nextcloudsync/releases/tag/1.0.19
 [1.0.18]: https://github.com/siosig/obsidian-nextcloudsync/releases/tag/1.0.18
