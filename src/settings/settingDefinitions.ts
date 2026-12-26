@@ -91,6 +91,16 @@ export const RENDER_ONLY_ROWS = {
   ] as (keyof DavSyncSettings)[],
 } as const;
 
+// Control keys whose value adds or removes rows. After a `control` change Obsidian only re-runs the visible/disabled
+// predicates of the rows already built (refreshDomState), so SettingTab rebuilds the definitions for these keys.
+// Layer a derives this list from the definitions and fails when the two disagree.
+export const ROW_SET_CONTROL_KEYS: readonly (keyof DavSyncSettings)[] = ['syncConfigFolder'];
+
+export function changesRowSet(key: string): boolean {
+  const keys: readonly string[] = ROW_SET_CONTROL_KEYS;
+  return keys.includes(key);
+}
+
 const CONFLICT_STRATEGY_OPTIONS = {
   'biggest-size': 'Biggest size',
   'latest-mtime': 'Latest modified',
@@ -98,9 +108,11 @@ const CONFLICT_STRATEGY_OPTIONS = {
   'remote-win': 'Remote wins',
 } as const;
 
-// Called on every render (obsidian.d.ts:6577-6583), so the row set is dynamic: one row per excluded folder, and two
-// config-category rows, the community plugin warning, one row per synced plugin and `Choose plugins…` only while the master toggle is on.
+// The row set is dynamic: one row per excluded folder, and two config-category rows, the community plugin warning,
+// one row per synced plugin and `Choose plugins…` only while the master toggle is on.
 // The count is 27 + excludedFolders.length + (syncConfigFolder ? 2 + 2 + syncedCommunityPlugins.length : 0).
+// Obsidian renders the array stored by the last SettingTab.update() and does not call this again when the tab is
+// shown, so every change to these inputs must reach update() (for controls, through ROW_SET_CONTROL_KEYS).
 export function buildSettingDefinitions(host: SettingDefinitionsHost): SettingDefinitionItem[] {
   return [
     topGroup(host),
@@ -382,7 +394,7 @@ function excludedFoldersGroup(host: SettingDefinitionsHost): SettingDefinitionGr
         host.renderReadOnly(setting, excluded.length ? `${excluded.length} excluded` : 'None'),
     } as SettingGroupItem,
   ];
-  // One row per excluded folder. Dynamic by design: getSettingDefinitions() runs on every render.
+  // One row per excluded folder; addExcludedFolder and removeExcludedFolder call update(), which rebuilds the list.
   for (const folder of excluded) {
     items.push({
       name: folder,
@@ -412,7 +424,7 @@ function configFolderGroup(host: SettingDefinitionsHost): SettingDefinitionGroup
       control: { type: 'toggle', key: 'syncConfigFolder' },
     },
   ];
-  // Category rows exist only while the master toggle is on — the second source of dynamic rows.
+  // Category rows exist only while the master toggle is on — the second source of dynamic rows, hence ROW_SET_CONTROL_KEYS.
   if (host.settings.syncConfigFolder) {
     for (const category of CONFIG_SYNC_CATEGORIES) {
       items.push({
