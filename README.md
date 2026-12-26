@@ -27,9 +27,11 @@ This plugin is still young and some behaviour can be rough around the edges. **P
 
 ---
 
-## What's new in this release (1.0.21)
+## What's new in this release (1.0.22-beta.1)
 
-- **Sync config folder now shows and hides its rows on the same screen (1.0.21)** — Turning **Sync config folder** on did not show the category rows, the community plugin warning, the rows of the synced plugins or **Choose plugins…**, and turning it off left them on screen. Reopening the settings did not help: the rows appeared only after some other change rebuilt the settings screen, or after Obsidian was restarted. Now the rows appear within a second of switching the toggle on and disappear when it is switched off, without reopening the settings or restarting Obsidian. A settings search that is active while you switch keeps its text and is run again against the new rows. Other settings are untouched, so a field you are typing into keeps its focus and its text.
+- **Body edits are no longer lost when the closing frontmatter fence has trailing spaces (1.0.22-beta.1)** — With Obsidian 1.15.1 or earlier, a note whose closing `---` was followed by a space or a tab was split differently from how the app reads it now, and merging such a note could drop body edits without showing a conflict. The plugin now splits frontmatter itself, the same way on every Obsidian version.
+- **Phone instructions match current Obsidian (1.0.22-beta.1)** — With Obsidian's **Native interface** on, there is no **Open menu**. Run **Sync now** or **Mirror from remote** from the command palette, or add them to the navigation bar.
+- **Dependency security updates (1.0.22-beta.1)** — Updated `semver`, which ships with the plugin, and development tools that had published advisories.
 
 For the full version history of every release, see the **[changelog](CHANGELOG.md)**.
 
