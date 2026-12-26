@@ -395,7 +395,7 @@ export const CLAUSES: Clause[] = [
   // batching loop advances by that value, so a 0 would never terminate). That second floor is covered by
   // tests/a-no-nextcloud/sync/scan/remoteListingSource.test.ts, not by the grep.
   { id: 'SLD-8', source: 'specs/main/spec.md §15.1-slider (networkConcurrency 0 floors to effective 1 at consumers; consumers now span SyncEngine and sync/scan/RemoteListingSource — spec.md §21)', layer: 'a' },
-  // The frontmatter path is resolved STRUCTURALLY through Obsidian's getFrontMatterInfo / parseYaml /
+  // The frontmatter path is resolved STRUCTURALLY through readFrontMatterInfo and Obsidian's parseYaml /
   // stringifyYaml / parseFrontMatterStringArray: conflict-marker lines NEVER enter a `---` block, and list
   // fields merge as a base-aware 3-way SET so deletions propagate and near-duplicate spellings collapse.
   { id: 'HFM-1', source: 'specs/043-harden-frontmatter-merge/contracts/frontmatter-merge.md (FR-004: parse/serialize via parseYaml/stringifyYaml; production no longer imports raw js-yaml)', layer: 'a' },
@@ -405,7 +405,7 @@ export const CLAUSES: Clause[] = [
   { id: 'HFM-5', source: 'specs/043-harden-frontmatter-merge/contracts/frontmatter-merge.md (FR-006: stable order base-first-then-additions, deterministic, no mtime dependence for arrays)', layer: 'a' },
   { id: 'HFM-6', source: 'specs/043-harden-frontmatter-merge/contracts/frontmatter-merge.md (FR-009: scalar conflicts via existing frontmatterScalarConflictPolicy; nested objects stay opaque scalars)', layer: 'a' },
   { id: 'HFM-7', source: 'specs/043-harden-frontmatter-merge/contracts/frontmatter-merge.md (FR-005: unparseable side → merge returns success:false, never partial frontmatter with marker lines)', layer: 'a' },
-  { id: 'HFM-8', source: 'specs/043-harden-frontmatter-merge/contracts/frontmatter-merge.md (FR-003: split via getFrontMatterInfo — body --- break not mistaken for delimiter, CRLF tolerated; a fence line with trailing spaces is not a fence)', layer: 'a' },
+  { id: 'HFM-8', source: 'specs/043-harden-frontmatter-merge/contracts/frontmatter-merge.md (FR-003: split via readFrontMatterInfo — body --- break not mistaken for delimiter, CRLF tolerated; trailing spaces or tabs are allowed on the closing fence only)', layer: 'a' },
   { id: 'HFM-9', source: 'specs/043-harden-frontmatter-merge/contracts/frontmatter-merge.md (FR-001: diff3 fallback NEVER invoked on frontmatter text — zero marker lines in a --- block)', layer: 'a' },
   { id: 'HFM-10', source: 'specs/043-harden-frontmatter-merge/contracts/frontmatter-merge.md (FR-005: unparseable side → whole-side pick per scalar policy, latest-mtime/remote-win/local-win)', layer: 'a' },
   { id: 'HFM-11', source: 'specs/043-harden-frontmatter-merge/contracts/frontmatter-merge.md (FR-002: nested-marker backstop still holds; combined with HFM-9 markers cannot originate in frontmatter)', layer: 'a' },
@@ -414,13 +414,14 @@ export const CLAUSES: Clause[] = [
   // corpus (MB-*/CF-*, plus the untagged clean-merge tests in mergeEngine.test.ts) staying green.
   { id: 'HFM-12', source: 'specs/043-harden-frontmatter-merge/contracts/frontmatter-merge.md (FR-010: no behavioural regression to body merge/strategies/self-heal)', layer: 'a', waiver: 'regression meta-clause; guaranteed by the pre-existing merge/marker/base corpus staying green under the refactor, not by a dedicated new test' },
   { id: 'HFM-13', source: 'specs/043-harden-frontmatter-merge/contracts/frontmatter-merge.md (FR-011: merged note converges — re-merge yields identical frontmatter, no marker growth, no array growth)', layer: 'a' },
-  { id: 'HFM-14', source: 'specs/043-harden-frontmatter-merge/contracts/frontmatter-merge.md (layer-a Obsidian double: getFrontMatterInfo/parseYaml/stringifyYaml/parseFrontMatterStringArray per documented semantics)', layer: 'a' },
+  { id: 'HFM-14', source: 'specs/043-harden-frontmatter-merge/contracts/frontmatter-merge.md (layer-a Obsidian double: parseYaml/stringifyYaml/parseFrontMatterStringArray per documented semantics)', layer: 'a' },
+  { id: 'HFM-15', source: 'docs/spec.md §6.0 (a closing fence with trailing spaces or tabs ends the frontmatter: body edits on both sides survive and no marker enters the block)', layer: 'a' },
   // Live multi-device situations (real Docker Nextcloud, pnpm test:b1): (1) two devices edit the same
   // note's frontmatter; (2) a server-side program rewrites the remote frontmatter out of band.
   { id: 'FM-B1-1', source: 'specs/043-harden-frontmatter-merge (D deletes+adds a tag / M adds a tag → base-aware set merge: deletion propagates, both adds kept, no frontmatter marker, converges)', layer: 'b-1' },
   { id: 'FM-B1-2', source: 'specs/043-harden-frontmatter-merge (D and M change the same scalar → existing frontmatterScalarConflictPolicy decides one winner, no marker)', layer: 'b-1' },
   { id: 'FM-B1-3', source: 'specs/043-harden-frontmatter-merge (server rewrites tags [t1,t2,t3]→[t2,t3,t4] out of band, local drifted → set merge deletes t1, no union resurrection)', layer: 'b-1' },
-  { id: 'FM-B1-4', source: 'specs/043-harden-frontmatter-merge (server rewrite with CRLF fences → getFrontMatterInfo split → no marker inside frontmatter)', layer: 'b-1' },
+  { id: 'FM-B1-4', source: 'specs/043-harden-frontmatter-merge (server rewrite with CRLF fences → readFrontMatterInfo split → no marker inside frontmatter)', layer: 'b-1' },
   { id: 'FM-B1-5', source: 'specs/043-harden-frontmatter-merge (after a set merge, repeated no-edit syncs converge — no churn, no marker growth, no tag growth)', layer: 'b-1' },
   // Conflict clean-side snapshot: capture both clean sides at marker-conflict time so force-resolution
   // ("Use remote"/"Use local"/Latest/Biggest) recovers a REAL clean version instead of the
@@ -543,21 +544,22 @@ export const CLAUSES: Clause[] = [
   { id: 'DEP-3', source: 'docs/spec.md §15 / §20 (a null selection from SecretComponent is stored as the unset value and resolves to the default secret ID at read time)', layer: 'a' },
   { id: 'DEP-4', source: 'docs/spec.md §20 (a three-way merge whose two sides are identical returns exactly that text for an empty, equal or different base)', layer: 'a' },
   { id: 'DEP-5', source: 'docs/spec.md §20 (Node 26 and the pnpm version agree across package.json, CI, the runner image and the toolchain table)', layer: 'a' },
+  { id: 'DEP-6', source: 'docs/spec.md §20 (no version in the lockfile is in the affected range of a closed advisory, and the companion overrides and the domutils patch are in place)', layer: 'a' },
   // RIB: sync ribbon button (issue #19)
   // A ribbon entry point for manual sync on mobile. Unlike the SyncStatusModal DOM clauses, the wiring is
   // extracted into registerSyncRibbon(host) against a minimal SyncRibbonHost, so it IS exercised for real at
   // layer a (a plain fake records the args and counts runSyncNow calls).
   //
-  // RIB-3 asserts the reachable mobile route at b-3, with the navigation-bar menu open: ribbon actions are
-  // republished in a menu built on tap, so probing the always-visible `.side-dock-ribbon` container proves
-  // nothing.
+  // RIB-3 asserts the route at b-3 with the navigation-bar menu open: ribbon actions are listed in a menu built
+  // on tap, so probing the `.side-dock-ribbon` container proves nothing. Obsidian's native interface has no such
+  // menu; SEP-5 covers that state.
   { id: 'RIB-1', source: 'specs/main/spec.md §13 / specs/060-mobile-sync-ribbon/spec.md (FR-001/006: onload registers exactly one sync ribbon icon; icon refresh-cw, label "Sync with Nextcloud")', layer: 'a' },
   { id: 'RIB-2', source: 'specs/main/spec.md §13 / specs/060-mobile-sync-ribbon/spec.md (FR-002: ribbon callback invokes the same runSyncNow() as the "Sync now" command — shared entry point, no separate path)', layer: 'a' },
-  { id: 'RIB-3', source: 'specs/main/spec.md §13 / specs/060-mobile-sync-ribbon/spec.md (FR-004: on mobile the ribbon BAR is not rendered — .side-dock-ribbon is display:none — but Obsidian republishes every registered ribbon action in the navigation bar\'s "Open menu", so "Sync with Nextcloud" is reachable there in two taps; measured on a real Android runtime with the menu open)', layer: 'b-3' },
+  { id: 'RIB-3', source: 'specs/main/spec.md §13 / specs/060-mobile-sync-ribbon/spec.md (FR-004: on mobile the ribbon BAR is not rendered — .side-dock-ribbon is display:none — but Obsidian republishes every registered ribbon action in the navigation bar\'s "Open menu", so "Sync with Nextcloud" is reachable there in two taps while Obsidian\'s native interface is off; measured on a real Android runtime with the menu open)', layer: 'b-3' },
   // SEP: two-tap mirror and the Sync Status dialog
   // Mobile has no status bar (addStatusBarItem is "Not available on mobile"), so "Mirror from remote" gets its
-  // own ribbon action: mobile reaches ribbon actions through the navigation bar's "Open menu" (see RIB-3),
-  // making it two taps there and one click on desktop. It has its own icon because routing through the Sync
+  // own ribbon action: a phone without Obsidian's native interface reaches it through the navigation bar's
+  // "Open menu" (see RIB-3) in two taps, and desktop in one click. It has its own icon because routing through the Sync
   // Status dialog would cost a third tap.
   //
   // The commands are the second route (a mobile-toolbar pin, or a hotkey) and carry the dialog. Both wirings
@@ -565,7 +567,8 @@ export const CLAUSES: Clause[] = [
   { id: 'SEP-1', source: 'specs/main/spec.md §13 / specs/076-mobile-sync-entry-points/spec.md (FR-001/002: exactly two commands registered — open-sync-status and mirror-from-remote — each carrying Command.icon so a mobile-toolbar pin has something to draw; the status command opens the dialog)', layer: 'a' },
   { id: 'SEP-2', source: 'specs/main/spec.md §13 / specs/076-mobile-sync-entry-points/spec.md (FR-003: both the mirror ribbon and the mirror command route through runRemoteMirror(), keeping the plan -> confirm -> apply dialog and the mirrorInProgress guard; neither calls applyRemoteMirror directly)', layer: 'a' },
   { id: 'SEP-3', source: 'specs/main/spec.md §13 / specs/076-mobile-sync-entry-points/spec.md (FR-004: onload registers exactly one mirror ribbon icon — icon cloud-download, label "Mirror from remote" — alongside feature 060\'s sync icon)', layer: 'a' },
-  { id: 'SEP-4', source: 'specs/main/spec.md §13 / specs/076-mobile-sync-entry-points/spec.md (FR-005: on a real Android runtime, opening the navigation bar\'s "Open menu" lists both "Sync with Nextcloud" and "Mirror from remote", so each action is two taps; the commands are registered as the pin/hotkey route)', layer: 'b-3' },
+  { id: 'SEP-4', source: 'specs/main/spec.md §13 / specs/076-mobile-sync-entry-points/spec.md (FR-005: on a real Android runtime, opening the navigation bar\'s "Open menu" lists both "Sync with Nextcloud" and "Mirror from remote", so each action is two taps while Obsidian\'s native interface is off; the commands are registered as the pin/hotkey route)', layer: 'b-3' },
+  { id: 'SEP-5', source: 'docs/spec.md §13 (with Obsidian\'s native interface on, which lists no ribbon action, "Sync now" and "Mirror from remote" run from the command palette opened by pulling a note down, and with one tap from the navigation bar once pinned there)', layer: 'b-3' },
   // URE: one URL-encoding path for every platform (issue #25)
   // encodeRemoteUrl percent-encodes every path segment and keeps `/` as the separator on every platform (the
   // scheme webdav-client's encodePath uses). A raw space is NOT re-encoded by the iOS request layer (issue
@@ -778,9 +781,9 @@ export const CLAUSES: Clause[] = [
   { id: 'MBP-2', source: 'docs/spec.md §6.2 (a body-only change keeps the frontmatter block and the separator bytes)', layer: 'a' },
   { id: 'MBP-3', source: 'docs/spec.md §6.2 (idempotent: merging a merge result with itself returns it unchanged)', layer: 'a' },
   { id: 'MBP-4', source: 'docs/spec.md §6.2 (a frontmatter-only change keeps the separator and the body bytes)', layer: 'a' },
-  // FMI: the getFrontMatterInfo test double equals the real Obsidian (docs/spec.md §16).
+  // FMI: readFrontMatterInfo equals the getFrontMatterInfo of the current Obsidian (docs/spec.md §16).
   { id: 'FMI-1', source: 'docs/spec.md §16 (the real getFrontMatterInfo returns the recorded corpus values)', layer: 'b-2' },
-  { id: 'FMI-2', source: 'docs/spec.md §16 (the test double returns the same recorded corpus values)', layer: 'a' },
+  { id: 'FMI-2', source: 'docs/spec.md §16 (readFrontMatterInfo returns the same recorded corpus values)', layer: 'a' },
 
   // NQT: automatic syncs stay silent until there is something to report (docs/spec.md §11).
   { id: 'NQT-1', source: 'specs/099-quiet-mobile-sync-toast FR-001/FR-003 (an automatic sync with zero uploads, downloads, errors and conflicts creates no toast at all)', layer: 'a' },

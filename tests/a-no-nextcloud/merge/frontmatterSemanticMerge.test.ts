@@ -1,12 +1,13 @@
 import { readFileSync, readdirSync, statSync } from 'fs';
 import { join, resolve } from 'path';
-import { getFrontMatterInfo, parseYaml } from 'obsidian';
+import { parseYaml } from 'obsidian';
 import { FrontmatterMergeStrategy } from '../../../src/sync/merge/FrontmatterMergeStrategy';
 import { MergeEngine } from '../../../src/sync/merge/MergeEngine';
 import { MergeContext } from '../../../src/types';
+import { readFrontMatterInfo } from '../../../src/util/frontMatterInfo';
 
 function tagsOf(frontmatter: string): unknown {
-  const info = getFrontMatterInfo(frontmatter);
+  const info = readFrontMatterInfo(frontmatter);
   const obj = parseYaml(info.frontmatter) as Record<string, unknown> | null;
   return obj?.tags;
 }

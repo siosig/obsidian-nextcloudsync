@@ -11,7 +11,7 @@ import {
 import { SYNC_RIBBON_ICON } from '../../../src/ui/syncRibbon';
 
 // Mobile has no status bar (addStatusBarItem is "Not available on mobile"). It does not draw the ribbon
-// bar either, but republishes ribbon actions in the navigation bar's "Open menu" (asserted at b-3, see
+// bar either, but lists ribbon actions in the navigation bar's "Open menu" unless its native interface is on (b-3, see
 // ribbonVisibility.b3.test.ts), so a ribbon action makes "Mirror from remote" two taps.
 // Same shape as syncRibbon.test.ts: the wiring sits behind a minimal host interface and is exercised at
 // layer a with a fake recording the args.

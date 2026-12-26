@@ -104,12 +104,12 @@ export default class ObsidianNextcloudsync extends Plugin {
       },
     });
 
-    // Ribbon entry point for the same manual sync (issue #19). On mobile the ribbon bar is hidden, but
-    // Obsidian republishes ribbon actions in the navigation bar's "Open menu".
+    // Ribbon entry point for the same manual sync (issue #19). On phones the ribbon bar is
+    // hidden; see src/ui/syncRibbon.ts for how the action is reached there.
     registerSyncRibbon(this);
 
-    // Both manual actions are two taps on mobile (no status bar to click); the commands cover the
-    // Sync Status dialog and allow a toolbar pin or hotkey. See src/ui/statusEntryPoints.ts.
+    // Mobile has no status bar to click; the commands cover the Sync Status dialog, the command palette,
+    // a pin or a hotkey. See src/ui/statusEntryPoints.ts.
     registerMirrorRibbon(this);
     registerStatusCommands(this);
 

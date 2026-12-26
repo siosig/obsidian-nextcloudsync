@@ -1,5 +1,5 @@
-import { getFrontMatterInfo } from 'obsidian';
 import { ConflictStrategy, MergeContext, MergeResult, SyncStrategy } from '../../types';
+import { readFrontMatterInfo } from '../../util/frontMatterInfo';
 import { FrontmatterMergeStrategy } from './FrontmatterMergeStrategy';
 import { ReconcileTextStrategy } from './ReconcileTextStrategy';
 
@@ -11,7 +11,7 @@ interface Diff3Chunk {
 interface MarkdownParts {
   // Raw bytes of the frontmatter block including both fences and the closing fence's line terminator; '' when absent.
   fm: string;
-  // Text between the fences as Obsidian reports it; null when there is no frontmatter.
+  // Text between the fences; null when there is no frontmatter.
   inner: string | null;
   // Whitespace between the block and the body.
   lead: string;
@@ -182,10 +182,10 @@ export class MergeEngine {
     return { content: this.pickWholeSide(local, remote, conflictStrategy, ctx), hadConflicts: false };
   }
 
-  // Invariant: fm + lead + body === content. Uses Obsidian's getFrontMatterInfo, so only a leading `---`
-  // fence counts and a body thematic break is never a delimiter.
+  // Invariant: fm + lead + body === content. Only a leading `---` fence counts, and a
+  // thematic break in the body is never a delimiter (docs/spec.md §16).
   private splitMarkdown(content: string): MarkdownParts {
-    const info = getFrontMatterInfo(content);
+    const info = readFrontMatterInfo(content);
     if (!info.exists) return { fm: '', inner: null, lead: '', body: content };
     const rest = content.slice(info.contentStart);
     const body = rest.trimStart();

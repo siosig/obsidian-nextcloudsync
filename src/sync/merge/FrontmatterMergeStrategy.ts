@@ -1,5 +1,6 @@
-import { parseYaml, stringifyYaml, parseFrontMatterStringArray, getFrontMatterInfo } from 'obsidian';
+import { parseYaml, stringifyYaml, parseFrontMatterStringArray } from 'obsidian';
 import { MergeContext } from '../../types';
+import { readFrontMatterInfo } from '../../util/frontMatterInfo';
 
 export interface FrontmatterMergeResult {
   // false = no structural merge (a side is unparseable, or neither has frontmatter). The caller then
@@ -46,7 +47,7 @@ export class FrontmatterMergeStrategy {
   // Accepts a `---`-wrapped block or bare inner YAML.
   private parseFm(fm: string): ParsedFm {
     if (fm === '') return {};
-    const info = getFrontMatterInfo(fm);
+    const info = readFrontMatterInfo(fm);
     const inner = info.exists ? info.frontmatter : fm;
     if (inner.trim() === '') return {};
     let parsed: unknown;

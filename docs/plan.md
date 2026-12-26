@@ -41,7 +41,7 @@ flowchart TD
 | Server capability detection, PROPFIND/REPORT, PUT/MOVE/LOCK | `network/NextcloudClient.ts`, `StandardWebDAVClient.ts` |
 | Untrusted server certificate: failure classification and guidance text, applied at the request boundary | `network/certTrust.ts`, `network/requestWithTimeout.ts` |
 | Pure conflict decision (no I/O) | `sync/ConflictResolver.ts` |
-| Text / frontmatter merge | `sync/merge/*` (ReconcileText → Diff3) |
+| Text / frontmatter merge; the split at the frontmatter fences | `sync/merge/*` (ReconcileText → Diff3); `util/frontMatterInfo.ts` |
 | Rename detection | `sync/RenameTracker.ts` |
 | `.obsidian` include/exclude (category opt-in) | `sync/ConfigSyncResolver.ts` |
 | Upload selection (Simple/Chunked) | `sync/upload/*` |
