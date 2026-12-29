@@ -27,11 +27,9 @@ This plugin is still young and some behaviour can be rough around the edges. **P
 
 ---
 
-## What's new in this release (1.0.22-beta.2)
+## What's new in this release (1.0.22-beta.3)
 
-- **Files outside the vault are no longer synced (1.0.22-beta.2)** — Opening, editing or deleting a file that is not part of the vault no longer causes sync errors and never sends it to the server. Server entries whose path points outside the vault are ignored. Copies that an earlier version uploaded stay on the server; delete them there if you do not want them.
-- **A failed move to the trash is reported (1.0.22-beta.2)** — When Obsidian cannot move a file to the system trash, the plugin now counts it as an error and tries again at the next sync.
-- **Updated dependencies (1.0.22-beta.2)** — Libraries and development tools are at their latest versions, and the plugin no longer ships `semver`.
+- **Internal cleanup (1.0.22-beta.3)** — The sync code was simplified: unused code is gone, duplicated code is shared, and the largest functions are split into smaller steps. Syncing, settings and stored data work as before, so there is nothing to change after the update.
 
 For the full version history of every release, see the **[changelog](CHANGELOG.md)**.
 
