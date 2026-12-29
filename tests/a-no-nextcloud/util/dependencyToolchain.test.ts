@@ -217,6 +217,7 @@ const AFFECTED_RANGES: ReadonlyArray<readonly [name: string, range: string]> = [
   ['semver', '>=6.0.0 <6.3.2 || >=7.0.0 <7.8.6'],
   ['tar', '<8.0.2'],
   ['domutils', '>=1.3.0 <=4.0.2'],
+  ['parse5', '>=7.0.0 <8.1.1'],
   ['axios', '>=1.0.0 <1.22.0'],
   ['css-what', '>=3.0.0 <8.1.0'],
   ['cross-spawn', '>=7.0.0 <7.1.1'],

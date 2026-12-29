@@ -22,7 +22,7 @@ allowBuilds:
 # domutils (3.2.2). The other 15 resolved at or above their floor on their own, or were no longer in the
 # tree; those still listed are kept as a ratchet, not because they are doing work today: dropping them
 # would let a later dependency update walk back under an advisory silently, and Dependabot only
-# re-evaluates on main.
+# re-evaluates on main. parse5 was added after that check and changes the answer too (7.3.0 without it).
 overrides:
   # GHSA RCE/DoS (<=7.0.2 high, <7.0.5 moderate), then XSS via an unescaped </script> (GHSA-gfhx-hw2g-v5hg,
   # >=7.1.1 <7.1.2; GHSA-m5mm-p8h7-m29v, <7.1.3); via mocha.
@@ -103,6 +103,10 @@ overrides:
   # cheerio release accepts 4.x, and 4.x dropped the domhandler re-exports (isTag and others) that
   # css-select 5 and cheerio-select 2 call; patchedDependencies below puts them back.
   domutils: '>=4.1.0 <5.0.0'
+  # GHSA-wp8c-jm64-5g84 (>=7.0.0 <8.1.1): denial of service through incorrect low-surrogate pairing; same
+  # cheerio path. No cheerio release accepts 8.x. 8.x is ESM only, so the CommonJS build of cheerio needs a
+  # Node that can require() ES modules; every named export that cheerio and its two parse5 helpers use is kept.
+  parse5: '>=8.1.1 <9.0.0'
   # GHSA-rfgr-cjwv-66j6 (ReDoS in range parsing). The shipped plugin does not depend on semver; these two
   # cover the transitive dev copies (appium pins an exact version).
   'semver@>=6.0.0 <6.3.2': '>=6.3.2 <7.0.0'
