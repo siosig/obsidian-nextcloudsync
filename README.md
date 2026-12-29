@@ -27,9 +27,9 @@ This plugin is still young and some behaviour can be rough around the edges. **P
 
 ---
 
-## What's new in this release (1.0.22-beta.3)
+## What's new in this release (1.0.22-beta.4)
 
-- **Internal cleanup (1.0.22-beta.3)** — The sync code was simplified: unused code is gone, duplicated code is shared, and the largest functions are split into smaller steps. Syncing, settings and stored data work as before, so there is nothing to change after the update.
+- **Updated a test dependency (1.0.22-beta.4)** — `parse5`, a library used only by the automated tests, was updated to close a security advisory. It is not part of the plugin, so syncing, settings and stored data work as before.
 
 For the full version history of every release, see the **[changelog](CHANGELOG.md)**.
 
