@@ -1,12 +1,8 @@
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { SLIDER_LIMITS, SliderLimit } from '../../../src/settings/sliderLimits';
+import * as sliderLimitsModule from '../../../src/settings/sliderLimits';
 import { DEFAULT_SETTINGS } from '../../../src/types';
-
-// Enumerated via require (not a namespace import) to avoid the tslib __importStar
-// helper, which this project does not bundle.
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const sliderLimitsModule = require('../../../src/settings/sliderLimits') as Record<string, unknown>;
 
 // SLIDER_LIMITS is the single source of truth; SettingTab and docs/spec.md §15.1.1 mirror it. A value
 // sits "on the grid" when it is min + k*step within bounds.

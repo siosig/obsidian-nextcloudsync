@@ -14,7 +14,7 @@ name: ncs-suite
 
 services:
   nc-db:
-    image: postgres:16-alpine
+    image: postgres:18-alpine
     profiles: ["nc"]
     environment:
       POSTGRES_DB: nextcloud
@@ -22,7 +22,7 @@ services:
       POSTGRES_PASSWORD_FILE: /run/secrets/nc_db_password
     secrets: [nc_db_password]
     volumes:
-      - nc-db:/var/lib/postgresql/data
+      - nc-db:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U nextcloud -d nextcloud"]
       interval: 2s
@@ -30,7 +30,7 @@ services:
       retries: 60
 
   nc-redis:
-    image: redis:7-alpine
+    image: redis:8-alpine
     profiles: ["nc"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]

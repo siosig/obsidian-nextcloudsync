@@ -50,6 +50,7 @@ flowchart TD
 | Incremental SHA-256 of a received body | `util/sha256Stream.ts` |
 | Crash marker around the processing of a file over the request ceiling | `sync/session/CrashGuard.ts` |
 | Local FS + Vault cache enumeration | `data/LocalAdapter.ts` |
+| Paths outside the vault (a leading `file:`, docs/spec.md §9.3b): the predicate and its gates, `isSystemExcluded`, `isSafeVaultRelativePath`, `toRemotePath`, `moveFile` of both clients, `ProtectedPathGuard.assertAllowed`, `probeLocalPresence`, `LocalAdapter`, the leftover drop in `CrashGuard` and the engine entries that refuse a user path | `util/externalPath.ts` (pure); `sync/policy/index.ts`, `network/remotePath.ts`, `network/NextcloudClient.ts`, `network/StandardWebDAVClient.ts`, `data/ProtectedPathGuard.ts`, `data/LocalAdapter.ts`, `sync/scan/localPresence.ts`, `sync/session/CrashGuard.ts`, `sync/SyncEngine.ts`, `sync/watch/WatchOperations.ts` |
 | Persisted per-file state and sync token | `data/StateDB.ts` |
 | Tuning constants | `util/limits.ts` |
 | Creation time: pure decision, execution (port `CreationTimePort`), platform probe | `util/creationTime.ts`, `sync/ctime/CreationTimeAligner.ts`, `data/creationTimeProbe.ts` |
@@ -62,6 +63,8 @@ flowchart TD
 | Per-session coordinator: catalog, directions, restart set, notices | `sync/plugins/PluginSyncCoordinator.ts` |
 | Two-step confirmation of the plugin selection | `ui/pluginSelection.ts` (pure) |
 | Plugin picker dialog | `ui/CommunityPluginPickerModal.ts` |
+| Registration of the Vault `create` / `modify` / `delete` / `rename` watchers | `sync/watch/vaultWatchers.ts` (the host is an interface) |
+| Registration of "Show version history" and "Compare with remote" (command and file menu) | `ui/fileEntryPoints.ts` (the host is an interface) |
 
 ## §2. Entry points and triggers
 
@@ -707,11 +710,13 @@ separate modules. `SyncEngine.ts` keeps orchestration and the per-file decision;
 | `src/sync/conflict/ConflictApplier.ts` | **Execution** of `ConflictResolver` decisions (write / prefer-local / prefer-remote), with the local-expectation re-check before a write or prefer-remote and the request-ceiling rules of §8 | Class |
 | `src/sync/directory/DirectoryReconciler.ts` | Directory 3-way reconciliation, the disk check of the deletion candidates before the breaker, the mass-delete breaker, its resolution, and the local removal through `removeLocalPath` | Class |
 | `src/sync/watch/WatchOperations.ts` | Single-file / single-folder operations driven by watch | Class (**owns the in-flight and pending sets**) |
+| `src/sync/watch/vaultWatchers.ts` | `registerVaultWatchers`: the four Vault watchers, taken out of `main.ts`. It ignores events whose paths are all outside the vault (docs/spec.md §9.3b) and passes the rest to the engine's watch methods | Function (the host is an interface) |
 | `src/sync/identity/contentIdentity.ts` | Proof that local and remote content are identical, and the converged baseline | Functions |
 | `src/sync/mirror/MirrorService.ts` | Mirror from remote (plan and apply). The folder set is `localFolderSet`, the local removal goes through `DeletionService.processRemoteDeletion`, and the failed deletions are checked on the disk | Class |
 | `src/sync/plugins/PluginSyncCoordinator.ts` | Community-plugin session: catalog, per-plugin direction, `fileAction`, `conflictRuleFor`, restart set and notices (the size-limit notice only on a manual session, chosen by `begin(trigger)`) | Class (**owns the session state and the awaiting-restart set**); implements `PluginPathGate`, `LocalWritePort`, `PluginSessionPort` |
 | `src/util/pathAliases.ts` | The alias match of the protected names (`.git`, `.trash`, the config folder): `canonicalName` (stream suffix, zero-width code points, trailing dots and spaces, case fold), `isNameAlias` (adds the Windows short-name rule), `isUnderFolderAlias`, `isAliasSpelling` (an alias that is not the exact spelling); the canonical form also normalises to NFC. `isUnderHardExcludedFolder` and `isProtectedAliasSpelling` (`src/util/excludedFolders.ts`; the second selects, with `isNestedDotPath`, the tracking that `SyncEngine.dropOutOfScopeTracking` drops at session start) and `ConfigSyncResolver.isUnderConfigDir` use it; docs/spec.md §9.3a | **Pure functions only** |
-| `src/data/ProtectedPathGuard.ts` | The last check before the local disk is changed for the server (docs/spec.md §9.3a, `EXCL-ALIAS-5`): `ProtectedPathGuard.assertAllowed` decides on the first segment of a path (alias spelling of a protected name, exact root entry, absent, or an existing entry that the root listing does not explain) and throws `ProtectedPathError`; `protectedPathGuardFor` shares one guard, with its kept root listing, per adapter and config folder; `mkdirGuarded` is the folder-creation entry. Asked by `LocalAdapter.atomicWrite` / `atomicWriteBinary` / `beginStaging`, by `DirectoryReconciler` and `MirrorService` before a local folder is created, and by `removeLocalPath` before a removal (a refusal there is logged and skipped like an unsafe path). It only reads | Class + free functions |
+| `src/util/externalPath.ts` | `isExternalPath` (a path with a leading `file:` is outside the vault), `ExternalPathError` and `assertVaultPath` (docs/spec.md §9.3b). The gates: `isSystemExcluded` returns true, `isSafeVaultRelativePath` returns false, and `toRemotePath`, `ProtectedPathGuard.assertAllowed` (as `ProtectedPathError`) and `LocalAdapter` throw. `moveFile` of both clients checks both paths before it sends any request, and `probeLocalPresence` answers `present` without touching the disk, so such a path is never taken for a deletion | **Pure functions** and an error class |
+| `src/data/ProtectedPathGuard.ts` | The last check before the local disk is changed for the server (docs/spec.md §9.3a, `EXCL-ALIAS-5`): `ProtectedPathGuard.assertAllowed` first refuses a path outside the vault, then decides on the first segment of a path (alias spelling of a protected name, exact root entry, absent, or an existing entry that the root listing does not explain) and throws `ProtectedPathError`; `protectedPathGuardFor` shares one guard, with its kept root listing, per adapter and config folder; `mkdirGuarded` is the folder-creation entry. Asked by `LocalAdapter.atomicWrite` / `atomicWriteBinary` / `beginStaging`, by `DirectoryReconciler` and `MirrorService` before a local folder is created, and by `removeLocalPath` before a removal (a refusal there is logged and skipped like an unsafe path). It only reads | Class + free functions |
 | `src/util/creationTime.ts` | Valid-value check, aligned target, `writeCreationTimeMs` / `uploadCreationTimeMs`, `planCreationTimeAlignment` | **Pure functions only** |
 | `src/sync/ctime/CreationTimeAligner.ts` | **Execution** of the creation-time plan (local and server fix, State record); port `CreationTimePort` | Class (dependency injection) |
 | `src/data/creationTimeProbe.ts` | One-time classification of the platform (`settable` / `readOnly` / `untrusted`) | Free function |
@@ -948,7 +953,7 @@ The creation time (docs/spec.md §9.7) follows the same decision/execution split
 ## §19. Layer structure
 
 ```
-UI:       SettingTab / StatusBar(+NoticeStatusBar) / SyncStatusModal / VersionHistoryModal / ConflictResolver UI
+UI:       SettingTab / StatusBar(+NoticeStatusBar) / SyncStatusModal / VersionHistoryModal / ConflictResolver UI / fileEntryPoints (version history and compare commands, file menu)
 Sync:     SyncEngine (capability detection, 3-point comparison, state decision, queue, session lifetime) / RenameTracker / ConflictResolver
           sync/policy/ (pure decisions) / sync/session/ (history, errors, merge base, skip tallies, crash guard)
           sync/scan/ (LocalScanner / RemoteListingSource) / sync/transfer/ (TransferService, RangeSupport, RangedDownloader)
@@ -958,7 +963,7 @@ Sync:     SyncEngine (capability detection, 3-point comparison, state decision, 
 Network:  WebDAVFactory (clients take an AppPasswordReader and read the app password on every request) / NextcloudClient (extended PROPFIND, sync-token, OCS, chunk, lock, versions) / StandardWebDAVClient / serverUrl (parseServerUrl: probe root and public-share detection)
           network/dav/ (pure functions that read PROPFIND responses) / network/rangeRequest.ts (range GET headers and response mapping)
 Data:     LocalAdapter (atomic, staging writer for ranged downloads, IgnoreList) / StateDB (per device, atomic, recovery) / MergeBaseStore (per device, 3-way base) / SyncHistoryStore
-Core:     main.ts (initialisation, DI, lifecycle, command registration)
+Core:     main.ts (initialisation, DI, lifecycle, command registration; the Vault watchers and the per-file entry points are registered through sync/watch/vaultWatchers and ui/fileEntryPoints)
 ```
 
 **Status-bar surface (docs/spec.md §11).** `IStatusBar.setStatus(status, opts?: { automatic?: boolean })` carries whether a sync was started by the user. `SyncEngine.runSyncSession(manual)` and `WatchOperations.begin()` pass `{ automatic: true }` for syncs the user did not start; `MirrorService` and "Sync now" omit it. The optional second argument keeps existing `IStatusBar` stubs valid. `NoticeStatusBar` keeps a private `quiet` flag: `setStatus('syncing', …)` sets it from `automatic` (and creates no toast when quiet), `setProgress` clears it (the toast appears once there are transfers), and `setSyncComplete` stays silent only when quiet and there is nothing to report (no transfers, errors or unresolved conflicts). The flag is recomputed at every sync start, so it holds no state across syncs.

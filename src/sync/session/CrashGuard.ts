@@ -6,6 +6,7 @@ import type { DataAdapter } from 'obsidian';
 import type { FileLogger } from '../../util/FileLogger';
 import type { CrashDirection, CrashEntry, CrashRecord } from '../../types';
 import { exceedsRequestCeiling } from '../../util/limits';
+import { isExternalPath } from '../../util/externalPath';
 
 /** Persisted shape; version 1. */
 export interface CrashGuardFile {
@@ -103,7 +104,12 @@ function parseState(raw: string): CrashGuardFile | null {
     if (record === null) return null;
     crashes.push(record);
   }
-  return { version: EMPTY_FILE_VERSION, inFlight, crashes };
+  // Entries for paths outside the vault are discarded one by one, keeping the rest of the state (docs/spec.md §9.3b).
+  return {
+    version: EMPTY_FILE_VERSION,
+    inFlight: inFlight !== null && isExternalPath(inFlight.path) ? null : inFlight,
+    crashes: crashes.filter((record) => !isExternalPath(record.path)),
+  };
 }
 
 export class CrashGuard {

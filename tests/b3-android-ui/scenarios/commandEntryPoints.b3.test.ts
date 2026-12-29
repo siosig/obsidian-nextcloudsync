@@ -39,14 +39,19 @@ async function pullDownOnce(): Promise<void> {
   });
 }
 
+// `$` rejects a selector that matches several elements, and `$$(…)[0]` does not wait for one to appear.
+async function isFirstDisplayed(selector: string): Promise<boolean> {
+  return (await browser.$$(selector).length) > 0 && browser.$$(selector)[0].isDisplayed();
+}
+
 async function openPaletteByPullingDown(): Promise<void> {
-  const input = browser.$('.prompt .prompt-input');
+  const inputShown = () => isFirstDisplayed('.prompt .prompt-input');
   // A pull is dropped while the note is still being laid out, so repeat it until the palette is there.
   await browser.waitUntil(
     async () => {
-      if (await input.isDisplayed()) return true;
+      if (await inputShown()) return true;
       await pullDownOnce();
-      return input.waitForDisplayed({ timeout: 3_000 }).catch(() => false);
+      return browser.waitUntil(inputShown, { timeout: 3_000 }).catch(() => false);
     },
     { timeout: 30_000, timeoutMsg: 'pulling down never opened the command palette' },
   );
@@ -54,12 +59,17 @@ async function openPaletteByPullingDown(): Promise<void> {
 
 async function runFromPalette(name: string): Promise<void> {
   await openPaletteByPullingDown();
-  await browser.$('.prompt .prompt-input').setValue(name);
-  const first = browser.$('.prompt .suggestion-item');
-  await first.waitForDisplayed({ timeout: 10_000 });
-  await first.click();
+  await browser.$$('.prompt .prompt-input')[0].setValue(name);
+  await browser.waitUntil(() => isFirstDisplayed('.prompt .suggestion-item'), {
+    timeout: 10_000,
+    timeoutMsg: 'the palette offered no command',
+  });
+  await browser.$$('.prompt .suggestion-item')[0].click();
   // The next pull must not take the closing palette for a new one.
-  await browser.$('.prompt').waitForExist({ reverse: true, timeout: 10_000 });
+  await browser.waitUntil(async () => (await browser.$$('.prompt').length) === 0, {
+    timeout: 10_000,
+    timeoutMsg: 'the command palette never closed',
+  });
 }
 
 describe('[SPEC:SEP-5] b-3 — the manual actions are reachable as commands on a phone', function () {

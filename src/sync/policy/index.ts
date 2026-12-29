@@ -4,6 +4,7 @@ import { FileState } from '../../types';
 import { SIGNATURE_SAFETY_WINDOW_MS } from '../../util/limits';
 import { isUnderExcludedFolder, isUnderHardExcludedFolder } from '../../util/excludedFolders';
 import { isSyncTmpPath } from '../../data/LocalAdapter';
+import { isExternalPath } from '../../util/externalPath';
 import { DIR_BREAKER_REPORT_FILENAME, FILE_BREAKER_REPORT_FILENAME } from '../../ui/breakerReport';
 
 export function parentDir(path: string): string {
@@ -71,6 +72,8 @@ export interface SystemExclusionContext {
 // Also the scope guard for remote deletions: a fabricated server deletion for `.obsidian/...` would
 // otherwise reach a raw filesystem remove.
 export function isSystemExcluded(path: string, ctx: SystemExclusionContext): boolean {
+  // Files outside the vault are never sync content (docs/spec.md §9.3b).
+  if (isExternalPath(path)) return true;
   // Atomic-write temp files: the watchers already filter them, but a leftover must not be uploaded.
   // The plugin's own atomic-write temp files are never sync content (defense in depth:
   // the vault watchers already filter them, but a leftover tmp must not be uploaded either).

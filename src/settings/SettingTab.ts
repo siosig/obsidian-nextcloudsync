@@ -241,7 +241,7 @@ export class NextcloudSyncSettingTab extends PluginSettingTab implements Setting
         // refreshDomState() only re-evaluates predicates against the rows already rendered.
         this.update();
       } else if (result.status === 'timeout') {
-        new Notice('⏱️ login timed out. Please try again.', 6000);
+        new Notice('⏱️ Login timed out. Please try again.', 6000);
       } else {
         new Notice('This server does not support login flow. Please enter an app password manually.', 8000);
       }

@@ -1,6 +1,7 @@
 import type { DataWriteOptions } from 'obsidian';
 import type { CreationTimeSupport } from './creationTimeProbe';
 import { isValidCreationMs } from '../util/creationTime';
+import { assertVaultPath } from '../util/externalPath';
 import { ProtectedPathGuard, protectedPathGuardFor } from './ProtectedPathGuard';
 import { DataAdapter, FileView, Notice, TFile, Vault, Workspace, normalizePath } from 'obsidian';
 
@@ -143,7 +144,7 @@ export class LocalAdapter {
    *          'absent' when the file does not exist. Rejects on an adapter error (caller treats it as transient).
    */
   async setCreationTime(path: string, ctimeMs: number): Promise<'applied' | 'ineffective' | 'absent'> {
-    const normalized = normalizePath(path);
+    const normalized = this.vaultPath(path);
     const before = await this.adapter.stat(normalized);
     if (!before) return 'absent';
     this.ignore(normalized);
@@ -197,6 +198,13 @@ export class LocalAdapter {
     this.ignoreList.clear();
   }
 
+  // The normalized form of a caller's path; throws before anything touches it when it points outside the vault.
+  private vaultPath(path: string): string {
+    const normalized = normalizePath(path);
+    assertVaultPath(normalized);
+    return normalized;
+  }
+
   private async ensureParentDir(filePath: string): Promise<void> {
     const lastSlash = filePath.lastIndexOf('/');
     if (lastSlash > 0) {
@@ -211,7 +219,7 @@ export class LocalAdapter {
   // An open leaf is updated in place via Vault.modify (no delete event, so Obsidian never detaches it, issue #15);
   // otherwise tmp-write -> remove existing -> rename.
   async atomicWrite(targetPath: string, content: string, mtime?: number, ctime?: number): Promise<void> {
-    targetPath = normalizePath(targetPath);
+    targetPath = this.vaultPath(targetPath);
     await this.guard.assertAllowed(targetPath);
     const effCtime = await this.effectiveCtime(ctime);
     const openFile = this.findOpenTFile(targetPath);
@@ -246,7 +254,7 @@ export class LocalAdapter {
 
   // Same open-file in-place path as atomicWrite (Vault.modifyBinary); otherwise tmp-write -> remove -> rename with read-back verification.
   async atomicWriteBinary(targetPath: string, data: ArrayBuffer, mtime?: number, ctime?: number): Promise<void> {
-    targetPath = normalizePath(targetPath);
+    targetPath = this.vaultPath(targetPath);
     await this.guard.assertAllowed(targetPath);
     const effCtime = await this.effectiveCtime(ctime);
     const openFile = this.findOpenTFile(targetPath);
@@ -289,7 +297,7 @@ export class LocalAdapter {
   // left behind). Unlike atomicWriteBinary it never uses Vault.modifyBinary, which needs the whole body as one ArrayBuffer:
   // a file over the ceiling is replaced by remove -> rename even while it is open in a leaf (docs/spec.md §9.5 exception).
   async beginStaging(targetPath: string, mtime?: number, ctime?: number): Promise<StagingWriter> {
-    targetPath = normalizePath(targetPath);
+    targetPath = this.vaultPath(targetPath);
     await this.guard.assertAllowed(targetPath);
     const effCtime = await this.effectiveCtime(ctime);
     const tmpPath = tmpPathFor(targetPath);
@@ -364,20 +372,20 @@ export class LocalAdapter {
   }
 
   async read(path: string): Promise<string> {
-    return this.adapter.read(normalizePath(path));
+    return this.adapter.read(this.vaultPath(path));
   }
 
   async readBinary(path: string): Promise<ArrayBuffer> {
-    return this.adapter.readBinary(normalizePath(path));
+    return this.adapter.readBinary(this.vaultPath(path));
   }
 
   async exists(path: string): Promise<boolean> {
-    return this.adapter.exists(normalizePath(path));
+    return this.adapter.exists(this.vaultPath(path));
   }
 
   /** adapter.stat plus `ctime` only when trusted (support !== 'untrusted') and valid. null when absent. */
   async stat(path: string): Promise<LocalStat | null> {
-    const st = await this.adapter.stat(normalizePath(path));
+    const st = await this.adapter.stat(this.vaultPath(path));
     if (!st) return null;
     if ((await this.creationTimeSupport()) !== 'untrusted' && isValidCreationMs(st.ctime)) {
       return { size: st.size, mtime: st.mtime, ctime: st.ctime };
@@ -386,13 +394,14 @@ export class LocalAdapter {
   }
 
   async list(path: string): Promise<{ files: string[]; folders: string[] }> {
-    return this.adapter.list(normalizePath(path));
+    return this.adapter.list(this.vaultPath(path));
   }
 
   // Tmp files only: never call remove on user files.
   async removeTmp(tmpPath: string): Promise<void> {
-    if (isSyncTmpPath(tmpPath) && await this.adapter.exists(tmpPath)) {
-      await this.adapter.remove(tmpPath);
+    const normalized = this.vaultPath(tmpPath);
+    if (isSyncTmpPath(normalized) && await this.adapter.exists(normalized)) {
+      await this.adapter.remove(normalized);
     }
   }
 

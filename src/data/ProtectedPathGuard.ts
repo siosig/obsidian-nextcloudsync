@@ -4,6 +4,7 @@
 import { DataAdapter, Vault, normalizePath } from 'obsidian';
 import { canonicalName } from '../util/pathAliases';
 import { isProtectedAliasSpelling } from '../util/excludedFolders';
+import { isExternalPath } from '../util/externalPath';
 
 export class ProtectedPathError extends Error {
   constructor(readonly path: string, reason: string) {
@@ -29,6 +30,7 @@ export class ProtectedPathGuard {
 
   /** Resolves when the first segment of `path` may be changed. Rejects with ProtectedPathError, or with the disk's own error. */
   async assertAllowed(path: string): Promise<void> {
+    if (isExternalPath(path)) throw new ProtectedPathError(path, 'it is outside the vault');
     const first = firstSegment(path);
     if (first === '') return;
     if (isProtectedAliasSpelling(path, this.configDir)) {

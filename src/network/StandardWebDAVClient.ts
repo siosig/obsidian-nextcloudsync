@@ -24,6 +24,7 @@ import { rangeRequestHeaders, toRangeResponse } from './rangeRequest';
 import { DavSyncSettings } from '../types';
 import { toRemotePath, hrefToRelative, encodeRemoteUrl, encodeServerUrl, ensureRemoteDir, mkcolStrict, prepareMissingParentRetry, isTransportFailure } from './remotePath';
 import { RemoteDirCache } from './RemoteDirCache';
+import { assertVaultPath } from '../util/externalPath';
 import { readMultistatus, readHref, readProp, readIsCollection, readDavProps, readLockDiscoveryOwner } from './dav/propfind';
 import { NO_CACHE_HEADERS } from './noCacheHeaders';
 
@@ -280,6 +281,9 @@ export class StandardWebDAVClient implements IWebDAVClient {
   }
 
   async moveFile(oldPath: string, newPath: string): Promise<void> {
+    // Both ends are checked before ensureRemoteDir, which would otherwise send MKCOL for a refused move.
+    assertVaultPath(oldPath);
+    assertVaultPath(newPath);
     // Same missing-parent recovery as NextcloudClient.moveFile.
     const ctx = { baseUrl: this.baseUrl, authHeader: this.authHeader, timeoutMs: this.timeoutMs };
     const target = toRemotePath(this.remoteBase, newPath);

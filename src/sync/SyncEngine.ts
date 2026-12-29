@@ -33,6 +33,7 @@ import {
   isNestedDotPath,
 } from './policy';
 import { isProtectedAliasSpelling } from '../util/excludedFolders';
+import { assertVaultPath, isExternalPath } from '../util/externalPath';
 import { LocalScanner } from './scan/LocalScanner';
 import { RemoteListingSource } from './scan/RemoteListingSource';
 import { SyncJournal } from './session/SyncJournal';
@@ -234,7 +235,8 @@ export class SyncEngine {
     this.rangeProbe = new RangeSupportProbe({
       candidates: () => [
         ...this.rangeProbeListing.map((r) => ({ path: r.path, size: r.size })),
-        ...opts.stateDB.getAllFiles().map((f) => ({ path: f.path, size: f.size })),
+        // Tracking left for a path outside the vault stays until the first session (docs/spec.md §9.3b).
+        ...opts.stateDB.getAllFiles().filter((f) => !isExternalPath(f.path)).map((f) => ({ path: f.path, size: f.size })),
       ],
       logger: opts.logger,
     });
@@ -558,13 +560,14 @@ export class SyncEngine {
 
   // Dot paths below a regular folder, and another spelling of a protected folder, are out of scope (docs/spec.md §9.3a).
   // An earlier version tracked them; with the tracking left in place the local scan, which never lists them, would
-  // read each one as deleted locally.
+  // read each one as deleted locally. A path outside the vault is dropped too, so that no deletion is ever derived
+  // from it (docs/spec.md §9.3b).
   private dropOutOfScopeTracking(): void {
     const dropped = dropTrackingWhere({
       stateDB: this.opts.stateDB,
       mergeBase: this.mergeBase,
       dropCleanSnapshot: (p) => this.resolution.dropCleanSnapshot(p),
-    }, (p) => isNestedDotPath(p) || isProtectedAliasSpelling(p, this.opts.configDir));
+    }, (p) => isNestedDotPath(p) || isProtectedAliasSpelling(p, this.opts.configDir) || isExternalPath(p));
     if (dropped.files + dropped.dirs > 0) {
       void this.opts.logger?.log(`sync: paths outside the sync scope — dropped tracking for ${dropped.files} files / ${dropped.dirs} dirs`);
     }
@@ -704,10 +707,12 @@ export class SyncEngine {
   }
 
   async applyCleanRemote(path: string): Promise<void> {
+    assertVaultPath(path);
     return this.resolution.applyCleanRemote(await this.connection(), path);
   }
 
   async applyCleanLocal(path: string): Promise<void> {
+    assertVaultPath(path);
     return this.resolution.applyCleanLocal(await this.connection(), path);
   }
 
@@ -718,6 +723,7 @@ export class SyncEngine {
     category: 'deleteRemote' | 'trashLocal',
     choice: 'remote' | 'local',
   ): Promise<void> {
+    assertVaultPath(path);
     const { client } = await this.ensureClient();
     return this.directories.resolveSkippedDir(client, path, category, choice);
   }
@@ -786,7 +792,7 @@ export class SyncEngine {
     history: SyncHistoryEntry[];
   } {
     const conflictedFiles = this.opts.stateDB.getAllFiles()
-      .filter(f => f.isConflicted)
+      .filter(f => f.isConflicted && !isExternalPath(f.path))
       .map(f => f.path);
     return {
       summary: this.lastSummary,
@@ -801,16 +807,19 @@ export class SyncEngine {
   }
 
   async compareWithRemote(path: string): Promise<RemoteCompareResult> {
+    assertVaultPath(path);
     const { client } = await this.ensureClient();
     return this.resolution.compareWithRemote(client, path);
   }
 
 
   async pushLocalToRemote(path: string): Promise<void> {
+    assertVaultPath(path);
     return this.resolution.pushLocalToRemote(await this.connection(), path);
   }
 
   async pullRemoteToLocal(path: string): Promise<void> {
+    assertVaultPath(path);
     const { client } = await this.ensureClient();
     return this.resolution.pullRemoteToLocal(client, path);
   }
@@ -1252,11 +1261,13 @@ export class SyncEngine {
 
 
   async listVersions(path: string): Promise<FileVersion[]> {
+    assertVaultPath(path);
     const { client, features } = await this.ensureClient();
     return this.versions.listVersions(client, features, path);
   }
 
   async restoreVersion(path: string, version: FileVersion): Promise<void> {
+    assertVaultPath(path);
     const { client, features } = await this.ensureClient();
     return this.versions.restoreVersion(client, features, path, version);
   }
@@ -1463,7 +1474,7 @@ export class SyncEngine {
 
       // Re-verify each candidate with a targeted PROPFIND so a false negative in the bulk listing never deletes locally.
       for (const path of candidates) {
-        let goneOnServer = false;
+        let goneOnServer: boolean;
         try { goneOnServer = !(await this.client!.remoteExists(path)); } catch { goneOnServer = false; }
         if (!goneOnServer) {
           void this.opts.logger?.log(`delete-local: re-check found it still on server — keeping → ${path}`);

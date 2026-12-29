@@ -27,6 +27,7 @@ import { TransferService } from '../transfer/TransferService';
 import { DeletionService } from '../deletion/DeletionService';
 import { ResolutionService } from '../resolution/ResolutionService';
 import { isLocallyUnchanged } from '../policy';
+import { isExternalPath } from '../../util/externalPath';
 import { FileLogger } from '../../util/FileLogger';
 import { sha256 } from '../../util/hash';
 import { exceedsRequestCeiling } from '../../util/limits';
@@ -271,6 +272,12 @@ export class WatchOperations {
 
   async renameSingleFile(oldPath: string, newPath: string): Promise<void> {
     if (this.deps.isPluginPath(oldPath) || this.deps.isPluginPath(newPath)) return;
+    // With one end outside the vault there is nothing to MOVE: only the vault end changed (docs/spec.md §9.3b).
+    const fromExternal = isExternalPath(oldPath);
+    const toExternal = isExternalPath(newPath);
+    if (fromExternal && toExternal) return;
+    if (fromExternal) return this.syncSingleFile(newPath);
+    if (toExternal) return this.deleteSingleFile(oldPath);
     if (this.deps.isSystemExcluded(oldPath) && this.deps.isSystemExcluded(newPath)) return;
     if (this.skippedOnCellular('rename', `${oldPath} → ${newPath}`)) return;
     // Both ends are locked: a rename moves state between two paths, so one lock leaves the other open to a
@@ -344,6 +351,8 @@ export class WatchOperations {
   // renameSingleFile; their 404s are harmless because the parent MOVE already relocated them.
   async renameSingleFolder(oldPath: string, newPath: string): Promise<void> {
     if (this.deps.isPluginPath(oldPath) || this.deps.isPluginPath(newPath)) return;
+    // A folder crossing the vault boundary is left to the next full sync, never to a recursive delete here.
+    if (isExternalPath(oldPath) || isExternalPath(newPath)) return;
     if (this.deps.isSystemExcluded(oldPath) && this.deps.isSystemExcluded(newPath)) return;
     if (this.skippedOnCellular('folder-rename', `${oldPath} → ${newPath}`)) return;
     const conn = await this.deps.connect();

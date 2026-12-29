@@ -26,6 +26,7 @@ import { rangeRequestHeaders, toRangeResponse } from './rangeRequest';
 import { DavSyncSettings } from '../types';
 import { toRemotePath, hrefToRelative, encodeRemoteUrl, encodeServerUrl, ensureRemoteDir, mkcolStrict, prepareMissingParentRetry, isTransportFailure } from './remotePath';
 import { RemoteDirCache } from './RemoteDirCache';
+import { assertVaultPath } from '../util/externalPath';
 import { sha256 } from '../util/hash';
 import { PARSE_YIELD_EVERY } from '../util/limits';
 import { NO_CACHE_HEADERS } from './noCacheHeaders';
@@ -477,6 +478,9 @@ export class NextcloudClient implements IWebDAVClient {
   }
 
   async moveFile(oldPath: string, newPath: string): Promise<void> {
+    // Both ends are checked before ensureRemoteDir, which would otherwise send MKCOL for a refused move.
+    assertVaultPath(oldPath);
+    assertVaultPath(newPath);
     // Ensure the destination parent exists before MOVE. This deliberately does NOT drop stale cache entries: if the folder went away
     // after we created it, the MKCOL is skipped, the MOVE 404s, and the recovery below puts it back.
     const ctx = { baseUrl: this.baseUrl, authHeader: this.authHeader, timeoutMs: this.timeoutMs };
@@ -770,7 +774,7 @@ export class NextcloudClient implements IWebDAVClient {
     // NOT in a Lock-Token response header. Parse the body first; fall back to headers for
     // RFC-4918 servers that do use the header. Without this the token is '' and UNLOCK cannot
     // release the lock (it would leak until the next sync's recovery).
-    let token = '';
+    let token: string;
     try {
       const doc = new DOMParser().parseFromString(res.text, 'text/xml');
       token = doc.getElementsByTagNameNS('http://nextcloud.org/ns', 'lock-token')[0]?.textContent?.trim() ?? '';

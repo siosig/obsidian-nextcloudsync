@@ -25,12 +25,12 @@ ENV PATH=${ANDROID_HOME}/cmdline-tools/latest/bin:${ANDROID_HOME}/platform-tools
 # Android SDK (b3): same pinned commandline-tools build as the Android emulator setup.
 RUN mkdir -p "${ANDROID_HOME}/cmdline-tools" \
     && curl -fsSL -o /tmp/cmdline-tools.zip \
-        https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip \
+        https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip \
     && unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools \
     && mv /tmp/cmdline-tools/cmdline-tools "${ANDROID_HOME}/cmdline-tools/latest" \
     && rm -rf /tmp/cmdline-tools /tmp/cmdline-tools.zip \
     && (yes | sdkmanager --licenses > /dev/null) \
-    && sdkmanager "platform-tools" "build-tools;34.0.0"
+    && sdkmanager "platform-tools" "build-tools;37.0.0"
 
 # Dependencies are installed into the image; /work/node_modules is reused by every run.
 WORKDIR /work

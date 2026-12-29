@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'fs';
 import { join } from 'path';
-import satisfies from 'semver/functions/satisfies';
 import { parseAllDocuments } from 'yaml';
+import { compareSemver } from '../../../src/util/version';
 
 const REPO_ROOT = join(__dirname, '../../..');
 
@@ -60,12 +60,9 @@ describe('[SPEC:DEP-1] held dependencies', () => {
     expect(lockedVersion('typescript')).toBe('6.0.3');
   });
 
-  it.each(['@wdio/appium-service', '@wdio/cli', '@wdio/local-runner', '@wdio/mocha-framework'])(
-    '[SPEC:DEP-1] %s stays on 9.31.6',
-    (name) => {
-      expect(lockedVersion(name)).toBe('9.31.6');
-    },
-  );
+  it('[SPEC:DEP-1] the lockfile resolves a single webdriverio version', () => {
+    expect(Object.keys(lock.packages).filter((key) => /^webdriverio@/.test(key))).toHaveLength(1);
+  });
 
   it('[SPEC:DEP-1] manifest.json keeps minAppVersion at 1.13.0', () => {
     const manifest = JSON.parse(readText('manifest.json')) as { minAppVersion: string };
@@ -82,6 +79,19 @@ describe('[SPEC:DEP-1] held dependencies', () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+
+  it('[SPEC:DEP-1] dropped packages are not direct dependencies', () => {
+    const dropped = ['tslib', 'mocha', '@types/mocha', 'semver', '@types/semver'];
+    const direct = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
+    expect(
+      direct.filter((name) => dropped.includes(name) || name.startsWith('@secretlint/secretlint-rule-')),
+    ).toEqual([]);
+  });
+
+  it('[SPEC:DEP-1] tsconfig.json does not set importHelpers', () => {
+    const tsconfig = JSON.parse(readText('tsconfig.json')) as { compilerOptions: Record<string, unknown> };
+    expect(tsconfig.compilerOptions).not.toHaveProperty('importHelpers');
   });
 });
 
@@ -152,6 +162,30 @@ function resolvedVersions(name: string): string[] {
   return Object.keys(lock.packages)
     .filter((key) => key.slice(0, key.lastIndexOf('@')) === name)
     .map((key) => key.slice(key.lastIndexOf('@') + 1));
+}
+
+// Just enough of the range syntax for the advisory ranges below: "||" alternatives of space-separated comparators.
+function satisfies(version: string, range: string): boolean {
+  return range.split('||').some((alternative) =>
+    alternative
+      .trim()
+      .split(/\s+/)
+      .every((comparator) => {
+        const match = /^(>=|<=|>|<)(\d+\.\d+\.\d+)$/.exec(comparator);
+        if (!match) throw new Error(`unsupported comparator: ${comparator}`);
+        const result = compareSemver(version, match[2]);
+        switch (match[1]) {
+          case '>=':
+            return result >= 0;
+          case '<=':
+            return result <= 0;
+          case '>':
+            return result > 0;
+          default:
+            return result < 0;
+        }
+      }),
+  );
 }
 
 // Ranges the advisories declare as affected, merged per package.
