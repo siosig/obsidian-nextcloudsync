@@ -27,11 +27,11 @@ This plugin is still young and some behaviour can be rough around the edges. **P
 
 ---
 
-## What's new in this release (1.0.22-beta.1)
+## What's new in this release (1.0.22-beta.2)
 
-- **Body edits are no longer lost when the closing frontmatter fence has trailing spaces (1.0.22-beta.1)** — With Obsidian 1.15.1 or earlier, a note whose closing `---` was followed by a space or a tab was split differently from how the app reads it now, and merging such a note could drop body edits without showing a conflict. The plugin now splits frontmatter itself, the same way on every Obsidian version.
-- **Phone instructions match current Obsidian (1.0.22-beta.1)** — With Obsidian's **Native interface** on, there is no **Open menu**. Run **Sync now** or **Mirror from remote** from the command palette, or add them to the navigation bar.
-- **Dependency security updates (1.0.22-beta.1)** — Updated `semver`, which ships with the plugin, and development tools that had published advisories.
+- **Files outside the vault are no longer synced (1.0.22-beta.2)** — Opening, editing or deleting a file that is not part of the vault no longer causes sync errors and never sends it to the server. Server entries whose path points outside the vault are ignored. Copies that an earlier version uploaded stay on the server; delete them there if you do not want them.
+- **A failed move to the trash is reported (1.0.22-beta.2)** — When Obsidian cannot move a file to the system trash, the plugin now counts it as an error and tries again at the next sync.
+- **Updated dependencies (1.0.22-beta.2)** — Libraries and development tools are at their latest versions, and the plugin no longer ships `semver`.
 
 For the full version history of every release, see the **[changelog](CHANGELOG.md)**.
 
