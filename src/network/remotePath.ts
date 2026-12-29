@@ -2,6 +2,7 @@ import { NO_CACHE_HEADERS } from './noCacheHeaders';
 import { requestUrlWithTimeout } from './requestWithTimeout';
 import { MissingParentFolderError, NetworkError, RemoteDirCreateError, VaultRootOutcome } from '../types';
 import { RemoteDirCache, ancestorsOf } from './RemoteDirCache';
+import { assertVaultPath, isExternalPath } from '../util/externalPath';
 
 // Maps between Vault-relative paths (what the engine uses) and files-root-relative remote paths (<base>/...);
 // the local/remote asymmetry stays inside the client layer.
@@ -11,6 +12,7 @@ export function normalizeBase(name: string): string {
 }
 
 export function toRemotePath(base: string, rel: string): string {
+  assertVaultPath(rel ?? '');
   const r = (rel ?? '').replace(/^\/+/, '');
   if (!base) return r;
   return r ? `${base}/${r}` : base;
@@ -20,6 +22,7 @@ export function toRemotePath(base: string, rel: string): string {
 // could craft an href that decodes to one and reach local file sinks (write/delete/rename); callers map an unsafe path to null.
 export function isSafeVaultRelativePath(rel: string): boolean {
   if (!rel) return true; // empty = the base folder itself; callers handle separately
+  if (isExternalPath(rel)) return false;
   if (rel.startsWith('/') || rel.includes('\\')) return false;
   if (/^[a-zA-Z]:/.test(rel)) return false; // Windows drive letter (e.g. C:\)
   return !rel.split('/').includes('..');

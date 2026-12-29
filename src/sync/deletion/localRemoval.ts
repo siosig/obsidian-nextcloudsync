@@ -1,6 +1,6 @@
 // Removes a local path the way the user's "Deleted files" setting says, including paths the vault index
 // does not know (dot folders such as `.archive`). docs/spec.md §8.
-import { App, TFile, TFolder, Vault, normalizePath } from 'obsidian';
+import { App, TAbstractFile, TFile, TFolder, Vault, normalizePath } from 'obsidian';
 import { StateDB } from '../../data/StateDB';
 import { FileLogger } from '../../util/FileLogger';
 import { isSafeVaultRelativePath } from '../../network/remotePath';
@@ -29,6 +29,12 @@ export function readTrashOption(vault: Vault): TrashOption {
 function markSubtreeAsOwn(deps: LocalRemovalDeps, path: string): void {
   const { files, dirs } = collectSubtreePaths(deps.stateDB, path);
   for (const p of new Set([path, ...files, ...dirs])) deps.markOwnEvent(p);
+}
+
+// trashFile resolves to false when the move failed, and to undefined on Obsidian versions that report nothing.
+async function trashEntry(app: App, entry: TAbstractFile): Promise<void> {
+  const moved: unknown = await app.fileManager.trashFile(entry);
+  if (moved === false) throw new Error('could not be moved to the system trash');
 }
 
 async function trashOnDisk(
@@ -69,12 +75,12 @@ export async function removeLocalPath(
     // trashFile takes the contents too and Obsidian fires a `delete` event for each; register the subtree
     // as our own so watch mode does not push them to the server as user deletions.
     markSubtreeAsOwn(deps, path);
-    await deps.app.fileManager.trashFile(entry);
+    await trashEntry(deps.app, entry);
     return 'removed';
   }
   if (entry instanceof TFile) {
     if (target === 'folder') return 'absent';
-    await deps.app.fileManager.trashFile(entry);
+    await trashEntry(deps.app, entry);
     return 'removed';
   }
 

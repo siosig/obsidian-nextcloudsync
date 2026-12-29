@@ -81,7 +81,7 @@ export function renderDiffSections(scrollEl: HTMLElement, beforeText: string, af
   if (el && !firstChangedEl) firstChangedEl = el;
 
   if (scrollEl.children.length === 0) {
-    scrollEl.createDiv({ text: '(empty)', cls: 'setting-item-description' });
+    scrollEl.createDiv({ text: '(Empty)', cls: 'setting-item-description' });
   }
   return firstChangedEl;
 }

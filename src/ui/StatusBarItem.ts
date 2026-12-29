@@ -8,13 +8,6 @@ export interface IStatusBar {
   setSyncComplete(uploadedCount: number, downloadedCount: number, conflictCount: number, errorCount: number): void;
 }
 
-const STATUS_ICONS: Record<SyncStatus, string> = {
-  idle: '🟢',
-  syncing: '🔄',
-  error: '🔴',
-  conflict: '🟡',
-};
-
 export class StatusBarItem implements IStatusBar {
   private conflictCount = 0;
   private errorCount = 0;
@@ -64,8 +57,7 @@ export class StatusBarItem implements IStatusBar {
   }
 
   private render(): void {
-    const icon = STATUS_ICONS[this.status];
-    let text = icon;
+    let text: string;
 
     if (this.status === 'syncing') {
       text = this.progressText ? `🔄 ${this.progressText}` : '🔄 Syncing…';

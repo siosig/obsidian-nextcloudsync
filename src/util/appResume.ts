@@ -11,11 +11,13 @@ export const RESUME_SYNC_COOLDOWN_MS = 5 * 60 * 1000;
 // has neither global.
 export function onAppResume(cb: () => void): () => void {
   if (typeof document === 'undefined' || typeof window === 'undefined') return () => undefined;
-  const onVisibility = (): void => { if (document.visibilityState === 'visible') cb(); };
-  document.addEventListener('visibilitychange', onVisibility);
+  // One document for both ends: the active one may differ by the time the listener is removed.
+  const doc = window.document;
+  const onVisibility = (): void => { if (doc.visibilityState === 'visible') cb(); };
+  doc.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('focus', cb);
   return () => {
-    document.removeEventListener('visibilitychange', onVisibility);
+    doc.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('focus', cb);
   };
 }

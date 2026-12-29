@@ -4,6 +4,7 @@
 import { normalizePath, DataAdapter, TFolder, Vault } from 'obsidian';
 import { FileLogger } from '../../util/FileLogger';
 import { createLimiter } from '../../util/ConcurrencyLimiter';
+import { isExternalPath } from '../../util/externalPath';
 import { LOCAL_PROBE_CONCURRENCY } from '../../util/limits';
 
 export type LocalPresence = 'present' | 'absent';
@@ -17,6 +18,8 @@ export async function probeLocalPresence(
   path: string,
   logger?: Pick<FileLogger, 'log'>,
 ): Promise<LocalPresence> {
+  // A path outside the vault is never looked up, and 'absent' could be read as a deletion. Not logged: it may name a user.
+  if (isExternalPath(path)) return 'present';
   try {
     const stat = await adapter.stat(normalizePath(path));
     return stat === null ? 'absent' : 'present';

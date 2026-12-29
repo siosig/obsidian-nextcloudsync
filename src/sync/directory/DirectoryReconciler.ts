@@ -146,7 +146,7 @@ export class DirectoryReconciler {
       // A folder absent from the listing is a reason to look, not to delete (issue #46): one missing folder
       // is below the mass-delete breaker. remoteExists treats everything but a definitive 404 as present, and
       // a rejecting client likewise: no proof, no deletion. The folder stays tracked for the next listing.
-      let confirmedGone = false;
+      let confirmedGone: boolean;
       try { confirmedGone = !(await client.remoteExists(p)); } catch { confirmedGone = false; }
       if (!confirmedGone) {
         void this.deps.logger?.log(`dir-sync: listing omitted ${p} but the server still has it — keeping it (not trashed)`);

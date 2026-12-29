@@ -47,10 +47,10 @@ echo "pre-commit: no secrets detected."
   [ -z "$(git diff --cached --name-only --diff-filter=ACM)" ] && exit 0
   _ss_rc=".secretlintrc.json"
   [ -e ".secretlintrc.local.json" ] && _ss_rc=".secretlintrc.local.json"
-  if [ -x node_modules/.bin/secretlint ] && [ -d "node_modules/@secretlint/secretlint-rule-pattern" ]; then
+  if [ -x node_modules/.bin/secretlint ]; then
     set -- node_modules/.bin/secretlint
   else
-    set -- npx -y -p secretlint@13 -p @secretlint/secretlint-rule-preset-recommend -p @secretlint/secretlint-rule-pattern secretlint
+    set -- npx -y -p secretlint@15 secretlint
   fi
   echo "pre-commit: secretlint scanning staged files (config: $_ss_rc)…"
   git diff --cached --name-only --diff-filter=ACM -z | xargs -0 "$@" --no-glob --secretlintrc "$_ss_rc"

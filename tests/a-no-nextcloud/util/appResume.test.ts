@@ -67,7 +67,7 @@ describe('[SPEC:RSY-3] onAppResume — subscription and, more importantly, unsub
       removeEventListener: remove(docListeners),
     };
     g.document = doc;
-    g.window = { addEventListener: add(winListeners), removeEventListener: remove(winListeners) };
+    g.window = { document: doc, addEventListener: add(winListeners), removeEventListener: remove(winListeners) };
     return {
       doc,
       fire: (m: Map<string, Array<() => void>>, type: string) =>

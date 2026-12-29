@@ -238,6 +238,28 @@ export interface ButtonComponent {
   setCta(): this;
 }
 
+// Calls `cb` once, `timeout` ms after the last call; without `resetTimer`, after the first call of the burst.
+export function debounce<T extends unknown[]>(cb: (...args: T) => unknown, timeout = 0, resetTimer = false) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let latest: T;
+  const cancel = (): void => {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  };
+  const run = (): void => {
+    if (timer === null) return;
+    cancel();
+    cb(...latest);
+  };
+  const debounced = (...args: T) => {
+    latest = args;
+    if (resetTimer) cancel();
+    timer ??= setTimeout(run, timeout);
+    return debounced;
+  };
+  return Object.assign(debounced, { cancel: () => { cancel(); return debounced; }, run });
+}
+
 export function normalizePath(path: string): string {
   return path.replace(/\\/g, '/').replace(/\/+/g, '/');
 }

@@ -1,8 +1,7 @@
 // Pure catalog logic for community plugin bundles: manifest parsing and the per-plugin ignore rules (docs/spec.md §7).
 import type { FileState, RemoteFileInfo } from '../../types';
-import coerce from 'semver/functions/coerce';
 import { isOverFileSizeLimit } from '../../util/limits';
-import { compareSemver } from '../../util/version';
+import { coerceSemver, compareSemver } from '../../util/version';
 import { checksumProvesIdentical } from '../identity/contentIdentity';
 import { remoteIdOf } from '../remoteIdentity';
 
@@ -102,8 +101,8 @@ export function evaluatePluginCatalogEntry(input: CatalogEntryInput): PluginIgno
 // Missing minor/patch parts count as 0 ("1.10" is 1.10.0); a value that does not coerce never ignores the plugin.
 function requiresNewerApp(minAppVersion: string | null, obsidianVersion: string): boolean {
   if (minAppVersion === null) return false;
-  const required = coerce(minAppVersion);
-  return required !== null && compareSemver(required.version, obsidianVersion) > 0;
+  const required = coerceSemver(minAppVersion);
+  return required !== null && compareSemver(required, obsidianVersion) > 0;
 }
 
 export function shouldFetchRemoteManifest(input: {

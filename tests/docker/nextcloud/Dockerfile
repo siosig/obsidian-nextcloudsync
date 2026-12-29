@@ -3,7 +3,7 @@
 # files_lock, files_versions and files_trashbin are bundled with the upstream
 # image (/usr/src/nextcloud/apps), so nothing is downloaded here: the
 # post-installation hook only enables them.
-FROM nextcloud:34-apache
+FROM nextcloud:35-apache
 
 # Runs once, right after `occ maintenance:install` (the official entrypoint
 # executes it as www-data). It must be executable or the entrypoint skips it.
