@@ -7,6 +7,7 @@
 // ResolutionService and VersionService are built directly (as in resolutionService.test.ts and sessionModules.test.ts) over the shared
 // range-capable fake server and staging of rangedWorld.ts. The range-support probe is a fake whose verdict each test chooses; the
 // server modes and faults of the world break the answers the real downloader reads.
+import { describe, it, expect, doubles } from '../../testkit';
 import { ResolutionService } from '../../../src/sync/resolution/ResolutionService';
 import type { ResolutionDeps } from '../../../src/sync/resolution/ResolutionService';
 import { VersionService } from '../../../src/sync/versions/VersionService';
@@ -90,8 +91,8 @@ interface Opts {
 /** A probe whose verdict is fixed; the real RangedDownloader reads it and reports a server it caught out through markUnsupported. */
 function fakeProbe(verdict: RangeSupportVerdict) {
   return {
-    verdict: jest.fn<Promise<RangeSupportVerdict>, [IWebDAVClient, number]>(async () => verdict),
-    markUnsupported: jest.fn<void, [IWebDAVClient, RangeUnsupportedReason]>(),
+    verdict: doubles.fn<Promise<RangeSupportVerdict>, [IWebDAVClient, number]>(async () => verdict),
+    markUnsupported: doubles.fn<void, [IWebDAVClient, RangeUnsupportedReason]>(),
   };
 }
 
@@ -110,19 +111,19 @@ async function build(o: Opts = {}) {
   });
 
   // A restore leaves the restored body on the server; the ETag of the fake server follows the content.
-  const restoreVersion = jest.fn(async (_version: FileVersion, _fileId: string): Promise<void> => {
+  const restoreVersion = doubles.fn(async (_version: FileVersion, _fileId: string): Promise<void> => {
     world.remote.set(BIG, { body: o.restoredBody ?? RESTORED, mtime: 5_000 });
   });
   const client = { ...world.client, restoreVersion } as unknown as IWebDAVClient;
 
-  const history = jest.fn();
+  const history = doubles.fn();
   const journal = new SyncJournal({ historyStore: { record: history } });
-  const recordCeilingSkip = jest.spyOn(journal, 'recordCeilingSkip');
-  const recordOversizeSkip = jest.spyOn(journal, 'recordOversizeSkip');
-  const recordError = jest.spyOn(journal, 'recordError');
-  const save = jest.spyOn(world.stateDB, 'save');
+  const recordCeilingSkip = doubles.spyOn(journal, 'recordCeilingSkip');
+  const recordOversizeSkip = doubles.spyOn(journal, 'recordOversizeSkip');
+  const recordError = doubles.spyOn(journal, 'recordError');
+  const save = doubles.spyOn(world.stateDB, 'save');
   const notices: string[] = [];
-  const localWrite = { mtimeFor: jest.fn((_path: string, _remoteMtime: number | undefined) => WRITE_MTIME), written: jest.fn() };
+  const localWrite = { mtimeFor: doubles.fn((_path: string, _remoteMtime: number | undefined) => WRITE_MTIME), written: doubles.fn() };
 
   const deps: ResolutionDeps = {
     localAdapter: world.localAdapter as unknown as ResolutionDeps['localAdapter'],
@@ -130,7 +131,7 @@ async function build(o: Opts = {}) {
     localWrite,
     historyStore: { save: async () => undefined },
     journal,
-    mergeBase: { record: jest.fn(), drop: jest.fn() } as unknown as MergeBaseRecorder,
+    mergeBase: { record: doubles.fn(), drop: doubles.fn() } as unknown as MergeBaseRecorder,
     // isRemoteOverRequestCeiling mirrors TransferService, so a service that asks it and one that asks the limits helper agree.
     transfer: {
       isRemoteOverSizeLimit: () => o.oversize === true,
@@ -153,7 +154,7 @@ async function build(o: Opts = {}) {
     ranged,
   });
 
-  const uploadStrategy = { upload: jest.fn() } as unknown as IUploadStrategy;
+  const uploadStrategy = { upload: doubles.fn() } as unknown as IUploadStrategy;
   return {
     world, client, service, versionService, probe, restoreVersion, history, save, notices, localWrite,
     recordCeilingSkip, recordOversizeSkip, recordError, conn: { client, uploadStrategy },
@@ -220,7 +221,7 @@ describe('[SPEC:RQC-19] Compare of a file over the request ceiling', () => {
     [3_145_728, 0.002, '3.0'],
   ])('[SPEC:RQC-19] names the size to one decimal place and the live limit (%i bytes, limit %s MB)', async (size, limitMB, shown) => {
     const h = await build({ ceilingMB: limitMB });
-    const download = jest.fn(async (): Promise<ArrayBuffer> => { throw new Error('the body must not be fetched'); });
+    const download = doubles.fn(async (): Promise<ArrayBuffer> => { throw new Error('the body must not be fetched'); });
     const client = {
       getFiles: async () => [{ path: BIG, fileId: 'fid', checksum: null, etag: '"e"', size, lastModified: 2000 }],
       downloadFile: download,

@@ -1,5 +1,6 @@
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
+import { describe, it, expect } from '../../testkit';
 import { SLIDER_LIMITS, SliderLimit } from '../../../src/settings/sliderLimits';
 import * as sliderLimitsModule from '../../../src/settings/sliderLimits';
 import { DEFAULT_SETTINGS } from '../../../src/types';

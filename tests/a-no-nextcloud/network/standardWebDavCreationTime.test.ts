@@ -2,10 +2,11 @@
 // setCreationTime sends no request and answers 'rejected', and listings carry no creationTime (docs/spec.md §9.7).
 import { DOMParser } from '@xmldom/xmldom';
 import { requestUrl } from 'obsidian';
+import { describe, it, expect, beforeEach, type Mock } from '../../testkit';
 import { StandardWebDAVClient } from '../../../src/network/StandardWebDAVClient';
 import { DEFAULT_SETTINGS, DavSyncSettings } from '../../../src/types';
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 // Parsing a listing needs a DOMParser, which the a-layer node environment lacks.
 (globalThis as unknown as { DOMParser: unknown }).DOMParser = DOMParser;

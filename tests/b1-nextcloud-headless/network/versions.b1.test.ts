@@ -1,4 +1,5 @@
 // Layer A — version history (VR-1..4). VR-1..3 need the server's versions app and self-skip when unavailable.
+import { it, expect, beforeAll, afterAll } from '../../testkit';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { FeatureUnsupportedError } from '../../../src/types';
 import { describeLive } from '../support/env';

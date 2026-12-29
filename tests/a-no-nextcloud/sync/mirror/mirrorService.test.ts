@@ -6,6 +6,7 @@
 // not be built reliably must produce ZERO deletions — never "the server listed nothing, so delete
 // everything" — and the apply step must leave the state DB in a shape where the next ordinary sync
 // sees no difference, or the reset simply undoes itself.
+import { describe, it, expect, doubles } from '../../../testkit';
 import { MirrorService, MirrorDeps } from '../../../../src/sync/mirror/MirrorService';
 import { SyncJournal } from '../../../../src/sync/session/SyncJournal';
 import { MergeBaseRecorder } from '../../../../src/sync/session/MergeBaseRecorder';
@@ -117,7 +118,7 @@ function build(over: Partial<MirrorDeps> = {}, tracked: FileState[] = []) {
       begin: (t: number) => { processed = 0; total = t; },
       tick: () => { processed = Math.min(processed + 1, total); return processed; },
     },
-    oversizeSkips: { sessionFinished: jest.fn() },
+    oversizeSkips: { sessionFinished: doubles.fn() },
     enumerateIncludedConfigPaths: async () => [],
     isSystemExcluded: () => false,
     connect: async () => client,
@@ -297,10 +298,144 @@ describe('MirrorService.applyRemoteMirror — converging the state DB', () => {
   });
 });
 
+describe('MirrorService.applyRemoteMirror — failures, leftovers and the end of the run', () => {
+  const present = {
+    vault: { getAllFolders: () => [], adapter: { mkdir: async () => undefined, exists: async () => true } },
+  } as unknown as MirrorDeps['app'];
+
+  it('counts downloads, file deletions and folder deletions in the progress total', async () => {
+    const seen: Array<[number, number]> = [];
+    const { mirror, client } = build();
+    await mirror.applyRemoteMirror(
+      client, plan({ downloads: [remote('a.md')], deleteFiles: ['b.md'], deleteDirs: ['C'] }), (d, t) => seen.push([d, t]),
+    );
+    expect(seen).toEqual([[0, 3], [1, 3], [2, 3], [3, 3]]);
+  });
+
+  it('reports a deletion that threw, carries on with the next one, and closes with the error count', async () => {
+    const attempted: string[] = [];
+    const sessionFinished = doubles.fn();
+    const { mirror, client, calls, ticks } = build({
+      app: present,
+      deletion: {
+        processRemoteDeletion: async (p: string) => {
+          attempted.push(p);
+          if (p === 'locked.md') throw new Error('EPERM');
+          return { status: 'deleted' as const };
+        },
+      } as unknown as DeletionService,
+      oversizeSkips: { sessionFinished },
+    });
+    const result = await mirror.applyRemoteMirror(client, plan({ deleteFiles: ['locked.md', 'gone.md'] }));
+    expect(attempted).toEqual(['locked.md', 'gone.md']);
+    expect(result.errors).toEqual([{ path: 'locked.md', message: 'EPERM' }]);
+    expect(result.deleted).toBe(1);
+    expect(ticks()).toBe(2);
+    expect(calls.complete).toEqual([[0, 0, 0, 1]]);
+    expect(sessionFinished.mock.calls[0][0]).toMatchObject({ errorCount: 1 });
+  });
+
+  it('never deletes an excluded path even when the plan lists it', async () => {
+    const { mirror, client, calls } = build({ isSystemExcluded: (p) => p.startsWith('.obsidian/') });
+    const result = await mirror.applyRemoteMirror(client, plan({ deleteFiles: ['.obsidian/app.json', 'old.md'] }));
+    expect(calls.deleted).toEqual(['old.md']);
+    expect(result.deleted).toBe(1);
+  });
+
+  it('does not track a leftover file that vanished before it could be stat-ed', async () => {
+    const { mirror, client, calls } = build({
+      app: present,
+      localAdapter: { stat: async () => null, readBinary: async () => new ArrayBuffer(0) } as unknown as MirrorDeps['localAdapter'],
+      deletion: {
+        processRemoteDeletion: async () => ({ status: 'failed' as const, message: 'locked' }),
+      } as unknown as DeletionService,
+    }, [fstate('left.md')]);
+    await mirror.applyRemoteMirror(client, plan({ deleteFiles: ['left.md'] }));
+    expect(calls.setFile).toEqual([]);
+    expect(calls.deleteFile).toEqual([]);
+  });
+
+  it('still saves the state when applying throws partway', async () => {
+    const { mirror, client, calls } = build({
+      plugins: { ...noopPluginSession, prepare: async () => { throw new Error('catalog'); } },
+    });
+    await expect(mirror.applyRemoteMirror(client, plan({ deleteFiles: ['a.md'] }))).rejects.toThrow('catalog');
+    expect(calls.persisted).toBe(1);
+    expect(calls.deleted).toEqual([]);
+  });
+
+  it('does not treat a downloaded file as a skipped one', async () => {
+    const log = doubles.fn(async (_message: string) => undefined);
+    const stat = doubles.fn(async () => ({ size: 10, mtime: 1000 }));
+    const { mirror, client } = build({
+      logger: { log } as unknown as MirrorDeps['logger'],
+      localAdapter: { stat, readBinary: async () => new ArrayBuffer(10) } as unknown as MirrorDeps['localAdapter'],
+    });
+    await mirror.applyRemoteMirror(client, plan({ downloads: [remote('new.md')], remoteFiles: [remote('new.md')] }));
+    expect(stat).not.toHaveBeenCalled();
+    expect(log.mock.calls.filter((c) => c[0].includes('changed locally'))).toEqual([]);
+  });
+
+  it.each<[string, { size: number; mtime: number }]>([
+    ['only the size', { size: 11, mtime: 1000 }],
+    ['only the mtime', { size: 10, mtime: 1001 }],
+  ])('leaves a skipped file for the next sync when %s differs from the plan', async (_label, now) => {
+    const { mirror, client, calls } = build({
+      localAdapter: { stat: async () => now, readBinary: async () => new ArrayBuffer(10) } as unknown as MirrorDeps['localAdapter'],
+    });
+    await mirror.applyRemoteMirror(client, plan({
+      remoteFiles: [remote('same.md')], skipped: [{ path: 'same.md', size: 10, mtime: 1000 }],
+    }));
+    expect(calls.setFile).toEqual([]);
+  });
+
+  it.each<[string, Partial<RemoteFileInfo>, Partial<FileState>]>([
+    ['the etag when there is no checksum', {}, { remoteId: '"e"', idType: 'etag', localHash: '"e"' }],
+    ['the size when there is neither checksum nor etag', { etag: null }, { remoteId: '10', idType: 'size' }],
+  ])('tracks a skipped file under %s', async (_label, over, expected) => {
+    const { mirror, client, calls } = build();
+    await mirror.applyRemoteMirror(client, plan({
+      remoteFiles: [remote('same.md', over)], skipped: [{ path: 'same.md', size: 10, mtime: 1000 }],
+    }));
+    expect(calls.recorded[0]).toMatchObject(expected);
+  });
+
+  it('keeps the tracked hash and mtime when the server sends neither checksum nor time', async () => {
+    const { mirror, client, calls } = build({}, [{ ...fstate('same.md', 'kept-hash'), mtime: 777 }]);
+    await mirror.applyRemoteMirror(client, plan({
+      remoteFiles: [remote('same.md', { lastModified: 0 })], skipped: [{ path: 'same.md', size: 10, mtime: 1000 }],
+    }));
+    expect(calls.recorded[0]).toMatchObject({ localHash: 'kept-hash', mtime: 777 });
+  });
+
+  it('tracks a folder that only the config walk after the changes reports', async () => {
+    const setDir: string[] = [];
+    const { mirror, client } = build({
+      stateDB: {
+        getFile: () => undefined,
+        setFile: () => { /* noop */ },
+        getAllFiles: () => [],
+        deleteFile: () => { /* noop */ },
+        deleteDir: () => { /* noop */ },
+        getAllDirs: () => [],
+        getDir: () => undefined,
+        setDir: (d: DirState) => { setDir.push(d.path); },
+        setRemoteRootEtag: () => { /* noop */ },
+        setSyncToken: () => { /* noop */ },
+      } as unknown as MirrorDeps['stateDB'],
+      enumerateIncludedConfigPaths: async (dirsOut?: Set<string>) => { dirsOut?.add('.obsidian/snippets'); return []; },
+    });
+    await mirror.applyRemoteMirror(client, plan({
+      remoteDirs: [{ path: '.obsidian/snippets', fileId: 'd', etag: null, lastModified: 0 }],
+    }));
+    expect(setDir).toEqual(['.obsidian/snippets']);
+  });
+});
+
 describe('[SPEC:ETG-3] mirror records pre-read signatures', () => {
   it('records the signature of the stat taken for the plan check, not a later re-stat', async () => {
     // The first stat is the one that matched the plan; any further stat would describe a file that may have moved on.
-    const stat = jest.fn()
+    const stat = doubles.fn()
       .mockResolvedValueOnce({ size: 10, mtime: 1000 })
       .mockResolvedValue({ size: 99, mtime: 2000 });
     const { mirror, client, calls } = build({
@@ -320,8 +455,8 @@ describe('[SPEC:ETG-3] mirror records pre-read signatures', () => {
     // The file is saved again right after readBinary returns: the signature must still be the pre-read one.
     const bytes = new TextEncoder().encode('left over').buffer as ArrayBuffer;
     let mtime = 555;
-    const stat = jest.fn(async () => ({ size: 7, mtime }));
-    const readBinary = jest.fn(async () => { const out = bytes; mtime = 9999; return out; });
+    const stat = doubles.fn(async () => ({ size: 7, mtime }));
+    const readBinary = doubles.fn(async () => { const out = bytes; mtime = 9999; return out; });
     const { mirror, client, calls } = build({
       localAdapter: { stat, readBinary } as unknown as MirrorDeps['localAdapter'],
       app: {
@@ -447,17 +582,17 @@ describe('[SPEC:MIR-7][SPEC:MIR-8] mirror and the folders outside the vault inde
       return true;
     };
     const adapter = {
-      stat: jest.fn(async (p: string) => {
+      stat: doubles.fn(async (p: string) => {
         if (statThrows.has(p)) throw new Error('EIO: i/o error');
         return disk.has(p) ? { type: 'folder' as const, ctime: 1, mtime: 1, size: 0 } : null;
       }),
-      exists: jest.fn(async (p: string) => disk.has(p)),
-      list: jest.fn(async () => rootListing([], disk)),
-      mkdir: jest.fn(async (p: string) => { for (const a of withAncestors(p)) disk.add(a); }),
-      trashSystem: jest.fn(trash),
-      trashLocal: jest.fn(async (p: string) => { await trash(p); }),
-      rmdir: jest.fn(async (p: string) => { removeSubtree(p); }),
-      remove: jest.fn(async (p: string) => { removeSubtree(p); }),
+      exists: doubles.fn(async (p: string) => disk.has(p)),
+      list: doubles.fn(async () => rootListing([], disk)),
+      mkdir: doubles.fn(async (p: string) => { for (const a of withAncestors(p)) disk.add(a); }),
+      trashSystem: doubles.fn(trash),
+      trashLocal: doubles.fn(async (p: string) => { await trash(p); }),
+      rmdir: doubles.fn(async (p: string) => { removeSubtree(p); }),
+      remove: doubles.fn(async (p: string) => { removeSubtree(p); }),
     };
     // Obsidian's vault index never lists a path with a dot-prefixed segment.
     const vault = {
@@ -467,7 +602,7 @@ describe('[SPEC:MIR-7][SPEC:MIR-8] mirror and the folders outside the vault inde
       getAbstractFileByPath: () => null,
       getConfig: (key: string) => (key === 'trashOption' ? 'system' : undefined),
     };
-    const app = { vault, fileManager: { trashFile: jest.fn() } } as unknown as MirrorDeps['app'];
+    const app = { vault, fileManager: { trashFile: doubles.fn() } } as unknown as MirrorDeps['app'];
     const calls = { setDir: [] as string[], deleteDir: [] as string[] };
     const stateDB = {
       getFile: () => undefined,
@@ -489,10 +624,10 @@ describe('[SPEC:MIR-7][SPEC:MIR-8] mirror and the folders outside the vault inde
       crashGuard: createMemoryCrashGuard(), maxRequestSizeMB: () => 100,
     });
     // The disk walk: it reports every folder on the disk, which is how an unindexed folder becomes visible.
-    const collectLocalStats = jest.fn(async (_out: unknown, dirsOut?: Set<string>) => {
+    const collectLocalStats = doubles.fn(async (_out: unknown, dirsOut?: Set<string>) => {
       for (const dir of disk) dirsOut?.add(dir);
     });
-    const enumerateIncludedConfigPaths = jest.fn(async (_dirsOut?: Set<string>): Promise<string[]> => []);
+    const enumerateIncludedConfigPaths = doubles.fn(async (_dirsOut?: Set<string>): Promise<string[]> => []);
     const client = {
       getFiles: async () => [] as RemoteFileInfo[],
       getDirectories: async () => serverDirs,

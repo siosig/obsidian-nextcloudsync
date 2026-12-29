@@ -4,20 +4,14 @@ allowBuilds:
   # devDependency instead, which appium discovers on its own (`appium driver list --installed` reports
   # `uiautomator2 [installed (npm)]` with this denied), so the script buys nothing and would add
   # network activity to every install.
-  # jest-haste-map's optional native file watcher, used only by `jest --watch`. Every run here is
-  # one-shot (`pnpm test`, CI), and jest falls back to its own crawler when this is absent, so the
-  # native build buys nothing and would add a compiler to every install.
-  '@parcel/watcher': false
   appium: false
   classic-level: false
   edgedriver: false
   esbuild: true
   geckodriver: false
-  # unrs-resolver ships prebuilt binaries via optional deps; its postinstall build is not needed.
-  unrs-resolver: false
 
 # Force patched versions of vulnerable TRANSITIVE dev/test-only deps. None of them is bundled into the
-# plugin: they run only on a developer machine, in the test containers or in CI, under eslint, jest,
+# plugin: they run only on a developer machine, in the test containers or in CI, under eslint,
 # mocha, wdio, appium and secretlint. The path to each one is in the comment on its entry.
 # Range-scoped where only some versions are vulnerable; unconditional where the whole line is safe to pin.
 # (pnpm reads overrides here, not in package.json.)
@@ -25,10 +19,10 @@ allowBuilds:
 # Re-verified 2026-12-29 by deleting every entry below and re-resolving into a scratch directory
 # (no lockfile): 7 entries change the answer - js-yaml (3.15.3 comes back), tar (7.5.24), axios (1.22.0,
 # already at its floor), minimatch (9.0.9 and 10.2.6), glob (10.5.0 and 13.x), css-what (6.2.2) and
-# domutils (3.2.2). The other 15 resolve at or above their floor on their own, or are no longer in the
-# tree, and are kept as a ratchet, not because they are doing work today: dropping them would let
-# a later dependency update walk back under an advisory silently, and Dependabot only re-evaluates on
-# main.
+# domutils (3.2.2). The other 15 resolved at or above their floor on their own, or were no longer in the
+# tree; those still listed are kept as a ratchet, not because they are doing work today: dropping them
+# would let a later dependency update walk back under an advisory silently, and Dependabot only
+# re-evaluates on main.
 overrides:
   # GHSA RCE/DoS (<=7.0.2 high, <7.0.5 moderate), then XSS via an unescaped </script> (GHSA-gfhx-hw2g-v5hg,
   # >=7.1.1 <7.1.2; GHSA-m5mm-p8h7-m29v, <7.1.3); via mocha.
@@ -36,7 +30,7 @@ overrides:
   # Unconditional (not range-scoped): every transitive dependent already tolerates 4.x/5.x, so pin the
   # whole tree to the latest patched line and close the <4.2.0 (GHSA quadratic DoS, <=4.1.1), the
   # 5.0.0-5.2.0 (GHSA-724g-mxrg-4qvm quadratic DoS via !!omap) and the <=5.2.1
-  # (GHSA-pm4m-ph32-ghv5 exponential parsing of flow collections) holes, via istanbul/secretlint/mocha.
+  # (GHSA-pm4m-ph32-ghv5 exponential parsing of flow collections) holes, via secretlint/mocha.
   js-yaml: '>=5.2.2'
   # GHSA-3jxr-9vmj-r5cp exponential-time DoS. Three independently-vulnerable major lines coexist
   # (minimatch 3.x pulls brace-expansion 1.x, minimatch 5.x to 9.x pull 2.x, minimatch 10.x and 11.x pull 5.x),
@@ -59,10 +53,6 @@ overrides:
   # requireWellFormed serialization (<=0.9.11); via @wdio/appium-service and appium-chromedriver,
   # i.e. the b-3 Android tooling only.
   '@xmldom/xmldom': '>=0.9.12 <0.10.0'
-  # GHSA-73wf-gq98-2v4g: uncaught crash / prototype write from an untrusted browserslist-stats.json
-  # (<=4.28.6); via @babel/core -> babel-preset-jest, i.e. jest's transform only. The bump also
-  # refreshes browserslist's own data packages (caniuse-lite, electron-to-chromium, node-releases).
-  browserslist: '>=4.28.7 <5.0.0'
   # GHSA-8r6m-32jq-jx6q: repeated DOCTYPE declarations reset entity-expansion limits; via
   # obsidian-launcher (wdio-obsidian-service), i.e. the UI test tooling only. GHSA-474x-hrwr-fgx4 (quadratic CPU
   # scanning unterminated stop-node tags, <=5.11.2) raises the floor to 5.12.0.
@@ -92,10 +82,10 @@ overrides:
   # version, so only an override can move it when a new advisory appears; b-3 tooling only.
   axios: '>=1.22.0 <2.0.0'
   # Command and argument injection on Windows: GHSA-ghv9-86vm-4v8m and GHSA-m6qr-m48x-3xhh (<7.1.0),
-  # GHSA-w3gc-668g-rf8f (<7.1.1); via eslint, execa, create-wdio. Inside every declared range (^7).
+  # GHSA-w3gc-668g-rf8f (<7.1.1); via eslint, create-wdio. Inside every declared range (^7).
   cross-spawn: '>=7.1.1 <8.0.0'
   # GHSA-g3hv-75wg-m249 (>=7.0.0 <11.0.1) and GHSA-c859-jr93-m5j4 (>=7.4.0 <=11.0.7). 3.x and 5.x are
-  # outside both ranges and stay where they are. Crosses a major for mocha, test-exclude,
+  # outside both ranges and stay where they are. Crosses a major for mocha,
   # readdir-glob and eslint-plugin-n, which only use the named exports that 11.x keeps.
   # Two consumers do NOT work with 11.x and need the next two entries: eslint-plugin-json-schema-validator
   # 5.1.0 (default export) and glob 10.x (matches nothing, without an error).
@@ -103,8 +93,8 @@ overrides:
   # 5.1.0 calls minimatch's default export, removed in minimatch 9; 5.3.2 is the first release that uses
   # the named one. Not in the tree today (eslint-plugin-obsidianmd dropped it in 0.5.0).
   'eslint-plugin-json-schema-validator@>=5.0.0 <5.3.2': '>=5.3.2 <6.0.0'
-  # GHSA-qxr8-q827-836c (>=13.0.5 <=14.0.5); via jest and mocha. The selector starts at 9.0.0 so that
-  # it also takes the glob 10.x of test-exclude: glob 10.x on minimatch 11 returns an empty list without
+  # GHSA-qxr8-q827-836c (>=13.0.5 <=14.0.5); via mocha and @wdio/config. The selector starts at 9.0.0 so that
+  # it also takes any glob 10.x: glob 10.x on minimatch 11 returns an empty list without
   # an error.
   'glob@>=9.0.0 <14.0.6': '>=14.0.6 <15.0.0'
   # GHSA-4x64-245j-54h4 (>=3.0.0 <8.1.0); via webdriverio -> cheerio -> cheerio-select / css-select.

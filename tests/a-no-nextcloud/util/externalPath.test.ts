@@ -1,4 +1,5 @@
 // [SPEC:EXT-1] The rule that separates paths outside the vault from vault paths (docs/spec.md §9.3b).
+import { describe, it, expect } from '../../testkit';
 import {
   isExternalPath,
   assertVaultPath,

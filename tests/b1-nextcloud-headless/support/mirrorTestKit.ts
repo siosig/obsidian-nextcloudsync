@@ -1,3 +1,4 @@
+import { expect } from '../../testkit';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { Device } from './engineDevice';
 

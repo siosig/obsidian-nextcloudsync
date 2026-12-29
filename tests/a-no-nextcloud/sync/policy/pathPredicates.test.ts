@@ -4,6 +4,7 @@
 // directory locks, isDotName gates the adapter walk that covers what Vault.getFiles() omits,
 // hasDotSegment / isNestedDotPath decide which paths Obsidian's vault index omits and which paths are
 // out of sync scope, and isTextEligible decides whether Compare offers a text diff.
+import { describe, it, expect } from '../../../testkit';
 import {
   parentDir,
   isDotName,

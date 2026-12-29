@@ -4,6 +4,7 @@
 // DOMParser comes from @xmldom/xmldom (already a devDependency for b-1 and b-4), installed here rather than in the
 // shared a-layer setup so nothing else changes behaviour. It is wrapped so a test can also ask for the Blink/WebKit
 // shape of a parse failure (a <parsererror> document, not a throw); see support/browserLikeDOMParser.ts.
+import { describe, it, expect, afterAll } from '../../../testkit';
 import {
   parseResponses, readSyncToken, readHref, readProp, readStatusText,
   readIsCollection, readDavProps, readOwncloudProps, readLockDiscoveryOwner, MultistatusUnreadableError,

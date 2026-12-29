@@ -3,6 +3,7 @@
 //     the server advertised (0-byte / truncated). (2) Write-back verification: atomicWriteBinary
 //     confirms the file landed at the intended byte length (fsync is unavailable).
 import { DataAdapter } from 'obsidian';
+import { describe, it, expect, doubles } from '../../testkit';
 import { isAnomalousRemoteContent } from '../../../src/util/limits';
 import { LocalAdapter } from '../../../src/data/LocalAdapter';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
@@ -33,13 +34,13 @@ describe('[SPEC:[SPEC:SG-1]..SG-4] isAnomalousRemoteContent (empty-body server-a
 function makeStateAdapter(files: Record<string, string> = {}): DataAdapter {
   const store = { ...files };
   return {
-    read: jest.fn(async (p: string) => store[p] ?? ''),
-    write: jest.fn(async (p: string, d: string) => { store[p] = d; }),
-    readBinary: jest.fn(), writeBinary: jest.fn(),
-    exists: jest.fn(async (p: string) => p in store),
-    remove: jest.fn(async (p: string) => { delete store[p]; }),
-    rename: jest.fn(async (f: string, t: string) => { store[t] = store[f]; delete store[f]; }),
-    stat: jest.fn(), list: jest.fn(),
+    read: doubles.fn(async (p: string) => store[p] ?? ''),
+    write: doubles.fn(async (p: string, d: string) => { store[p] = d; }),
+    readBinary: doubles.fn(), writeBinary: doubles.fn(),
+    exists: doubles.fn(async (p: string) => p in store),
+    remove: doubles.fn(async (p: string) => { delete store[p]; }),
+    rename: doubles.fn(async (f: string, t: string) => { store[t] = store[f]; delete store[f]; }),
+    stat: doubles.fn(), list: doubles.fn(),
   } as unknown as DataAdapter;
 }
 const PLUGIN_DIR = '.obsidian/plugins/obsidian-nextcloudsync';
@@ -56,12 +57,12 @@ describe('[SPEC:SG-2][SPEC:SG-4] SyncEngine.downloadFile refuses an anomalous re
     const base: FileState = { path: 'x.md', localHash: 'h', remoteId: 'e-old', idType: 'etag', size: 10, mtime: 1, remoteFileId: 'f', isConflicted: false };
     stateDB.setFile(base);
 
-    const atomicWriteBinary = jest.fn();
+    const atomicWriteBinary = doubles.fn();
     const engine = new SyncEngine({
       app: {}, settings: { ...DEFAULT_SETTINGS }, localAdapter: { atomicWriteBinary },
       stateDB, statusBar: {}, webdavFactory: {}, pluginDir: PLUGIN_DIR, configDir: '.obsidian',
     } as never);
-    const client = { downloadFile: jest.fn(async () => buf(0)) }; // server returns 0 bytes…
+    const client = { downloadFile: doubles.fn(async () => buf(0)) }; // server returns 0 bytes…
     (engine as unknown as { client: unknown }).client = client;
 
     const remote: RemoteFileInfo = { path: 'x.md', fileId: 'f', checksum: null, etag: 'e-new', size: 10, lastModified: 0 }; // …but advertises 10
@@ -82,12 +83,12 @@ describe('[SPEC:SG-2][SPEC:SG-4] SyncEngine.downloadFile refuses an anomalous re
 function fakeFsAdapter(statOverride?: () => Promise<{ size: number; mtime: number } | null>): DataAdapter {
   const sizes = new Map<string, number>();
   return {
-    writeBinary: jest.fn(async (p: string, d: ArrayBuffer) => { sizes.set(p, d.byteLength); }),
-    exists: jest.fn(async (p: string) => sizes.has(p)),
-    remove: jest.fn(async (p: string) => { sizes.delete(p); }),
-    rename: jest.fn(async (f: string, t: string) => { sizes.set(t, sizes.get(f)!); sizes.delete(f); }),
-    stat: jest.fn(statOverride ?? (async (p: string) => (sizes.has(p) ? { size: sizes.get(p)!, mtime: 0 } : null))),
-    mkdir: jest.fn(), read: jest.fn(), write: jest.fn(), readBinary: jest.fn(), list: jest.fn(),
+    writeBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { sizes.set(p, d.byteLength); }),
+    exists: doubles.fn(async (p: string) => sizes.has(p)),
+    remove: doubles.fn(async (p: string) => { sizes.delete(p); }),
+    rename: doubles.fn(async (f: string, t: string) => { sizes.set(t, sizes.get(f)!); sizes.delete(f); }),
+    stat: doubles.fn(statOverride ?? (async (p: string) => (sizes.has(p) ? { size: sizes.get(p)!, mtime: 0 } : null))),
+    mkdir: doubles.fn(), read: doubles.fn(), write: doubles.fn(), readBinary: doubles.fn(), list: doubles.fn(),
   } as unknown as DataAdapter;
 }
 

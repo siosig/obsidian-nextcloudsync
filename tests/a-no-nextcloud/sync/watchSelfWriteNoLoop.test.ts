@@ -6,23 +6,24 @@
 // guard is only as good as the ignore registration performed by the write itself, which these tests pin
 // down: every local write path the watch flow can take marks the path first.
 import { DataAdapter } from 'obsidian';
+import { describe, it, expect, doubles, type Mock } from '../../testkit';
 import { LocalAdapter, isSyncTmpPath } from '../../../src/data/LocalAdapter';
 
 function makeAdapter() {
   const files = new Map<string, string | ArrayBuffer>();
   const adapter = {
-    mkdir: jest.fn(async () => undefined),
-    write: jest.fn(async (p: string, d: string) => { files.set(p, d); }),
-    writeBinary: jest.fn(async (p: string, d: ArrayBuffer) => { files.set(p, d); }),
-    exists: jest.fn(async (p: string) => files.has(p)),
-    remove: jest.fn(async (p: string) => { files.delete(p); }),
-    rename: jest.fn(async (from: string, to: string) => {
+    mkdir: doubles.fn(async () => undefined),
+    write: doubles.fn(async (p: string, d: string) => { files.set(p, d); }),
+    writeBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { files.set(p, d); }),
+    exists: doubles.fn(async (p: string) => files.has(p)),
+    remove: doubles.fn(async (p: string) => { files.delete(p); }),
+    rename: doubles.fn(async (from: string, to: string) => {
       const v = files.get(from);
       if (v === undefined) throw new Error(`missing ${from}`);
       files.set(to, v);
       files.delete(from);
     }),
-    stat: jest.fn(async (p: string) => {
+    stat: doubles.fn(async (p: string) => {
       const v = files.get(p);
       if (v === undefined) return null;
       return { size: typeof v === 'string' ? v.length : v.byteLength, mtime: 0 };
@@ -65,7 +66,7 @@ describe('[WSF-10] a write made by the watch path never triggers another single-
 
     // The tmp path only exists transiently, so the watcher may see its create/rename events after the
     // ignore entry has already expired. isSyncTmpPath is the name-based backstop for exactly that.
-    const rename = adapter.rename as unknown as jest.Mock;
+    const rename = adapter.rename as unknown as Mock;
     const tmpSeen = rename.mock.calls.map(([from]) => from as string);
     expect(tmpSeen).toHaveLength(1);
     expect(isSyncTmpPath(tmpSeen[0])).toBe(true);

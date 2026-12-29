@@ -14,7 +14,7 @@ export const FORCE_CHOICES: readonly { id: ForceChoice; label: string }[] = [
 ];
 
 // 'noop' means the sides tied on the chosen metric: nothing is done, no notice is shown and the file stays conflicted.
-export type ForceOutcome = 'applied' | 'noop';
+type ForceOutcome = 'applied' | 'noop';
 
 // Rejects if the overwrite fails (upload/download failure, size limit, lock); the caller surfaces the error and keeps the file conflicted.
 export async function applyForceResolution(
@@ -94,7 +94,7 @@ async function dispatchByMetric(
 }
 
 // Tallies derive from the per-file ForceOutcome, so batching adds only sequencing and failure isolation.
-export interface BulkOutcome {
+interface BulkOutcome {
   resolved: number;
   noop: number;
   failed: number;

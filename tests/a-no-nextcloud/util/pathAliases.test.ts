@@ -3,6 +3,7 @@
 // The spelling classes come from the name rules of Windows (trailing dots and spaces, stream suffixes, short
 // names), macOS (zero-width code points) and the case folding of both. They are pinned here as pure rules;
 // no test here runs on a real file system of those platforms.
+import { describe, it, expect } from '../../testkit';
 import {
   canonicalName,
   isNameAlias,

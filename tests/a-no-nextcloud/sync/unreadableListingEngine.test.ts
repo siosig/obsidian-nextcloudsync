@@ -5,6 +5,7 @@
 // SyncEngine + real StateDB; only the WebDAV client, LocalAdapter and Obsidian App are doubles) because
 // re-implementing the classification in a mock would prove nothing about the actual catch wiring.
 import { DataAdapter } from 'obsidian';
+import { describe, it, expect, beforeEach, doubles } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { StateDB } from '../../../src/data/StateDB';
 import {
@@ -25,12 +26,12 @@ const unreadable = (op: string, path = ''): RemoteListingUnreadableError =>
 function makeStateAdapter(): DataAdapter {
   const store: Record<string, string> = {};
   return {
-    read: jest.fn(async (p: string) => store[p] ?? ''),
-    write: jest.fn(async (p: string, d: string) => { store[p] = d; }),
-    exists: jest.fn(async (p: string) => p in store),
-    remove: jest.fn(async (p: string) => { delete store[p]; }),
-    rename: jest.fn(async (f: string, t: string) => { store[t] = store[f]; delete store[f]; }),
-    stat: jest.fn(), list: jest.fn(), readBinary: jest.fn(), writeBinary: jest.fn(),
+    read: doubles.fn(async (p: string) => store[p] ?? ''),
+    write: doubles.fn(async (p: string, d: string) => { store[p] = d; }),
+    exists: doubles.fn(async (p: string) => p in store),
+    remove: doubles.fn(async (p: string) => { delete store[p]; }),
+    rename: doubles.fn(async (f: string, t: string) => { store[t] = store[f]; delete store[f]; }),
+    stat: doubles.fn(), list: doubles.fn(), readBinary: doubles.fn(), writeBinary: doubles.fn(),
   } as unknown as DataAdapter;
 }
 
@@ -38,18 +39,18 @@ function makeLocalAdapter(files: Record<string, string>) {
   const sizeOf = (p: string): number => enc.encode(files[p]).length;
   return {
     files,
-    listVaultFiles: jest.fn(() =>
+    listVaultFiles: doubles.fn(() =>
       Object.keys(files).map((p) => ({ path: p, size: sizeOf(p), mtime: BASE_MTIME }))),
-    list: jest.fn(async () => ({ files: [], folders: [] })),
-    stat: jest.fn(async (p: string) => (p in files ? { size: sizeOf(p), mtime: BASE_MTIME } : null)),
-    exists: jest.fn(async (p: string) => p in files),
-    read: jest.fn(async (p: string) => files[p] ?? ''),
-    readBinary: jest.fn(async (p: string) => toBuf(files[p] ?? '')),
-    atomicWrite: jest.fn(async (p: string, d: string) => { files[p] = d; }),
-    atomicWriteBinary: jest.fn(async (p: string, d: ArrayBuffer) => { files[p] = new TextDecoder().decode(d); }),
-    writeBinary: jest.fn(async (p: string, d: ArrayBuffer) => { files[p] = new TextDecoder().decode(d); }),
-    ignore: jest.fn(),
-    remove: jest.fn(async (p: string) => { delete files[p]; }),
+    list: doubles.fn(async () => ({ files: [], folders: [] })),
+    stat: doubles.fn(async (p: string) => (p in files ? { size: sizeOf(p), mtime: BASE_MTIME } : null)),
+    exists: doubles.fn(async (p: string) => p in files),
+    read: doubles.fn(async (p: string) => files[p] ?? ''),
+    readBinary: doubles.fn(async (p: string) => toBuf(files[p] ?? '')),
+    atomicWrite: doubles.fn(async (p: string, d: string) => { files[p] = d; }),
+    atomicWriteBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { files[p] = new TextDecoder().decode(d); }),
+    writeBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { files[p] = new TextDecoder().decode(d); }),
+    ignore: doubles.fn(),
+    remove: doubles.fn(async (p: string) => { delete files[p]; }),
   };
 }
 
@@ -68,37 +69,37 @@ async function buildEngine(
   const localAdapter = makeLocalAdapter(vault);
 
   const client = {
-    getRootEtag: jest.fn(async () => world.rootEtag),
-    getFiles: jest.fn(async () => {
+    getRootEtag: doubles.fn(async () => world.rootEtag),
+    getFiles: doubles.fn(async () => {
       if (typeof world.listing === 'function') return world.listing();
       return world.listing;
     }),
-    getSyncToken: jest.fn(async (): Promise<string | null> => null),
-    remoteExists: jest.fn(async () => false),
-    statFile: jest.fn(world.statFile ?? (async (): Promise<RemoteFileInfo | null> => null)),
-    uploadFile: jest.fn(async () => undefined),
-    deleteFile: jest.fn(async () => undefined),
-    getDirectories: jest.fn(async () => {
+    getSyncToken: doubles.fn(async (): Promise<string | null> => null),
+    remoteExists: doubles.fn(async () => false),
+    statFile: doubles.fn(world.statFile ?? (async (): Promise<RemoteFileInfo | null> => null)),
+    uploadFile: doubles.fn(async () => undefined),
+    deleteFile: doubles.fn(async () => undefined),
+    getDirectories: doubles.fn(async () => {
       if (!world.directories) return [];
       if (typeof world.directories === 'function') return world.directories();
       return world.directories;
     }),
-    createDirectory: jest.fn(async () => undefined),
-    deleteCollection: jest.fn(async () => undefined),
-    isRemoteDirEmpty: jest.fn(async () => true),
-    recalcChecksum: jest.fn(async (): Promise<string | null> => null),
-    downloadFile: jest.fn(async () => toBuf('downloaded')),
+    createDirectory: doubles.fn(async () => undefined),
+    deleteCollection: doubles.fn(async () => undefined),
+    isRemoteDirEmpty: doubles.fn(async () => true),
+    recalcChecksum: doubles.fn(async (): Promise<string | null> => null),
+    downloadFile: doubles.fn(async () => toBuf('downloaded')),
   };
-  const createClient = jest.fn(async () => ({ client, features: { isNextcloud: true } }));
+  const createClient = doubles.fn(async () => ({ client, features: { isNextcloud: true } }));
 
   const trashed: string[] = [];
   const localFolderSet = new Set(localFolders);
   const app = {
     vault: {
       adapter: {
-        exists: jest.fn(async (p: string) => p in vault),
-        remove: jest.fn(async (p: string) => { delete vault[p]; }),
-        mkdir: jest.fn(async (p: string) => { localFolderSet.add(p); }),
+        exists: doubles.fn(async (p: string) => p in vault),
+        remove: doubles.fn(async (p: string) => { delete vault[p]; }),
+        mkdir: doubles.fn(async (p: string) => { localFolderSet.add(p); }),
       },
       getAbstractFileByPath: (p: string) => {
         if (p in vault) return new TFile(p);
@@ -108,13 +109,13 @@ async function buildEngine(
       getAllFolders: () => [...localFolderSet].map((p) => new TFolder(p)),
     },
     fileManager: {
-      trashFile: jest.fn(async (f: TFile | TFolder) => { trashed.push(f.path); delete vault[f.path]; localFolderSet.delete(f.path); }),
+      trashFile: doubles.fn(async (f: TFile | TFolder) => { trashed.push(f.path); delete vault[f.path]; localFolderSet.delete(f.path); }),
     },
   };
 
   const logs: string[] = [];
-  const logger = { log: jest.fn(async (m: string) => { logs.push(m); }) };
-  const statusBar = { setStatus: jest.fn(), setSyncComplete: jest.fn(), setProgress: jest.fn() };
+  const logger = { log: doubles.fn(async (m: string) => { logs.push(m); }) };
+  const statusBar = { setStatus: doubles.fn(), setSyncComplete: doubles.fn(), setProgress: doubles.fn() };
 
   const engine = new SyncEngine({
     app, settings: { ...DEFAULT_SETTINGS, syncOnWifiOnly: false },

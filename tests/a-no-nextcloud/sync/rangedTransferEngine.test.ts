@@ -2,6 +2,7 @@
 // block by block with Range into a temporary file and replaced in one step, a file at or under it (or any file with the ceiling 0)
 // travels as one GET exactly as before, and the write keeps every guarantee of a single GET. Runs the real SyncEngine over the
 // shared in-memory vault and range-capable fake server.
+import { describe, it, expect, beforeEach, doubles } from '../../testkit';
 import { tmpPathFor } from '../../../src/data/LocalAdapter';
 import { ByteSemaphore } from '../../../src/util/ConcurrencyLimiter';
 import { sha256 } from '../../../src/util/hash';
@@ -296,11 +297,11 @@ describe('[SPEC:RQC-16] no merge base is kept for a body over the ceiling', () =
   it('[SPEC:RQC-16] a ranged write drops the existing base and records none, while a file under the ceiling records one', async () => {
     const bases = new Map<string, string>([['note.md', 'old v1 body'], ['small.md', 's1']]);
     const baseStore = {
-      get: jest.fn((p: string) => bases.get(p)),
-      set: jest.fn((p: string, b: string) => { bases.set(p, b); }),
-      delete: jest.fn((p: string) => { bases.delete(p); }),
-      requestSave: jest.fn(),
-      flush: jest.fn(async () => undefined),
+      get: doubles.fn((p: string) => bases.get(p)),
+      set: doubles.fn((p: string, b: string) => { bases.set(p, b); }),
+      delete: doubles.fn((p: string) => { bases.delete(p); }),
+      requestSave: doubles.fn(),
+      flush: doubles.fn(async () => undefined),
     };
     const overNote = 'm'.repeat(3000);
     const w = await buildRangedWorld({
@@ -375,7 +376,7 @@ describe('[SPEC:RQC-21] Mirror from remote and the delete-vs-edit restore write 
 
 describe('[SPEC:RQC-23] the byte budget counts a file over the ceiling as one block only in the new-file download batch', () => {
   it('[SPEC:RQC-23] two new files over the ceiling are each admitted with the size of one block', async () => {
-    const acquire = jest.spyOn(ByteSemaphore.prototype, 'acquire');
+    const acquire = doubles.spyOn(ByteSemaphore.prototype, 'acquire');
     try {
       const w = await buildRangedWorld({ remote: [['down/a.bin', OVER], ['down/b.bin', OVER]] });
 
@@ -392,7 +393,7 @@ describe('[SPEC:RQC-23] the byte budget counts a file over the ceiling as one bl
   });
 
   it('[SPEC:RQC-23] the other batches count the file size', async () => {
-    const acquire = jest.spyOn(ByteSemaphore.prototype, 'acquire');
+    const acquire = doubles.spyOn(ByteSemaphore.prototype, 'acquire');
     try {
       // A tracked file makes this the incremental sync, whose listing batch counts every file at its size.
       const w = await buildRangedWorld({ remote: [['big.bin', OVER]], state: [{ path: PROBE_PATH, body: PROBE_BODY }] });

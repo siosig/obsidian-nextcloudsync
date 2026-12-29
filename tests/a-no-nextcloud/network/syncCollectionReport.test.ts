@@ -3,10 +3,11 @@
 // with a stack trace on every client build. "No token" is already the engine's normal path on Nextcloud (full scan,
 // narrowed by the root-ETag short-circuit), so nothing is lost.
 import { requestUrl } from 'obsidian';
+import { describe, it, expect, beforeEach, type Mock } from '../../testkit';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { DEFAULT_SETTINGS, DavSyncSettings } from '../../../src/types';
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 const settings: DavSyncSettings = {
   ...DEFAULT_SETTINGS,

@@ -1,13 +1,15 @@
-import { SyncEngine } from '../../../src/sync/SyncEngine';
-import { DEFAULT_SETTINGS } from '../../../src/types';
-import { autoNetworkConcurrency } from '../../../src/util/platformDefaults';
+import { describe, expect, it, doubles, type Mock } from '../../testkit';
 
 // Network concurrency is not a user setting: the engine reads autoNetworkConcurrency(); tests mock it to exercise the bounded-parallel cap.
-jest.mock('../../../src/util/platformDefaults', () => ({
-  ...jest.requireActual('../../../src/util/platformDefaults'),
-  autoNetworkConcurrency: jest.fn(() => 8),
-}));
-const mockedConcurrency = autoNetworkConcurrency as jest.Mock;
+doubles.module(require, '../../../src/util/platformDefaults', {
+  ...require('../../../src/util/platformDefaults'),
+  autoNetworkConcurrency: doubles.fn(() => 8),
+});
+const { SyncEngine } = require('../../../src/sync/SyncEngine') as typeof import('../../../src/sync/SyncEngine');
+const { DEFAULT_SETTINGS } = require('../../../src/types') as typeof import('../../../src/types');
+const { autoNetworkConcurrency } =
+  require('../../../src/util/platformDefaults') as typeof import('../../../src/util/platformDefaults');
+const mockedConcurrency = autoNetworkConcurrency as Mock;
 
 // The engine's bounded-parallel file runner (runFileBatch): every item runs once, same-directory work
 // is serialized (avoids 423), and different directories run concurrently.
@@ -116,21 +118,21 @@ describe('[SPEC:CONC-1] SyncEngine — a failed ensureClient must not strand the
 // otherwise a connection failure strands running=true and swallows the real error.
   function makeFailingEngine() {
     const logs: string[] = [];
-    const createClient = jest.fn(async () => { throw new Error('boom: capabilities probe failed'); });
+    const createClient = doubles.fn(async () => { throw new Error('boom: capabilities probe failed'); });
     const opts = {
       app: {},
       settings: { ...DEFAULT_SETTINGS, syncOnWifiOnly: false },
       localAdapter: {},
       stateDB: {
-        setLastSyncTime: jest.fn(),
-        save: jest.fn(async () => undefined),
-        countConflicted: jest.fn(() => 0),
-        getSyncToken: jest.fn(() => null),
-        getAllFiles: jest.fn(() => []),
+        setLastSyncTime: doubles.fn(),
+        save: doubles.fn(async () => undefined),
+        countConflicted: doubles.fn(() => 0),
+        getSyncToken: doubles.fn(() => null),
+        getAllFiles: doubles.fn(() => []),
       },
-      statusBar: { setStatus: jest.fn(), setSyncComplete: jest.fn() },
+      statusBar: { setStatus: doubles.fn(), setSyncComplete: doubles.fn() },
       webdavFactory: { createClient },
-      logger: { log: jest.fn(async (m: string) => { logs.push(m); }) },
+      logger: { log: doubles.fn(async (m: string) => { logs.push(m); }) },
       pluginDir: '', configDir: '.obsidian',
     };
     const engine = new SyncEngine(opts as never) as unknown as { syncManual(o?: { manual?: boolean }): Promise<void> };

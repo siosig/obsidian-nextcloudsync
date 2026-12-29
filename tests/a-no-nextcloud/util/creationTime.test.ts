@@ -2,6 +2,7 @@
 //
 // Every combination of local value, server value, device class and attempt record is enumerated, because the
 // plan decides which side is written and a wrong cell either rewrites files forever or never converges.
+import { describe, it, expect } from '../../testkit';
 import {
   MIN_VALID_CREATION_SECONDS,
   alignedCreationSeconds,

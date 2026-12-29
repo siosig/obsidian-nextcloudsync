@@ -2,6 +2,7 @@
 // compare clauses stay with the engine-level suites). Written from the user's side: compare never mutates anything, push and pull
 // reject rather than half-succeed, and a clean-side snapshot is dropped once served (it holds two full
 // copies of a note, so leaking it is a storage leak).
+import { describe, it, expect, doubles } from '../../../testkit';
 import { ResolutionService, ResolutionDeps } from '../../../../src/sync/resolution/ResolutionService';
 import { SyncJournal } from '../../../../src/sync/session/SyncJournal';
 import { MergeBaseRecorder } from '../../../../src/sync/session/MergeBaseRecorder';
@@ -603,7 +604,7 @@ describe('ResolutionService.getUnresolvedConflictCount', () => {
 });
 
 describe('[SPEC:CPS-19] pullRemoteToLocal writes through LocalWritePort', () => {
-  const fakePort = () => ({ mtimeFor: jest.fn(() => 42), written: jest.fn() });
+  const fakePort = () => ({ mtimeFor: doubles.fn(() => 42), written: doubles.fn() });
 
   it('writes with the mtime the port chooses and reports the write once', async () => {
     const localWrite = fakePort();

@@ -1,6 +1,7 @@
 // Direct tests for the ranged downloader (docs/spec.md §9.4b): the block loop, the streamed hash, the integrity checks, a
 // remote that changes during the transfer, and the servers and files that cannot be ranged. The engine wiring (retry
 // queue, notices, commit) is covered elsewhere. The probe is the real RangeSupportProbe over the same fake client.
+import { describe, it, expect, doubles, type Mock } from '../../../testkit';
 import { RangedDownloader, RangedIntegrityError } from '../../../../src/sync/transfer/RangedDownloader';
 import type { FetchToStagingResult } from '../../../../src/sync/transfer/RangedDownloader';
 import { RangeProbeCandidate, RangeSupportProbe } from '../../../../src/sync/transfer/RangeSupport';
@@ -68,8 +69,8 @@ interface WorldOptions {
 
 interface FakeStaging extends StagingWriter {
   appended: Uint8Array[];
-  discard: jest.Mock<Promise<void>, []>;
-  commit: jest.Mock<Promise<void>, [number]>;
+  discard: Mock<Promise<void>, []>;
+  commit: Mock<Promise<void>, [number]>;
 }
 
 // A staging writer that keeps what was appended and records the order of append and discard in `events`.
@@ -81,10 +82,10 @@ function newStaging(tmpPath: string, events: string[], append?: (block: ArrayBuf
       events.push('append');
       staging.appended.push(new Uint8Array(block.slice(0)));
     }),
-    discard: jest.fn<Promise<void>, []>(async () => {
+    discard: doubles.fn<Promise<void>, []>(async () => {
       events.push('discard');
     }),
-    commit: jest.fn<Promise<void>, [number]>(async () => undefined),
+    commit: doubles.fn<Promise<void>, [number]>(async () => undefined),
   };
   return staging;
 }
@@ -109,10 +110,10 @@ function makeWorld(options: WorldOptions) {
   const events: string[] = [];
   const bigCalls: RangeCall[] = [];
 
-  const statFile = jest.fn<Promise<RemoteFileInfo | null>, [string]>(async (p) => stat[p] ?? null);
-  const downloadFile = jest.fn();
-  const uploadFile = jest.fn();
-  const getRange = jest.fn<Promise<RangeResponse>, [string, number, number, string]>(async (path, start, end, etag) => {
+  const statFile = doubles.fn<Promise<RemoteFileInfo | null>, [string]>(async (p) => stat[p] ?? null);
+  const downloadFile = doubles.fn();
+  const uploadFile = doubles.fn();
+  const getRange = doubles.fn<Promise<RangeResponse>, [string, number, number, string]>(async (path, start, end, etag) => {
     events.push(`getRange ${path} ${start}-${end}`);
     if (path === PROBE) {
       const normal = normalAnswer(probeContent, start, end);
@@ -129,7 +130,7 @@ function makeWorld(options: WorldOptions) {
   const probe = new RangeSupportProbe({ candidates: () => candidates });
 
   const stagings: FakeStaging[] = [];
-  const beginStaging = jest.fn<Promise<StagingWriter>, [string, number?, number?]>(async (target) => {
+  const beginStaging = doubles.fn<Promise<StagingWriter>, [string, number?, number?]>(async (target) => {
     events.push('beginStaging');
     const staging = newStaging(`${target}.ncs.tmp`, events);
     stagings.push(staging);
@@ -137,7 +138,7 @@ function makeWorld(options: WorldOptions) {
   });
   const localAdapter = { beginStaging } as unknown as Pick<LocalAdapter, 'beginStaging'>;
 
-  const logger = { log: jest.fn<Promise<void>, [string, string?]>(async () => undefined) };
+  const logger = { log: doubles.fn<Promise<void>, [string, string?]>(async () => undefined) };
   const downloader = new RangedDownloader({ probe, localAdapter, logger });
   const remote = (): RemoteFileInfo => ({ ...(stat[BIG] as RemoteFileInfo), checksum: options.checksum ?? null });
 

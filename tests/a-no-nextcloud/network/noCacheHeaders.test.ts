@@ -1,10 +1,11 @@
 import { requestUrl, Platform } from 'obsidian';
+import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll, type Mock } from '../../testkit';
 import { NO_CACHE_HEADERS } from '../../../src/network/noCacheHeaders';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { StandardWebDAVClient } from '../../../src/network/StandardWebDAVClient';
 import { DEFAULT_SETTINGS, DavSyncSettings, FileVersion, NetworkError } from '../../../src/types';
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 function res(status: number, over: Partial<{ text: string; json: unknown; arrayBuffer: ArrayBuffer; headers: Record<string, string> }> = {}) {
   return Promise.resolve({ status, text: '', json: {}, arrayBuffer: new ArrayBuffer(0), headers: {}, ...over });

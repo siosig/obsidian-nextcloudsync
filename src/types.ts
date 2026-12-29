@@ -419,21 +419,6 @@ export interface SyncSessionSummary {
 
 export type SyncStatus = 'idle' | 'syncing' | 'error' | 'conflict';
 
-/** Debug merge preview for a single file: the two sides and the content a sync would write. */
-export interface MergePreview {
-  path: string;
-  localExists: boolean;
-  remoteExists: boolean;
-  /** Current local content (the "before" side). */
-  local: string;
-  /** Current remote content. */
-  remote: string;
-  /** Content a real sync would write (the "after" side): merged result or conflict-marked text. */
-  after: string;
-  /** True when the merge resolved cleanly with no markers remaining. */
-  clean: boolean;
-}
-
 /** Read-only comparison of one file against its remote counterpart (SyncEngine.compareWithRemote); never mutates. */
 export interface RemoteCompareResult {
   path: string;

@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from 'fs';
 import { join } from 'path';
 import { parseAllDocuments } from 'yaml';
+import { describe, it, expect } from '../../testkit';
 import { compareSemver } from '../../../src/util/version';
 
 const REPO_ROOT = join(__dirname, '../../..');
@@ -14,6 +15,7 @@ function readText(rel: string): string {
 
 const pkg = JSON.parse(readText('package.json')) as {
   packageManager: string;
+  scripts: Record<string, string>;
   dependencies?: Specifiers;
   devDependencies?: Specifiers;
 };
@@ -56,8 +58,29 @@ function toolchainSection(): string {
 }
 
 describe('[SPEC:DEP-1] held dependencies', () => {
-  it('[SPEC:DEP-1] typescript stays on 6.0.3', () => {
-    expect(lockedVersion('typescript')).toBe('6.0.3');
+  it('[SPEC:DEP-1] the type checker is TypeScript 7 and only the "typescript" name resolves to the 6.0 API package', () => {
+    expect(lockedVersion('@typescript/native')).toMatch(/^typescript@7\./);
+    expect(lockedVersion('typescript')).toMatch(/^@typescript\/typescript6@6\.0\./);
+  });
+
+  it('[SPEC:DEP-1] only the TypeScript 7 package provides the tsc command', () => {
+    const commandsOf = (name: string): string[] => {
+      const { bin } = JSON.parse(readText(`node_modules/${name}/package.json`)) as { bin: Record<string, string> };
+      return Object.keys(bin);
+    };
+    expect(commandsOf('@typescript/native')).toContain('tsc');
+    expect(commandsOf('typescript')).not.toContain('tsc');
+  });
+
+  it('[SPEC:DEP-1] the build type-checks the sources and the tests', () => {
+    expect(pkg.scripts.typecheck).toBe('tsc -p tsconfig.json && tsc -p tsconfig.test.json');
+    expect(pkg.scripts.build).toMatch(/^pnpm typecheck && /);
+    const tests = JSON.parse(readText('tsconfig.test.json')) as { include: string[]; exclude: string[] };
+    for (const dir of ['a-no-nextcloud', 'b1-nextcloud-headless', 'b4-plain-webdav', 'fixtures', 'testkit']) {
+      expect(tests.include).toContain(`tests/${dir}/**/*.ts`);
+    }
+    // An inherited `exclude` would drop the tests again.
+    expect(tests.exclude).toEqual(['node_modules']);
   });
 
   it('[SPEC:DEP-1] the lockfile resolves a single webdriverio version', () => {
@@ -73,7 +96,8 @@ describe('[SPEC:DEP-1] held dependencies', () => {
     const offenders: string[] = [];
     for (const section of [pkg.dependencies ?? {}, pkg.devDependencies ?? {}]) {
       for (const [name, specifier] of Object.entries(section)) {
-        if (!specifier.startsWith('^')) {
+        // An alias (`npm:<name>@<range>`) is judged by its range.
+        if (!specifier.replace(/^npm:(?:@[^/]+\/)?[^@]+@/, '').startsWith('^')) {
           offenders.push(`${name}@${specifier}`);
         }
       }

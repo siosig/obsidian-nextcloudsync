@@ -1,3 +1,4 @@
+import { describe, it, expect, beforeEach, doubles } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { TFile, TFolder } from 'obsidian';
 import type { DirectoryReconciler } from '../../../src/sync/directory/DirectoryReconciler';
@@ -38,31 +39,31 @@ function makeEngine(opts?: EngineOptions) {
     if (opts?.removalThrows) throw opts.removalThrows;
   };
 
-  const stat = jest.fn(async (p: string) => {
+  const stat = doubles.fn(async (p: string) => {
     calls.push(`stat:${p}`);
     const type = disk.get(p);
     return type ? { type, size: 0, mtime: 0, ctime: 0 } : null;
   });
   // Part of the real adapter surface; the deletion path decides through `stat`.
-  const exists = jest.fn(async (p: string) => disk.has(p));
-  const trashSystem = jest.fn(async (p: string) => {
+  const exists = doubles.fn(async (p: string) => disk.has(p));
+  const trashSystem = doubles.fn(async (p: string) => {
     calls.push(`trashSystem:${p}`);
     failIfAsked();
     removeSubtree(p);
     return true;
   });
-  const trashLocal = jest.fn(async (p: string) => {
+  const trashLocal = doubles.fn(async (p: string) => {
     calls.push(`trashLocal:${p}`);
     failIfAsked();
     removeSubtree(p);
     return true;
   });
-  const rmdir = jest.fn(async (p: string, recursive: boolean) => {
+  const rmdir = doubles.fn(async (p: string, recursive: boolean) => {
     calls.push(`rmdir:${p}:${recursive}`);
     failIfAsked();
     removeSubtree(p);
   });
-  const remove = jest.fn(async (p: string) => {
+  const remove = doubles.fn(async (p: string) => {
     calls.push(`remove:${p}`);
     failIfAsked();
     removeSubtree(p);
@@ -71,17 +72,17 @@ function makeEngine(opts?: EngineOptions) {
   const removalCalls = (): string[] => calls.filter((c) => !c.startsWith('stat:'));
 
   const trashResults = [...(opts?.trashResults ?? [])];
-  const trashFile = jest.fn((_entry: unknown): Promise<unknown> => {
+  const trashFile = doubles.fn((_entry: unknown): Promise<unknown> => {
     if (opts?.trashRejects) return Promise.reject(new Error('boom'));
     return Promise.resolve(trashResults.length > 1 ? trashResults.shift() : trashResults[0]);
   });
-  const trash = jest.fn().mockResolvedValue(undefined);
-  const getAbstractFileByPath = jest.fn().mockReturnValue(opts?.resolved ?? null);
-  const getConfig = jest.fn((key: string) => (key === 'trashOption' ? opts?.trashOption : undefined));
+  const trash = doubles.fn().mockResolvedValue(undefined);
+  const getAbstractFileByPath = doubles.fn().mockReturnValue(opts?.resolved ?? null);
+  const getConfig = doubles.fn((key: string) => (key === 'trashOption' ? opts?.trashOption : undefined));
   const trackedFiles = new Set(opts?.tracked?.files ?? []);
   const trackedDirs = new Set(opts?.tracked?.dirs ?? []);
-  const deleteFile = jest.fn((p: string) => { trackedFiles.delete(p); });
-  const deleteDir = jest.fn((p: string) => { trackedDirs.delete(p); });
+  const deleteFile = doubles.fn((p: string) => { trackedFiles.delete(p); });
+  const deleteDir = doubles.fn((p: string) => { trackedDirs.delete(p); });
 
   const app = {
     vault: {
@@ -102,11 +103,11 @@ function makeEngine(opts?: EngineOptions) {
     // A trashed folder takes its contents with it, so the deletion sink enumerates the tracked subtree to forget it too.
     // A failed deletion invalidates the root ETag so the next sync rescans and retries.
     stateDB: {
-      deleteFile, deleteDir, setRemoteRootEtag: jest.fn(), setDir: jest.fn(), requestSave: jest.fn(),
+      deleteFile, deleteDir, setRemoteRootEtag: doubles.fn(), setDir: doubles.fn(), requestSave: doubles.fn(),
       getAllFiles: () => [...trackedFiles].map((path) => ({ path })),
       getAllDirs: () => [...trackedDirs].map((path) => ({ path, remoteFileId: null })),
     },
-    localAdapter: { ignore: jest.fn() },
+    localAdapter: { ignore: doubles.fn() },
   } as never);
   const summary = { downloadedCount: 0 } as { downloadedCount: number };
 

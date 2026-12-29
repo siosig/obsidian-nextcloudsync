@@ -7,6 +7,7 @@
 //   3. back on Wi-Fi, run one full sync and assert the server converged on the local change.
 // The connection type is faked through navigator.connection.type, which is exactly what
 // SyncEngine.isBlockedByWifiOnly reads in production.
+import { it, expect, beforeEach, afterEach, beforeAll, afterAll } from '../../testkit';
 import { describeLive } from '../support/env';
 import { setupWorkspace } from '../support/workspace';
 import { cleanupWorkspace, IsolatedWorkspace } from '../support/isolation';

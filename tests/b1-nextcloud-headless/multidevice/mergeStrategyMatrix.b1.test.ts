@@ -4,6 +4,7 @@
 // keeps BOTH non-overlapping edits with NO duplicated blocks (true 3-way base), and a follow-up sync leaves both sides
 // identical and unconflicted. The merge base store is wired into each device by makeDevice as in production, so this
 // exercises the real cross-device 3-way merge, the only place the empty-base duplication bug could regress.
+import { it, expect, beforeAll, afterAll } from '../../testkit';
 import { describeLive } from '../support/env';
 import { setupWorkspace } from '../support/workspace';
 import { cleanupWorkspace, IsolatedWorkspace } from '../support/isolation';

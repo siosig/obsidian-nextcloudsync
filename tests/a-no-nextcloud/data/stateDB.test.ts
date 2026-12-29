@@ -1,3 +1,4 @@
+import { describe, it, expect, doubles, type Mock } from '../../testkit';
 import { StateDB } from '../../../src/data/StateDB';
 import { DataAdapter } from 'obsidian';
 import { FileState } from '../../../src/types';
@@ -5,15 +6,15 @@ import { FileState } from '../../../src/types';
 function makeAdapter(files: Record<string, string> = {}): DataAdapter {
   const store = { ...files };
   return {
-    read: jest.fn(async (p: string) => store[p] ?? ''),
-    write: jest.fn(async (p: string, d: string) => { store[p] = d; }),
-    readBinary: jest.fn(),
-    writeBinary: jest.fn(),
-    exists: jest.fn(async (p: string) => p in store),
-    remove: jest.fn(async (p: string) => { delete store[p]; }),
-    rename: jest.fn(async (from: string, to: string) => { store[to] = store[from]; delete store[from]; }),
-    stat: jest.fn(),
-    list: jest.fn(),
+    read: doubles.fn(async (p: string) => store[p] ?? ''),
+    write: doubles.fn(async (p: string, d: string) => { store[p] = d; }),
+    readBinary: doubles.fn(),
+    writeBinary: doubles.fn(),
+    exists: doubles.fn(async (p: string) => p in store),
+    remove: doubles.fn(async (p: string) => { delete store[p]; }),
+    rename: doubles.fn(async (from: string, to: string) => { store[to] = store[from]; delete store[from]; }),
+    stat: doubles.fn(),
+    list: doubles.fn(),
   } as unknown as DataAdapter;
 }
 
@@ -89,18 +90,18 @@ describe('StateDB', () => {
     // Strict adapter: remove/rename throw ENOENT like the real filesystem when the target is missing.
     const store: Record<string, string> = {};
     const strictAdapter = {
-      read: jest.fn(async (p: string) => store[p] ?? ''),
-      write: jest.fn(async (p: string, d: string) => {
+      read: doubles.fn(async (p: string) => store[p] ?? ''),
+      write: doubles.fn(async (p: string, d: string) => {
         await Promise.resolve(); // yield so concurrent saves can interleave
         store[p] = d;
       }),
-      exists: jest.fn(async (p: string) => p in store),
-      remove: jest.fn(async (p: string) => {
+      exists: doubles.fn(async (p: string) => p in store),
+      remove: doubles.fn(async (p: string) => {
         await Promise.resolve();
         if (!(p in store)) throw new Error(`ENOENT: no such file or directory, unlink '${p}'`);
         delete store[p];
       }),
-      rename: jest.fn(async (from: string, to: string) => {
+      rename: doubles.fn(async (from: string, to: string) => {
         await Promise.resolve();
         if (!(from in store)) throw new Error(`ENOENT: no such file or directory, rename '${from}'`);
         store[to] = store[from];
@@ -135,7 +136,7 @@ describe('StateDB', () => {
     await db.load();
     db.setFile({ path: 'a.md', localHash: 'x', remoteId: 'x', idType: 'sha256', size: 10, mtime: 0, remoteFileId: null, isConflicted: false });
     await db.save();
-    const written = (adapter.write as jest.Mock).mock.calls.find(([p]) => String(p).endsWith('.tmp'))?.[1] as string;
+    const written = (adapter.write as Mock).mock.calls.find(([p]) => String(p).endsWith('.tmp'))?.[1] as string;
     expect(written).toBeDefined();
     // Compact stringify emits no newlines / multi-space indentation.
     expect(written).not.toContain('\n');
@@ -154,7 +155,7 @@ describe('StateDB', () => {
     expect(adapter.write).not.toHaveBeenCalled();
     await db.flush();
     // Exactly one coalesced save persisted the state.
-    expect((adapter.write as jest.Mock).mock.calls.filter(([p]) => String(p).endsWith('.tmp'))).toHaveLength(1);
+    expect((adapter.write as Mock).mock.calls.filter(([p]) => String(p).endsWith('.tmp'))).toHaveLength(1);
     expect(adapter.rename).toHaveBeenCalledTimes(1);
   });
 

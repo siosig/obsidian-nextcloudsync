@@ -24,7 +24,7 @@ export interface PluginCandidateList {
   remoteAvailable: boolean;
 }
 
-export interface MergeCandidatesInput {
+interface MergeCandidatesInput {
   localIds: readonly string[];
   localManifests: ReadonlyMap<string, PluginManifestInfo | null>;
   remoteIds: readonly string[] | null;
@@ -73,7 +73,7 @@ export function mergePluginCandidates(input: MergeCandidatesInput): PluginCandid
   return { candidates, remoteAvailable: input.remoteIds !== null };
 }
 
-export interface CandidateDeps {
+interface CandidateDeps {
   localAdapter: Pick<LocalAdapter, 'list' | 'read' | 'exists'>;
   client: IWebDAVClient | null;
   configDir: string;

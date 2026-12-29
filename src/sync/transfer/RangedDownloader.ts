@@ -29,7 +29,7 @@ export type FetchToStagingResult =
   | { kind: 'unsupported'; reason: CeilingSkipReason }
   | { kind: 'remote-changed' };
 
-export interface RangedDownloaderDeps {
+interface RangedDownloaderDeps {
   probe: RangeSupportProbe;
   localAdapter: Pick<LocalAdapter, 'beginStaging'>;
   logger?: Pick<FileLogger, 'log'>;

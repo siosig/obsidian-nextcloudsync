@@ -11,7 +11,7 @@ interface WriteOpts { mtime?: number; ctime?: number }
 const enc = (s: string): ArrayBuffer => new TextEncoder().encode(s).buffer as ArrayBuffer;
 const dec = (a: ArrayBuffer): string => new TextDecoder().decode(a);
 
-// The real obsidian TFolder has no public constructor, but the b1 jest mock provides one;
+// The real obsidian TFolder has no public constructor, but the b1 obsidian mock provides one;
 // `instanceof TFolder` in SyncEngine.pruneEmptyLocalDirs requires a genuine mock instance, so
 // construct via the runtime class while satisfying the compile-time (real) types with a cast.
 const TFolderCtor = TFolder as unknown as { new (path: string): TFolder };

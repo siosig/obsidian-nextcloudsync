@@ -1,3 +1,4 @@
+import { describe, it, expect, doubles } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { NetworkError, RemoteFileInfo, SyncSessionSummary } from '../../../src/types';
 
@@ -35,7 +36,7 @@ describe('[SPEC:RT-1] SyncEngine.processFileWithRetry — retry queue enqueue po
   it('a NetworkError queues the path for retry and records the error (session continues)', async () => {
     const engine = buildEngine();
     const p = engine as unknown as Privates;
-    p.processRemoteFile = jest.fn(async () => { throw new NetworkError(503, 'service unavailable'); });
+    p.processRemoteFile = doubles.fn(async () => { throw new NetworkError(503, 'service unavailable'); });
     const summary = makeSummary();
 
     await expect(p.processFileWithRetry(remote, summary)).resolves.toBeUndefined(); // never throws
@@ -47,7 +48,7 @@ describe('[SPEC:RT-1] SyncEngine.processFileWithRetry — retry queue enqueue po
   it('a non-network (local I/O) error is recorded but NOT queued for retry', async () => {
     const engine = buildEngine();
     const p = engine as unknown as Privates;
-    p.processRemoteFile = jest.fn(async () => { throw new Error('ENOENT: no such file'); });
+    p.processRemoteFile = doubles.fn(async () => { throw new Error('ENOENT: no such file'); });
     const summary = makeSummary();
 
     await expect(p.processFileWithRetry(remote, summary)).resolves.toBeUndefined();

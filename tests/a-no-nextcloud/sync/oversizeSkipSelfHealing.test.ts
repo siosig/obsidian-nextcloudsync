@@ -1,6 +1,7 @@
 // Self-healing after the limit is raised (docs/spec.md §9.4a). The same engine, synced again after the user raises
 // "Maximum file size (MB)", imports the files it skipped in both directions; the count notice disappears, or shrinks
 // to what is still over the limit.
+import { describe, it, expect, beforeEach } from '../../testkit';
 import { oversizeSkipNoticeText } from '../../../src/sync/session/OversizeSkipNotifier';
 import { LIMIT_MB, OVER, OVER_SMALL, buildOversizeWorld, notices, skipNotices } from '../support/oversizeWorld';
 

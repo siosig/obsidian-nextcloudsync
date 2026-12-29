@@ -1,5 +1,6 @@
 // [SPEC:MB-1..MB-4] True 3-way merge with a real base (the last-synced body; StateDB holds only hashes). An empty base
 // made reconcile duplicate the blocks both sides share. (docs/spec.md §6.2)
+import { describe, it, expect } from '../../testkit';
 import { MergeEngine } from '../../../src/sync/merge/MergeEngine';
 
 const occurrences = (s: string, needle: string): number => s.split(needle).length - 1;

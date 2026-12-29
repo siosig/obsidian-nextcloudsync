@@ -5,13 +5,14 @@
 // a state pairing the new local hash with the old remote id reads as "converged" to the next sync,
 // so the merge never reaches the other devices. Real strategies are driven through the real
 // ConflictResolver rather than a stubbed decision.
+import { describe, it, expect, beforeEach, afterEach, doubles, type Mock } from '../../../testkit';
 import { ConflictApplier, ConflictDeps } from '../../../../src/sync/conflict/ConflictApplier';
 import { SyncJournal } from '../../../../src/sync/session/SyncJournal';
 import { MergeBaseRecorder } from '../../../../src/sync/session/MergeBaseRecorder';
 import { TransferService } from '../../../../src/sync/transfer/TransferService';
 import { ResolutionService } from '../../../../src/sync/resolution/ResolutionService';
 import { MergeConfig } from '../../../../src/sync/ConflictResolver';
-import { FileState, RemoteFileInfo, SyncSessionSummary } from '../../../../src/types';
+import { FileLockedError, FileState, RemoteFileInfo, SyncSessionSummary } from '../../../../src/types';
 import { IWebDAVClient } from '../../../../src/network/IWebDAVClient';
 import { IUploadStrategy } from '../../../../src/sync/upload/IUploadStrategy';
 import { passThroughLocalWrite, noPluginConflictRule } from '../../support/pluginPorts';
@@ -84,6 +85,8 @@ function build(o: Opts = {}, over: Partial<ConflictDeps> = {}) {
     uploadOpts: [] as Array<{ ctime?: number } | undefined>,
     setFile: [] as FileState[],
     history: [] as string[],
+    // Detail passed with each history entry, in the same order as `history`.
+    historyDetail: [] as unknown[],
     retries: [] as string[],
     mergeBase: [] as string[],
     captured: [] as string[],
@@ -152,7 +155,9 @@ function build(o: Opts = {}, over: Partial<ConflictDeps> = {}) {
     } as unknown as ConflictDeps['stateDB'],
     baseStore: { get: () => o.mergeBase ?? '' } as unknown as ConflictDeps['baseStore'],
     journal: Object.assign(new SyncJournal({ logger }), {
-      recordHistory: (p: string, op: string) => { calls.history.push(`${op}:${p}`); },
+      recordHistory: (p: string, op: string, _m?: string, detail?: unknown) => {
+        calls.history.push(`${op}:${p}`); calls.historyDetail.push(detail);
+      },
     }) as unknown as SyncJournal,
     mergeBase: {
       record: (p: string) => { calls.mergeBase.push(p); },
@@ -375,8 +380,8 @@ describe('ConflictApplier.resolveByWrite — a failed push must not read as conv
 
 describe('ConflictApplier.resolveByWrite — one merge time for disk, upload and state [SPEC:MT-4]', () => {
   const MERGE_TIME = 1_700_000_000_000;
-  let nowSpy: jest.SpyInstance<number, []>;
-  beforeEach(() => { nowSpy = jest.spyOn(Date, 'now').mockReturnValue(MERGE_TIME); });
+  let nowSpy: Mock<number, []>;
+  beforeEach(() => { nowSpy = doubles.spyOn(Date, 'now').mockReturnValue(MERGE_TIME); });
   afterEach(() => { nowSpy.mockRestore(); });
 
   it('passes the single captured Date.now() to atomicWrite, upload and the state mtime [SPEC:MT-4]', async () => {
@@ -719,8 +724,8 @@ describe('[SPEC:CPS-6] plugin conflict rules', () => {
   });
 
   it('prefer-remote takes its mtime from localWrite and reports the write', async () => {
-    const mtimeFor = jest.fn((_p: string, _m: number | undefined) => 4242);
-    const written = jest.fn();
+    const mtimeFor = doubles.fn((_p: string, _m: number | undefined) => 4242);
+    const written = doubles.fn();
     const { applier, conn, calls, remote, s } = run(
       PLUGIN_JS, { kind: 'force', action: 'prefer-remote' }, 5000, { localWrite: { mtimeFor, written } },
     );
@@ -1032,5 +1037,120 @@ describe('[SPEC:ETG-8] conflict writes re-check the local file', () => {
     });
     await expect(applier.handleConflict(conn, 'note.md', base(), remoteInfo(), 'r', 'etag', summary())).rejects.toThrow('network down');
     expect(calls.conflicts).toBe(1);
+  });
+});
+
+describe('ConflictApplier — bookkeeping of each decision', () => {
+  const NO_MERGE: Partial<MergeConfig> = { autoMergeFileTypes: [], otherFileStrategy: 'latest-mtime' };
+  const BIG = 2 * 1024 * 1024;
+  const newer = (over: Partial<RemoteFileInfo> = {}) => remoteInfo({ path: 'a.txt', lastModified: 9000, size: 12, ...over });
+
+  it('safe-hold records the history entry and logs the reason', async () => {
+    const { applier, conn, calls } = build(
+      { config: NO_MERGE }, { pluginConflictRule: () => ({ kind: 'force', action: 'safe-hold' }) },
+    );
+    await applier.handleConflict(conn, 'a.txt', base('a.txt'), newer(), 'r', 'etag', summary());
+    expect(calls.history).toEqual(['conflicted:a.txt']);
+    expect(calls.logs).toContain('conflict: non-text under merge \u2192 safe-hold, both sides untouched \u2192 a.txt');
+  });
+
+  it('no-op logs the tie', async () => {
+    const { applier, conn, calls } = build({ config: NO_MERGE, local: { content: 'a', mtime: 2000, size: 20 } });
+    await applier.handleConflict(conn, 'a.txt', base('a.txt'), newer({ lastModified: 2000, size: 20 }), 'r', 'etag', summary());
+    expect(calls.logs).toContain('conflict: deterministic tie \u2192 no-op, both sides untouched \u2192 a.txt');
+  });
+
+  for (const rule of [null, { kind: 'force', action: 'prefer-remote' } as const]) {
+    it(`fetches the remote body once when the identity comparison already did (${rule ? 'plugin rule' : 'strategy'})`, async () => {
+      let downloads = 0;
+      const { applier, conn, calls } = build(
+        {
+          config: NO_MERGE, local: { content: 'older local', mtime: 1000, size: 11 }, remoteBody: 'other local',
+          onDownload: () => { downloads++; },
+        },
+        { pluginConflictRule: () => rule },
+      );
+      await applier.handleConflict(conn, 'a.txt', base('a.txt'), newer({ size: 11 }), 'r', 'etag', summary());
+      expect(calls.wroteBinary).toEqual(['a.txt']);
+      expect(downloads).toBe(1);
+    });
+  }
+
+  for (const [written, counted] of [['written', 1], ['identical', 1], ['skipped', 0], ['deferred', 0]] as const) {
+    it(`prefer-remote over the request ceiling goes through range blocks: ${written}`, async () => {
+      let ranged = 0;
+      let encountered = 0;
+      const { applier, conn, calls } = build({ config: NO_MERGE }, {
+        maxRequestSizeMB: () => 1,
+        onConflictEncountered: () => { encountered++; },
+        transfer: {
+          isRemoteOverSizeLimit: () => false,
+          writeRemoteRanged: async () => { ranged++; return written; },
+        } as unknown as TransferService,
+      });
+      await applier.handleConflict(conn, 'a.txt', base('a.txt'), newer({ size: BIG }), 'r', 'etag', summary());
+      expect(ranged).toBe(1);
+      expect(encountered).toBe(counted);
+      expect(calls.wroteBinary).toEqual([]);
+    });
+  }
+
+  it('drops the merge base when a merge is held for being over the request ceiling', async () => {
+    const dropped: string[] = [];
+    const { applier, conn } = build({}, {
+      maxRequestSizeMB: () => 1,
+      mergeBase: { drop: (p: string) => { dropped.push(p); } } as unknown as MergeBaseRecorder,
+    });
+    await applier.handleConflict(conn, 'note.md', base(), remoteInfo({ size: BIG }), 'r', 'etag', summary());
+    expect(dropped).toEqual(['note.md']);
+  });
+
+  it('logs an orphan marker that bypasses the re-entrancy guard', async () => {
+    const { applier, conn, calls } = build({ local: { content: '<<<<<<< LOCAL\nx\n', mtime: 1000, size: 16 } });
+    await applier.handleConflict(conn, 'note.md', base(), remoteInfo(), 'r', 'etag', summary());
+    expect(calls.logs).toContain('conflict: orphan marker detected, bypassing re-entrancy guard (self-heal) \u2192 note.md');
+  });
+
+  it('a pushed merge counts the upload, records both history entries and releases the lock', async () => {
+    const released: unknown[] = [];
+    const { applier, conn, calls } = build({}, {
+      transfer: {
+        acquireLock: async () => 'token',
+        releaseLock: async (_c: unknown, _p: string, t: unknown) => { released.push(t); },
+      } as unknown as TransferService,
+    });
+    const s = summary();
+    await applier.resolveByWrite(conn, 'note.md', 'merged\n', true, remoteInfo(), 'old-remote', 'etag', s);
+    expect(released).toEqual(['token']);
+    expect(s.uploadedCount).toBe(1);
+    expect(calls.history).toEqual(['uploaded:note.md', 'merged:note.md']);
+    expect(calls.logs).toContain('conflict: auto-merged clean, uploaded=true \u2192 note.md');
+  });
+
+  it('a failed push keeps the old id type in the state and in the history detail', async () => {
+    const { applier, conn, calls } = build({ upload: 'throw' });
+    await applier.resolveByWrite(conn, 'note.md', 'markers\n', false, remoteInfo(), 'old-remote', 'etag', summary());
+    expect(calls.setFile[0]).toMatchObject({ remoteId: 'old-remote', idType: 'etag' });
+    expect(calls.history).toEqual(['conflicted:note.md']);
+    expect(calls.historyDetail[0]).toMatchObject({ remoteId: 'old-remote', remoteIdType: 'etag' });
+    expect(calls.logs).toContain('conflict: merge upload failed (transient); queued retry \u2192 note.md');
+    expect(calls.logs).toContain('conflict: wrote conflict markers, uploaded=false \u2192 note.md');
+  });
+
+  it('a locked file queues the retry without logging an upload failure', async () => {
+    const { applier, conn, calls } = build({}, {
+      transfer: { acquireLock: async () => { throw new FileLockedError('note.md'); } } as unknown as TransferService,
+    });
+    await applier.resolveByWrite(conn, 'note.md', 'merged\n', true, remoteInfo(), 'old-remote', 'etag', summary());
+    expect(calls.retries).toEqual(['note.md']);
+    expect(calls.logs.filter((l) => l.startsWith('conflict: merge upload failed'))).toEqual([]);
+  });
+
+  it('a merged body the server cannot receive in parts is recorded as a ceiling skip', async () => {
+    const { applier, conn } = build();
+    const s = summary();
+    const uploadStrategy = { upload: async () => 'ceiling-unsupported' } as unknown as IUploadStrategy;
+    await applier.resolveByWrite({ ...conn, uploadStrategy }, 'note.md', 'merged\n', true, remoteInfo(), 'old-remote', 'etag', s);
+    expect([...s.ceilingSkippedPaths]).toEqual(['note.md']);
   });
 });

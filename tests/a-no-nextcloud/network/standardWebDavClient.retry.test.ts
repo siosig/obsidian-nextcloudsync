@@ -1,8 +1,9 @@
 import { requestUrl } from 'obsidian';
+import { describe, it, expect, beforeEach, afterEach, doubles, type Mock } from '../../testkit';
 import { StandardWebDAVClient } from '../../../src/network/StandardWebDAVClient';
 import { DEFAULT_SETTINGS, DavSyncSettings } from '../../../src/types';
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 const settings: DavSyncSettings = {
   ...DEFAULT_SETTINGS,
@@ -21,12 +22,12 @@ const client = () => new StandardWebDAVClient(settings, () => 'pw', 'Vault');
 // succeeded server-side. Same clause as nextcloudClient.retry.test.ts: one clause, two client implementations.
 describe('StandardWebDAVClient — read-only retry on transient req() rejection (feature 067)', () => {
   beforeEach(() => {
-    jest.useFakeTimers();
+    doubles.useFakeTimers();
     mockRequestUrl.mockReset();
   });
 
   afterEach(() => {
-    jest.useRealTimers();
+    doubles.useRealTimers();
   });
 
   it('statFile (PROPFIND) retries once after a transient rejection and returns success', async () => {
@@ -40,7 +41,7 @@ describe('StandardWebDAVClient — read-only retry on transient req() rejection 
     const promise = client().statFile('Notes/a.md');
     promise.catch(() => undefined);
 
-    await jest.advanceTimersByTimeAsync(1000); // first backoff delay elapses -> retry fires
+    await doubles.advanceTimersByTimeAsync(1000); // first backoff delay elapses -> retry fires
 
     await expect(promise).resolves.toBeNull();
     expect(mockRequestUrl).toHaveBeenCalledTimes(2);
@@ -52,8 +53,8 @@ describe('StandardWebDAVClient — read-only retry on transient req() rejection 
     const promise = client().connect();
     promise.catch(() => undefined);
 
-    await jest.advanceTimersByTimeAsync(1000); // 1st backoff -> retry #1
-    await jest.advanceTimersByTimeAsync(2000); // 2nd backoff -> retry #2
+    await doubles.advanceTimersByTimeAsync(1000); // 1st backoff -> retry #1
+    await doubles.advanceTimersByTimeAsync(2000); // 2nd backoff -> retry #2
 
     await expect(promise).rejects.toThrow('timeout');
     expect(mockRequestUrl).toHaveBeenCalledTimes(3); // initial + 2 retries
@@ -70,7 +71,7 @@ describe('StandardWebDAVClient — read-only retry on transient req() rejection 
     const promise = client().downloadFile('Notes/a.md');
     promise.catch(() => undefined);
 
-    await jest.advanceTimersByTimeAsync(1000);
+    await doubles.advanceTimersByTimeAsync(1000);
 
     await expect(promise).resolves.toBeInstanceOf(ArrayBuffer);
     expect(mockRequestUrl).toHaveBeenCalledTimes(2);

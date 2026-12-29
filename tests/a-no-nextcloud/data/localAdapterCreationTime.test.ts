@@ -1,5 +1,6 @@
 // Creation-time handling in LocalAdapter (docs/spec.md §9.7): trusted stat, ctime in write options only for a
 // 'settable' platform, the Windows tunneling correction, and setCreationTime.
+import { describe, it, expect, doubles, type Mock } from '../../testkit';
 import { LocalAdapter } from '../../../src/data/LocalAdapter';
 import type { CreationTimeSupport } from '../../../src/data/creationTimeProbe';
 import { DataAdapter, FileView, TFile, Vault, Workspace } from 'obsidian';
@@ -19,18 +20,18 @@ function makeFake(): Fake {
   const files = new Map<string, string | ArrayBuffer>();
   const state = { ctime: CTIME as number | undefined, mtime: MTIME, folder: false };
   const adapter = {
-    mkdir: jest.fn(async () => undefined),
-    write: jest.fn(async (p: string, d: string) => { files.set(p, d); }),
-    writeBinary: jest.fn(async (p: string, d: ArrayBuffer) => { files.set(p, d); }),
-    append: jest.fn(async () => undefined),
-    exists: jest.fn(async (p: string) => files.has(p)),
-    list: jest.fn(async () => rootListing(files.keys())),
-    remove: jest.fn(async (p: string) => { files.delete(p); }),
-    rename: jest.fn(async (from: string, to: string) => {
+    mkdir: doubles.fn(async () => undefined),
+    write: doubles.fn(async (p: string, d: string) => { files.set(p, d); }),
+    writeBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { files.set(p, d); }),
+    append: doubles.fn(async () => undefined),
+    exists: doubles.fn(async (p: string) => files.has(p)),
+    list: doubles.fn(async () => rootListing(files.keys())),
+    remove: doubles.fn(async (p: string) => { files.delete(p); }),
+    rename: doubles.fn(async (from: string, to: string) => {
       files.set(to, files.get(from)!);
       files.delete(from);
     }),
-    stat: jest.fn(async (p: string) => {
+    stat: doubles.fn(async (p: string) => {
       const v = files.get(p);
       if (v === undefined) return state.folder ? { type: 'folder', size: 0, mtime: state.mtime, ctime: state.ctime } : null;
       const size = typeof v === 'string' ? v.length : v.byteLength;
@@ -45,7 +46,7 @@ function makeFake(): Fake {
 const src = (s: CreationTimeSupport) => async () => s;
 
 function optionsOf(fn: unknown, callIndex = 0): unknown {
-  return (fn as jest.Mock).mock.calls[callIndex][2];
+  return (fn as Mock).mock.calls[callIndex][2];
 }
 
 describe('[SPEC:CT-10] LocalAdapter.stat exposes ctime only when trusted and valid', () => {
@@ -100,7 +101,7 @@ describe('[SPEC:CT-10] LocalAdapter.stat exposes ctime only when trusted and val
   it('calls the source exactly once across stat and atomicWrite calls (memoized)', async () => {
     const { adapter, files } = makeFake();
     files.set('a.md', 'x');
-    const source = jest.fn(async (): Promise<CreationTimeSupport> => 'settable');
+    const source = doubles.fn(async (): Promise<CreationTimeSupport> => 'settable');
     const local = new LocalAdapter(adapter, undefined, undefined, source);
     await local.stat('a.md');
     await local.stat('a.md');
@@ -112,7 +113,7 @@ describe('[SPEC:CT-10] LocalAdapter.stat exposes ctime only when trusted and val
 
   it('memoizes a rejected source as untrusted without calling it again', async () => {
     const { adapter } = makeFake();
-    const source = jest.fn(async (): Promise<CreationTimeSupport> => { throw new Error('boom'); });
+    const source = doubles.fn(async (): Promise<CreationTimeSupport> => { throw new Error('boom'); });
     const local = new LocalAdapter(adapter, undefined, undefined, source);
     await local.creationTimeSupport();
     await local.creationTimeSupport();
@@ -160,9 +161,9 @@ describe('[SPEC:CT-2] atomicWrite* pass ctime only on a settable platform', () =
     await local.atomicWrite('a.md', 'x', MTIME);
     expect(optionsOf(adapter.write, 0)).toEqual({ mtime: MTIME });
     await local.atomicWrite('b.md', 'x');
-    expect((adapter.write as jest.Mock).mock.calls[1]).toHaveLength(2);
+    expect((adapter.write as Mock).mock.calls[1]).toHaveLength(2);
     await local.atomicWrite('c.md', 'x', 0);
-    expect((adapter.write as jest.Mock).mock.calls[2]).toHaveLength(2);
+    expect((adapter.write as Mock).mock.calls[2]).toHaveLength(2);
   });
 
   it('does not pass an invalid ctime (86400000)', async () => {
@@ -171,7 +172,7 @@ describe('[SPEC:CT-2] atomicWrite* pass ctime only on a settable platform', () =
     await local.atomicWrite('a.md', 'x', MTIME, 86_400_000);
     await local.atomicWriteBinary('a.bin', new ArrayBuffer(3), undefined, 86_400_000);
     expect(optionsOf(adapter.write)).toEqual({ mtime: MTIME });
-    expect((adapter.writeBinary as jest.Mock).mock.calls[0]).toHaveLength(2);
+    expect((adapter.writeBinary as Mock).mock.calls[0]).toHaveLength(2);
     expect(adapter.append).not.toHaveBeenCalled();
   });
 
@@ -185,8 +186,8 @@ describe('[SPEC:CT-2] atomicWrite* pass ctime only on a settable platform', () =
       const workspace = {
         iterateAllLeaves: (cb: (leaf: { view: FileView }) => void) => [{ view }].forEach(cb),
       } as unknown as Workspace;
-      const modify = jest.fn(async () => undefined);
-      const modifyBinary = jest.fn(async () => undefined);
+      const modify = doubles.fn(async () => undefined);
+      const modifyBinary = doubles.fn(async () => undefined);
       const vault = { getFileByPath: () => file, getFiles: () => [file], modify, modifyBinary } as unknown as Vault;
       return { ...fake, modify, modifyBinary, local: new LocalAdapter(fake.adapter, vault, workspace, src(support)) };
     }
@@ -244,8 +245,8 @@ describe('[SPEC:CT-2] tunneling correction after a settable write', () => {
   it('resolves even when the correcting append throws', async () => {
     const { adapter, state } = makeFake();
     state.ctime = CTIME + 5000;
-    (adapter.append as jest.Mock).mockRejectedValue(new Error('append failed'));
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    (adapter.append as Mock).mockRejectedValue(new Error('append failed'));
+    const warn = doubles.spyOn(console, 'warn').mockImplementation(() => undefined);
     const local = new LocalAdapter(adapter, undefined, undefined, src('settable'));
     await expect(local.atomicWrite('a.md', 'x', MTIME, CTIME)).resolves.toBeUndefined();
     await expect(local.atomicWriteBinary('a.bin', new ArrayBuffer(2), MTIME, CTIME)).resolves.toBeUndefined();
@@ -259,7 +260,7 @@ describe('[SPEC:CT-9] LocalAdapter.setCreationTime', () => {
     const { adapter, files, state } = makeFake();
     files.set('Notes/a.md', 'body');
     state.ctime = CTIME - 10_000;
-    (adapter.append as jest.Mock).mockImplementation(async () => { state.ctime = CTIME + 500; });
+    (adapter.append as Mock).mockImplementation(async () => { state.ctime = CTIME + 500; });
     const local = new LocalAdapter(adapter, undefined, undefined, src('settable'));
     await expect(local.setCreationTime('Notes/a.md', CTIME)).resolves.toBe('applied');
     expect(adapter.append).toHaveBeenCalledTimes(1);
@@ -272,7 +273,7 @@ describe('[SPEC:CT-9] LocalAdapter.setCreationTime', () => {
     files.set('Notes/a.md', 'body');
     const local = new LocalAdapter(adapter, undefined, undefined, src('settable'));
     await local.setCreationTime('Notes//a.md', CTIME);
-    expect((adapter.append as jest.Mock).mock.calls[0][0]).toBe('Notes/a.md');
+    expect((adapter.append as Mock).mock.calls[0][0]).toBe('Notes/a.md');
   });
 
   it('reports ineffective when the re-stat ctime is 1000 ms or more away', async () => {
@@ -293,7 +294,7 @@ describe('[SPEC:CT-9] LocalAdapter.setCreationTime', () => {
   it('rejects when append throws', async () => {
     const { adapter, files } = makeFake();
     files.set('a.md', 'body');
-    (adapter.append as jest.Mock).mockRejectedValue(new Error('io error'));
+    (adapter.append as Mock).mockRejectedValue(new Error('io error'));
     const local = new LocalAdapter(adapter, undefined, undefined, src('settable'));
     await expect(local.setCreationTime('a.md', CTIME)).rejects.toThrow('io error');
   });

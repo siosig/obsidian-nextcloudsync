@@ -2,12 +2,13 @@
 // assembling MOVE, the PROPPATCH completion after a chunked upload, and setCreationTime.
 import { DOMParser } from '@xmldom/xmldom';
 import { requestUrl } from 'obsidian';
+import { describe, it, expect, beforeEach, doubles, type Mock } from '../../testkit';
 import { NO_CACHE_HEADERS } from '../../../src/network/noCacheHeaders';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { DEFAULT_SETTINGS, DavSyncSettings, NetworkError } from '../../../src/types';
 import { spec } from '../support/specRef';
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 // Parsing a listing needs a DOMParser, which the a-layer node environment lacks.
 (globalThis as unknown as { DOMParser: unknown }).DOMParser = DOMParser;
@@ -263,14 +264,14 @@ describe(`NextcloudClient.uploadChunked MOVE headers and PROPPATCH completion ${
 
   it(`${spec('CT-5')} a throwing PROPPATCH does not fail the upload`, async () => {
     arrange({}, () => Promise.reject(new Error('network down')));
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = doubles.spyOn(console, 'warn').mockImplementation(() => undefined);
     await expect(upload({ mtime: MTIME_MS, ctime: CTIME_MS })).resolves.toBeUndefined();
     warn.mockRestore();
   });
 
   it(`${spec('CT-5')} a non-207 PROPPATCH does not fail the upload`, async () => {
     arrange({}, () => res(403));
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const warn = doubles.spyOn(console, 'warn').mockImplementation(() => undefined);
     await expect(upload({ mtime: MTIME_MS, ctime: CTIME_MS })).resolves.toBeUndefined();
     warn.mockRestore();
   });

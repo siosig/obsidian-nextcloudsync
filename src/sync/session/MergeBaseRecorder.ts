@@ -3,7 +3,7 @@ import { MergeBaseStore } from '../../data/MergeBaseStore';
 import { exceedsRequestCeiling } from '../../util/limits';
 import { isAutoMergeFileType, isMarkdown } from '../../util/mergeableExtensions';
 
-export interface MergeBaseRecorderDeps {
+interface MergeBaseRecorderDeps {
   // Absent when no base store is injected: every method then no-ops.
   baseStore?: Pick<MergeBaseStore, 'set' | 'delete' | 'requestSave'>;
   // The configured Auto Merge File types, read at call time (settings can change).

@@ -1,4 +1,5 @@
 import type { Command, EventRef, TFile as ObsidianTFile } from 'obsidian';
+import { describe, it, expect } from '../../testkit';
 import { FileEntryPointHost, registerFileEntryPoints } from '../../../src/ui/fileEntryPoints';
 import { TFile, TFolder } from '../support/obsidian';
 

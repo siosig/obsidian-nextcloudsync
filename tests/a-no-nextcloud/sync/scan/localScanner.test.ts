@@ -2,6 +2,7 @@
 // and CSF-12 are claimed by the SyncEngine-level suites, which also prove the wiring). Vault.getFiles() omits EVERY dot-prefixed path
 // while adapter.list() includes them, so the scanner walks both; "simplifying" it onto the Vault index
 // alone would silently stop syncing every dotfile. These tests exist so that regression cannot pass unnoticed.
+import { describe, it, expect, doubles } from '../../../testkit';
 import { LocalScanner, LocalScanDeps } from '../../../../src/sync/scan/LocalScanner';
 
 type Dir = { files: string[]; folders: string[] };
@@ -129,7 +130,7 @@ describe('LocalScanner.collectLocalStats', () => {
   });
 
   it('does NOT inject config paths — that is the caller\'s job on this route', async () => {
-    const enumerateIncludedConfigPaths = jest.fn(async () => ['.obsidian/bookmarks.json']);
+    const enumerateIncludedConfigPaths = doubles.fn(async () => ['.obsidian/bookmarks.json']);
     const out = new Map<string, { size: number; mtime: number }>();
     await build(FS, { enumerateIncludedConfigPaths }).scanner.collectLocalStats(out);
     expect(enumerateIncludedConfigPaths).not.toHaveBeenCalled();
@@ -194,7 +195,7 @@ function buildDot(fs: FakeFs, over: Partial<LocalScanDeps> = {}, failing: Record
 
 function captureLogger() {
   const logs: string[] = [];
-  return { logs, logger: { log: jest.fn(async (m: string) => { logs.push(m); }) } };
+  return { logs, logger: { log: doubles.fn(async (m: string) => { logs.push(m); }) } };
 }
 
 // Dot folders at several depths: .archive (nested, with a dot folder inside a dot folder), .tooling (a clean
@@ -262,7 +263,7 @@ describe('LocalScanner dirsOut', () => {
 
   it('[SPEC:LDE-12] scanLocalFiles(dirsOut) hands the same set to the config-folder enumeration', async () => {
     const dirsOut = new Set<string>();
-    const enumerateIncludedConfigPaths = jest.fn(async (out?: Set<string>) => {
+    const enumerateIncludedConfigPaths = doubles.fn(async (out?: Set<string>) => {
       out?.add('.obsidian/themes/Minimal');
       return [] as string[];
     });

@@ -37,7 +37,7 @@ export const CORE_PLUGIN_CONFIG_FILES: readonly string[] = [
   'workspaces.json',
 ];
 
-export interface ConfigSyncCategoryDescriptor {
+interface ConfigSyncCategoryDescriptor {
   key: keyof ConfigSyncCategories;
   label: string;
   description: string;
@@ -65,7 +65,7 @@ export const CONFIG_SYNC_CATEGORIES: readonly ConfigSyncCategoryDescriptor[] = [
   },
 ];
 
-export interface ConfigSyncResolverOptions {
+interface ConfigSyncResolverOptions {
   // Vault#configDir, e.g. `.obsidian` (user-relocatable).
   configDir: string;
   // Read on every call, so toggles take effect without a rebuild.

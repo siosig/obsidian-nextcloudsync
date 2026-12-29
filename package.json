@@ -7,15 +7,15 @@
   "scripts": {
     "prepare": "git config core.hooksPath .githooks || true",
     "dev": "node esbuild.config.mjs",
-    "build": "tsc --noEmit --skipLibCheck && node esbuild.config.mjs production",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "build": "pnpm typecheck && node esbuild.config.mjs production",
     "lint": "eslint src",
     "secretlint": "secretlint \"**/*\"",
-    "test": "jest --passWithNoTests",
-    "test:watch": "jest --watch",
-    "test:b1": "jest --config jest.b1.config.js",
+    "test": "node tests/testkit/run.mts a",
+    "test:b1": "node tests/testkit/run.mts b1",
     "test:b2": "wdio run wdio.conf.mts",
     "test:b3": "wdio run wdio.android.conf.mts",
-    "test:b4": "jest --config jest.b4.config.js --runInBand"
+    "test:b4": "node tests/testkit/run.mts b4"
   },
   "keywords": [
     "obsidian",
@@ -27,8 +27,8 @@
   "license": "MIT",
   "devDependencies": {
     "@eslint-community/eslint-plugin-eslint-comments": "^4.8.1",
-    "@types/jest": "^30.0.0",
     "@types/node": "^26.6.12",
+    "@typescript/native": "npm:typescript@^7.1.2",
     "@wdio/appium-service": "^10.2.0",
     "@wdio/cli": "^10.2.0",
     "@wdio/local-runner": "^10.2.0",
@@ -39,11 +39,9 @@
     "esbuild": "^0.28.2",
     "eslint": "^10.17.0",
     "eslint-plugin-obsidianmd": "^0.6.0",
-    "jest": "^30.5.2",
     "obsidian": "^1.16.0",
     "secretlint": "^15.4.0",
-    "ts-jest": "^29.4.16",
-    "typescript": "^6.0.3",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
     "typescript-eslint": "^8.77.0",
     "wdio-obsidian-reporter": "^3.5.0",
     "wdio-obsidian-service": "^3.5.0",

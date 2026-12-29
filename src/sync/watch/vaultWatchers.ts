@@ -3,7 +3,7 @@ import { isSyncTmpPath } from '../../data/LocalAdapter';
 import { isExternalPath } from '../../util/externalPath';
 import type { SyncEngine } from '../SyncEngine';
 
-export type WatchEngine = Pick<SyncEngine,
+type WatchEngine = Pick<SyncEngine,
   'syncSingleFile' | 'deleteSingleFile' | 'renameSingleFile'
   | 'createSingleFolder' | 'deleteSingleFolder' | 'renameSingleFolder'>;
 

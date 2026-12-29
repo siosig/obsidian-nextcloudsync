@@ -12,6 +12,7 @@
 // `pnpm test` and in CI without any live dependency.
 import { readdirSync, readFileSync, statSync } from 'fs';
 import { join, resolve } from 'path';
+import { describe, it, expect } from '../../testkit';
 import { CLAUSES } from './clauses';
 
 const TESTS_ROOT = resolve(__dirname, '..', '..'); // repo/tests
@@ -115,7 +116,7 @@ describe('[SPEC:FR-002] spec coverage map (clauses <-> tests)', () => {
   it('[SPEC:FR-003] known spec-vs-implementation deviations are surfaced as waivers, not silent', () => {
     // F1 (sync-collection 415) and F3 (owner-based lock) must remain visible.
     const waivedIds = new Set(waived.map((c) => c.id));
-    // CF-12 is not waived (F4 resolved; verified at layer a by diff3Strategy.test.ts). F1/F3 server quirks
+    // CF-12 is not waived (verified at layer a by mergeEngineDiff3.test.ts). F1/F3 server quirks
     // remain visible.
     expect(waivedIds.has('TK-1')).toBe(true); // F1
     expect(waived.length).toBeGreaterThan(0);

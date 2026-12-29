@@ -1,4 +1,5 @@
 // Layer A — CRUD and boundaries: UP-1..5, DL-1..2, DEL-1..2, MV-1..2. Live server; skips when env absent.
+import { it, expect, beforeAll, afterAll } from '../../testkit';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { ConflictError } from '../../../src/types';
 import { isSafeVaultRelativePath } from '../../../src/network/remotePath';

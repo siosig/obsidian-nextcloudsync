@@ -1,4 +1,5 @@
 // docs/spec.md §15.2: every sync reads the app password before connecting, even with a cached client.
+import { describe, it, expect, beforeEach, doubles } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { DEFAULT_SETTINGS } from '../../../src/types';
 import type { SyncSessionSummary } from '../../../src/types';
@@ -17,9 +18,8 @@ type EngineInternals = { ensureClient(): Promise<unknown>; client: unknown };
 const PASSWORD_ERROR = 'App password not found in credentials';
 
 // Every method rejects: a stub client is never expected to serve a request. Only 'then' (so that awaiting it works) and
-// LABEL are answered. A stub client must never reach a jest matcher: pretty-format probes unknown properties such as
-// hasAttribute() and would call into the stub, whose unhandled rejection kills the jest worker. Tests compare clients
-// through idOf() instead.
+// LABEL are answered. A stub client must never reach a matcher: comparing or formatting a value reads
+// unknown properties, which the stub answers with a rejecting method. Tests compare clients through idOf() instead.
 const LABEL = Symbol('label');
 const stubClient = (label: string): object => new Proxy({}, {
   get: (_t, prop) => (prop === 'then' ? undefined : prop === LABEL ? label : async () => { throw new Error('stub client'); }),
@@ -38,34 +38,34 @@ describe('SyncEngine — the app password is read for every sync', () => {
   // while the connection is being made. It receives the zero-based index of the createClient call.
   function makeEngine(features: object[], onConnect?: (index: number) => void) {
     let connections = 0;
-    const createClient = jest.fn(async (): Promise<Connection> => {
+    const createClient = doubles.fn(async (): Promise<Connection> => {
       const index = connections;
       const own = features[Math.min(index, features.length - 1)];
       onConnect?.(index);
       connections++;
       return { client: stubClient(`connection ${index}`), features: { isNextcloud: true, hasFilesLocking: false, ...own } };
     });
-    const onFeatures = jest.fn();
+    const onFeatures = doubles.fn();
     const opts = {
       app: {},
       settings: { ...DEFAULT_SETTINGS, syncOnWifiOnly: false },
       localAdapter: {},
       stateDB: {
-        setLastSyncTime: jest.fn(),
-        save: jest.fn(async () => undefined),
-        countConflicted: jest.fn(() => 0),
-        getSyncToken: jest.fn(() => null),
-        getAllFiles: jest.fn(() => []),
+        setLastSyncTime: doubles.fn(),
+        save: doubles.fn(async () => undefined),
+        countConflicted: doubles.fn(() => 0),
+        getSyncToken: doubles.fn(() => null),
+        getAllFiles: doubles.fn(() => []),
         // Called right after the connection (invalidateRootEtagOnScopeChange).
-        getSyncScopeFingerprint: jest.fn(() => null),
-        setSyncScopeFingerprint: jest.fn(),
-        setRemoteRootEtag: jest.fn(),
+        getSyncScopeFingerprint: doubles.fn(() => null),
+        setSyncScopeFingerprint: doubles.fn(),
+        setRemoteRootEtag: doubles.fn(),
       },
-      statusBar: { setStatus: jest.fn(), setSyncComplete: jest.fn() },
+      statusBar: { setStatus: doubles.fn(), setSyncComplete: doubles.fn() },
       webdavFactory: { createClient },
       readAppPassword: () => { if (readerError) throw readerError; return pw; },
       onFeatures,
-      logger: { log: jest.fn(async () => undefined) },
+      logger: { log: doubles.fn(async () => undefined) },
       pluginDir: '', configDir: '.obsidian',
     };
     // Cast: SyncEngineOptions is the contract under test, and this assembly deliberately supplies only what a sync reads.

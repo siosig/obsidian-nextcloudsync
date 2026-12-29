@@ -1,14 +1,14 @@
 // Core plugin requirements (pure logic). A FAIL means the implementation deviates from the spec.
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
+import { describe, it, expect } from '../../testkit';
 import { DEFAULT_SETTINGS } from '../../../src/types';
 import { ConflictResolver, MergeConfig } from '../../../src/sync/ConflictResolver';
 import { MergeEngine } from '../../../src/sync/merge/MergeEngine';
 import type { App } from 'obsidian';
-import type { LocalAdapter } from '../../../src/data/LocalAdapter';
 
 function resolver(overrides: Partial<MergeConfig>): ConflictResolver {
-  return new ConflictResolver({} as App, {} as unknown as LocalAdapter, {
+  return new ConflictResolver({} as App, {
     autoMergeFileTypes: DEFAULT_SETTINGS.autoMergeFileTypes,
     autoMergeFileStrategy: DEFAULT_SETTINGS.autoMergeFileStrategy,
     otherFileStrategy: DEFAULT_SETTINGS.otherFileStrategy,

@@ -5,6 +5,7 @@
 // Both gaps this closes are silent until the NEXT sync reads them wrong, which is what makes them
 // worth stating as a rule rather than tracing through the apply loop: a skipped file the transfer
 // never recorded reads as a conflict, and a tracked file the remote no longer has gets re-created.
+import { describe, it, expect } from '../../../testkit';
 import { leftoverFileState, planDirConvergence, planStateConvergence } from '../../../../src/sync/mirror/convergence';
 import { RemoteDirInfo, RemoteFileInfo } from '../../../../src/types';
 

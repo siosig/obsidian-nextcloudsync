@@ -6,6 +6,7 @@
 // sync converges with no churn (self-healing).
 // D = desktop (defaults). M = iPhone: periodic sync and watch-on-change OFF (trigger settings only; the test drives
 // every sync manually).
+import { it, expect, beforeAll, afterAll } from '../../testkit';
 import { describeLive } from '../support/env';
 import { setupWorkspace } from '../support/workspace';
 import { cleanupWorkspace, IsolatedWorkspace } from '../support/isolation';

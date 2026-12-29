@@ -3,7 +3,8 @@
 // guard drops only the external entries, and the sync history stays. Runs the real engine, stores and crash guard;
 // only the server and the disk are doubles, and both answer for external paths, so a missing guard shows up as a call.
 import type { DataAdapter } from 'obsidian';
-// The mock classes take a path argument, which the real typings do not; jest maps 'obsidian' to the same module.
+// The mock classes take a path argument, which the real typings do not; the test setup maps 'obsidian' to the same module.
+import { describe, it, expect, beforeEach, doubles, type Mock } from '../../testkit';
 import { Notice, TFile, TFolder } from '../support/obsidian';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { CrashGuard } from '../../../src/sync/session/CrashGuard';
@@ -58,32 +59,32 @@ async function build(serverCopy: boolean) {
   const listRoot = async () => ({ files: [...local.keys()], folders: [] as string[] });
 
   const adapter = {
-    stat: jest.fn(async (p: string) => statOf(p)),
-    list: jest.fn(listRoot),
-    exists: jest.fn(async (p: string) => diskOf(p).has(p)),
-    mkdir: jest.fn(async (_p: string) => undefined),
-    read: jest.fn(async (p: string) => textOf(p)),
-    readBinary: jest.fn(async (p: string) => toBuf(textOf(p))),
-    write: jest.fn(put),
-    writeBinary: jest.fn(putBinary),
-    remove: jest.fn(drop),
-    rmdir: jest.fn(drop),
-    trashSystem: jest.fn(async (p: string) => { await drop(p); return true; }),
-    trashLocal: jest.fn(drop),
+    stat: doubles.fn(async (p: string) => statOf(p)),
+    list: doubles.fn(listRoot),
+    exists: doubles.fn(async (p: string) => diskOf(p).has(p)),
+    mkdir: doubles.fn(async (_p: string) => undefined),
+    read: doubles.fn(async (p: string) => textOf(p)),
+    readBinary: doubles.fn(async (p: string) => toBuf(textOf(p))),
+    write: doubles.fn(put),
+    writeBinary: doubles.fn(putBinary),
+    remove: doubles.fn(drop),
+    rmdir: doubles.fn(drop),
+    trashSystem: doubles.fn(async (p: string) => { await drop(p); return true; }),
+    trashLocal: doubles.fn(drop),
   };
   const localAdapter = {
-    listVaultFiles: jest.fn(() => [...local].map(([path, body]) =>
+    listVaultFiles: doubles.fn(() => [...local].map(([path, body]) =>
       ({ path, size: enc.encode(body).length, mtime: MTIME }))),
-    list: jest.fn(listRoot),
-    stat: jest.fn(async (p: string) => statOf(p)),
-    exists: jest.fn(async (p: string) => diskOf(p).has(p)),
-    read: jest.fn(async (p: string) => textOf(p)),
-    readBinary: jest.fn(async (p: string) => toBuf(textOf(p))),
-    atomicWrite: jest.fn(put),
-    atomicWriteBinary: jest.fn(putBinary),
-    writeBinary: jest.fn(putBinary),
-    remove: jest.fn(drop),
-    ignore: jest.fn(),
+    list: doubles.fn(listRoot),
+    stat: doubles.fn(async (p: string) => statOf(p)),
+    exists: doubles.fn(async (p: string) => diskOf(p).has(p)),
+    read: doubles.fn(async (p: string) => textOf(p)),
+    readBinary: doubles.fn(async (p: string) => toBuf(textOf(p))),
+    atomicWrite: doubles.fn(put),
+    atomicWriteBinary: doubles.fn(putBinary),
+    writeBinary: doubles.fn(putBinary),
+    remove: doubles.fn(drop),
+    ignore: doubles.fn(),
   };
 
   const remoteInfo = async (path: string, content: string): Promise<RemoteFileInfo> => ({
@@ -91,29 +92,29 @@ async function build(serverCopy: boolean) {
     size: enc.encode(content).length, lastModified: MTIME,
   });
   const client = {
-    getRootEtag: jest.fn(async () => ROOT),
-    getFiles: jest.fn(async (_path?: string): Promise<RemoteFileInfo[]> =>
+    getRootEtag: doubles.fn(async () => ROOT),
+    getFiles: doubles.fn(async (_path?: string): Promise<RemoteFileInfo[]> =>
       Promise.all([...remote].map(([path, content]) => remoteInfo(path, content)))),
-    getSyncToken: jest.fn(async (): Promise<string | null> => null),
-    getChanges: jest.fn(async (_token?: string): Promise<SyncChanges> =>
+    getSyncToken: doubles.fn(async (): Promise<string | null> => null),
+    getChanges: doubles.fn(async (_token?: string): Promise<SyncChanges> =>
       ({ modified: [], deleted: [], newSyncToken: 'tok-next' })),
-    getDirectories: jest.fn(async (_path?: string): Promise<RemoteDirInfo[]> =>
+    getDirectories: doubles.fn(async (_path?: string): Promise<RemoteDirInfo[]> =>
       [...remoteDirs].map((path) => ({ path, fileId: `did-${path}`, etag: null, lastModified: MTIME }))),
-    remoteExists: jest.fn(async (p: string) => remote.has(p) || remoteDirs.has(p)),
-    statFile: jest.fn(async (p: string): Promise<RemoteFileInfo | null> => {
+    remoteExists: doubles.fn(async (p: string) => remote.has(p) || remoteDirs.has(p)),
+    statFile: doubles.fn(async (p: string): Promise<RemoteFileInfo | null> => {
       const content = remote.get(p);
       return content === undefined ? null : remoteInfo(p, content);
     }),
-    downloadFile: jest.fn(async (p: string) => toBuf(remote.get(p) ?? '')),
-    uploadFile: jest.fn(async (p: string, data?: unknown) => {
+    downloadFile: doubles.fn(async (p: string) => toBuf(remote.get(p) ?? '')),
+    uploadFile: doubles.fn(async (p: string, data?: unknown) => {
       remote.set(p, data instanceof ArrayBuffer ? dec.decode(data) : local.get(p) ?? '');
     }),
-    deleteFile: jest.fn(async (p: string): Promise<void> => { remote.delete(p); }),
-    moveFile: jest.fn(async (_from?: string, _to?: string) => undefined),
-    createDirectory: jest.fn(async (p: string): Promise<void> => { remoteDirs.add(p); }),
-    deleteCollection: jest.fn(async (p: string): Promise<void> => { remoteDirs.delete(p); }),
-    isRemoteDirEmpty: jest.fn(async (_p: string) => false),
-    recalcChecksum: jest.fn(async (_p?: string): Promise<string | null> => null),
+    deleteFile: doubles.fn(async (p: string): Promise<void> => { remote.delete(p); }),
+    moveFile: doubles.fn(async (_from?: string, _to?: string) => undefined),
+    createDirectory: doubles.fn(async (p: string): Promise<void> => { remoteDirs.add(p); }),
+    deleteCollection: doubles.fn(async (p: string): Promise<void> => { remoteDirs.delete(p); }),
+    isRemoteDirEmpty: doubles.fn(async (_p: string) => false),
+    recalcChecksum: doubles.fn(async (_p?: string): Promise<string | null> => null),
   };
 
   const db = new StateDB(makeStateAdapter(), PLUGIN_DIR, 'dev-1');
@@ -121,7 +122,7 @@ async function build(serverCopy: boolean) {
   const baseStore = new MergeBaseStore(makeStateAdapter(), PLUGIN_DIR, 'dev-1');
   const cleanSideStore = new CleanSideStore(makeStateAdapter(), PLUGIN_DIR, 'dev-1');
   const historyStore = new SyncHistoryStore(makeStateAdapter(), PLUGIN_DIR);
-  const trashFile = jest.fn(async (entry: { path: string }) => { await drop(entry.path); });
+  const trashFile = doubles.fn(async (entry: { path: string }) => { await drop(entry.path); });
 
   const app = {
     vault: {
@@ -139,8 +140,8 @@ async function build(serverCopy: boolean) {
   const settings: DavSyncSettings = { ...DEFAULT_SETTINGS, syncOnWifiOnly: false };
   const engine = new SyncEngine({
     app, settings, localAdapter, stateDB: db, baseStore, cleanSideStore, historyStore,
-    statusBar: { setStatus: jest.fn(), setSyncComplete: jest.fn(), setProgress: jest.fn() },
-    webdavFactory: { createClient: jest.fn(async () => ({ client, features: { isNextcloud: true } })) },
+    statusBar: { setStatus: doubles.fn(), setSyncComplete: doubles.fn(), setProgress: doubles.fn() },
+    webdavFactory: { createClient: doubles.fn(async () => ({ client, features: { isNextcloud: true } })) },
     pluginDir: PLUGIN_DIR, configDir: '.obsidian', pluginsAwaitingRestart: new Set<string>(),
   } as never);
 
@@ -185,13 +186,13 @@ async function build(serverCopy: boolean) {
   }
   Notice.instances.length = 0;
 
-  const outsideArgs = (mocks: Record<string, jest.Mock>): string[] => Object.entries(mocks).flatMap(([name, fn]) =>
+  const outsideArgs = (mocks: Record<string, Mock>): string[] => Object.entries(mocks).flatMap(([name, fn]) =>
     fn.mock.calls.flatMap((args: unknown[]) => args.filter(isOutside).map((arg) => `${name}(${String(arg)})`)));
   // Every disk or server call that carried a path outside the vault.
   const outsideCalls = (): string[] => [
     ...outsideArgs(adapter),
     ...outsideArgs(localAdapter),
-    ...outsideArgs(client as unknown as Record<string, jest.Mock>),
+    ...outsideArgs(client as unknown as Record<string, Mock>),
     ...trashFile.mock.calls.map(([entry]) => entry.path).filter(isOutside).map((p) => `trashFile(${p})`),
   ];
   const remoteWrites = (): number => [
@@ -366,8 +367,8 @@ const PROBE = entry('big/probe.bin');
 async function loadGuard(inFlight: CrashEntry | null, crashes: CrashRecord[]) {
   const adapter: DataAdapter = makeStateAdapter();
   await adapter.write(STATE_PATH, JSON.stringify({ version: 1, inFlight, crashes }));
-  const removeStagingFor = jest.fn(async (_path: string) => undefined);
-  const log = jest.fn(async (_message: string) => undefined);
+  const removeStagingFor = doubles.fn(async (_path: string) => undefined);
+  const log = doubles.fn(async (_message: string) => undefined);
   const guard = new CrashGuard({ adapter, pluginDir: PLUGIN_DIR, deviceId: 'dev1', removeStagingFor, logger: { log } });
   await guard.load();
 

@@ -7,8 +7,8 @@
 export const RESUME_SYNC_COOLDOWN_MS = 5 * 60 * 1000;
 
 // Both events are kept: `visibilitychange` fires on mobile resume, `focus` on desktop (issue #34);
-// the cooldown absorbs the extra desktop firings. The guard exists because jest's `node` environment
-// has neither global.
+// the cooldown absorbs the extra desktop firings. The guard exists because the Node environment of
+// the tests has neither global.
 export function onAppResume(cb: () => void): () => void {
   if (typeof document === 'undefined' || typeof window === 'undefined') return () => undefined;
   // One document for both ends: the active one may differ by the time the listener is removed.
@@ -31,7 +31,7 @@ export function shouldSyncOnResume(now: number, lastSyncTime: number, cooldownMs
   return elapsed >= cooldownMs;
 }
 
-export interface ResumeSyncDeps {
+interface ResumeSyncDeps {
   // null/undefined while the settings are incomplete or the engine is still starting.
   getEngine: () => { syncManual: () => Promise<void> } | null | undefined;
   getLastSyncTime: () => number;

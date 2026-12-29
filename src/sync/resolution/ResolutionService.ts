@@ -167,21 +167,9 @@ export class ResolutionService {
     const localHash = await sha256(localData);
     const remote = await this.fetchRemoteInfo(conn.client, path); // null when creating the remote from local
 
-    const lockToken = await this.deps.transfer.acquireLock(conn.client, path);
-    try {
-      const outcome = await conn.uploadStrategy.upload(
-        conn.client, path, localData, stat.mtime,
-        { ctime: uploadCreationTimeMs(stat.ctime, remote ? remote.creationTime : 0) },
-      );
-      if (outcome === 'skipped') throw new Error(`Upload skipped (over the size limit): ${path}`);
-      if (outcome === 'ceiling-unsupported') {
-        throw new Error(
-          `Upload skipped (the server cannot receive files over the ${this.deps.maxRequestSizeMB()} MB request size limit in parts): ${path}`,
-        );
-      }
-    } finally {
-      await this.deps.transfer.releaseLock(conn.client, path, lockToken);
-    }
+    await this.uploadOrThrow(
+      conn, path, localData, stat.mtime, uploadCreationTimeMs(stat.ctime, remote ? remote.creationTime : 0),
+    );
 
     this.deps.journal.recordHistory(path, 'uploaded', undefined, {
       localHash, remoteId: localHash, remoteIdType: 'sha256',
@@ -196,6 +184,24 @@ export class ResolutionService {
     }, stat, remote?.lastModified));
     await this.deps.stateDB.save();
     await this.deps.historyStore?.save();
+  }
+
+  // Uploads under the file lock. An upload the strategy did not perform rejects, so no caller records it as done.
+  private async uploadOrThrow(
+    conn: Connection, path: string, data: ArrayBuffer, mtime: number, ctime: number | undefined,
+  ): Promise<void> {
+    const lockToken = await this.deps.transfer.acquireLock(conn.client, path);
+    try {
+      const outcome = await conn.uploadStrategy.upload(conn.client, path, data, mtime, { ctime });
+      if (outcome === 'skipped') throw new Error(`Upload skipped (over the size limit): ${path}`);
+      if (outcome === 'ceiling-unsupported') {
+        throw new Error(
+          `Upload skipped (the server cannot receive files over the ${this.deps.maxRequestSizeMB()} MB request size limit in parts): ${path}`,
+        );
+      }
+    } finally {
+      await this.deps.transfer.releaseLock(conn.client, path, lockToken);
+    }
   }
 
   // atomicWriteBinary registers an ignore so the modify watcher does not echo the write back as an upload.
@@ -334,20 +340,7 @@ export class ResolutionService {
     const remote = await this.fetchRemoteInfo(conn.client, path);
     const rc = remote ? remote.creationTime : 0;
 
-    const lockToken = await this.deps.transfer.acquireLock(conn.client, path);
-    try {
-      const outcome = await conn.uploadStrategy.upload(
-        conn.client, path, data, mtime, { ctime: uploadCreationTimeMs(before?.ctime, rc) },
-      );
-      if (outcome === 'skipped') throw new Error(`Upload skipped (over the size limit): ${path}`);
-      if (outcome === 'ceiling-unsupported') {
-        throw new Error(
-          `Upload skipped (the server cannot receive files over the ${this.deps.maxRequestSizeMB()} MB request size limit in parts): ${path}`,
-        );
-      }
-    } finally {
-      await this.deps.transfer.releaseLock(conn.client, path, lockToken);
-    }
+    await this.uploadOrThrow(conn, path, data, mtime, uploadCreationTimeMs(before?.ctime, rc));
 
     await this.deps.localAdapter.atomicWriteBinary(
       path, data, mtime, writeCreationTimeMs(before?.ctime, rc),

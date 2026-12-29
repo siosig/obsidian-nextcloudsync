@@ -1,6 +1,7 @@
 // [SPEC:RQC-6] The range GET of the network layer (docs/spec.md §9.4b): getRange() on both IWebDAVClient implementations
 // sends Range + If-Match + Accept-Encoding: identity, never throws on an HTTP status, and hands the body back only for a 206.
 import { requestUrl } from 'obsidian';
+import { describe, it, expect, beforeEach, doubles, type Mock } from '../../testkit';
 import { NO_CACHE_HEADERS } from '../../../src/network/noCacheHeaders';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { StandardWebDAVClient } from '../../../src/network/StandardWebDAVClient';
@@ -8,7 +9,7 @@ import type { IWebDAVClient, RangeResponse } from '../../../src/network/IWebDAVC
 import { headerValue, rangeRequestHeaders, toRangeResponse } from '../../../src/network/rangeRequest';
 import { DEFAULT_SETTINGS, DavSyncSettings } from '../../../src/types';
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 const settings: DavSyncSettings = {
   ...DEFAULT_SETTINGS,
@@ -190,17 +191,17 @@ describe.each(IMPLEMENTATIONS)('[SPEC:RQC-6] %s.getRange', (_name, make) => {
   );
 
   it('[SPEC:RQC-6] a requestUrl rejection propagates unchanged (after the read-only retries)', async () => {
-    jest.useFakeTimers();
+    doubles.useFakeTimers();
     try {
       const boom = new Error('net::ERR_CONNECTION_RESET');
       mockRequestUrl.mockImplementation(() => Promise.reject(boom));
       const promise = make().getRange('a.md', 0, 1, 'e');
       promise.catch(() => undefined);
-      await jest.advanceTimersByTimeAsync(1000);
-      await jest.advanceTimersByTimeAsync(2000);
+      await doubles.advanceTimersByTimeAsync(1000);
+      await doubles.advanceTimersByTimeAsync(2000);
       await expect(promise).rejects.toBe(boom);
     } finally {
-      jest.useRealTimers();
+      doubles.useRealTimers();
     }
   });
 });

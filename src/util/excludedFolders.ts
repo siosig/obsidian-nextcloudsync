@@ -9,7 +9,7 @@ import { isAliasSpelling, isUnderFolderAlias } from './pathAliases';
 //  - `.git`:   piecewise file sync corrupts a repository (discussion #6).
 //  - `.trash`: Obsidian's device-local trash; syncing it churns against trashFile-based deletion.
 // Targeted on purpose, not "all dotfolders": other root dot content (`.archive/`, `.env`) must sync.
-export const HARD_EXCLUDED_FOLDERS: readonly string[] = ['.git', '.trash'];
+const HARD_EXCLUDED_FOLDERS: readonly string[] = ['.git', '.trash'];
 
 // Returns null when the input denotes the whole vault: excluding the root would stop all syncing.
 export function normalizeExcludedFolder(input: string): string | null {
@@ -48,26 +48,4 @@ export function isUnderHardExcludedFolder(path: string): boolean {
 export function isProtectedAliasSpelling(path: string, configDir?: string): boolean {
   const protectedFolders = configDir ? [...HARD_EXCLUDED_FOLDERS, configDir] : HARD_EXCLUDED_FOLDERS;
   return protectedFolders.some((folder) => isAliasSpelling(path, folder));
-}
-
-// Suggestions for the "Add excluded folder" input. Output preserves input order, so pass a sorted
-// `allFolders` for sorted suggestions.
-export function filterExcludableFolders(
-  allFolders: readonly string[],
-  excluded: readonly string[],
-  query: string,
-): string[] {
-  const q = query.trim().toLowerCase();
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const raw of allFolders) {
-    const folder = normalizeExcludedFolder(raw);
-    if (folder === null) continue;
-    if (seen.has(folder)) continue;
-    if (isUnderExcludedFolder(folder, excluded)) continue;
-    if (q.length > 0 && !folder.toLowerCase().includes(q)) continue;
-    seen.add(folder);
-    out.push(folder);
-  }
-  return out;
 }

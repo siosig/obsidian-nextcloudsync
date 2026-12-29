@@ -3,13 +3,13 @@ import type { CreationTimeSupport } from './creationTimeProbe';
 import { isValidCreationMs } from '../util/creationTime';
 import { assertVaultPath } from '../util/externalPath';
 import { ProtectedPathGuard, protectedPathGuardFor } from './ProtectedPathGuard';
-import { DataAdapter, FileView, Notice, TFile, Vault, Workspace, normalizePath } from 'obsidian';
+import { DataAdapter, FileView, TFile, Vault, Workspace, normalizePath } from 'obsidian';
 
 export interface LocalFileEntry { path: string; size: number; mtime: number; }
 
 export interface LocalStat { size: number; mtime: number; ctime?: number }
 
-export type CreationTimeSupportSource = () => Promise<CreationTimeSupport>;
+type CreationTimeSupportSource = () => Promise<CreationTimeSupport>;
 
 // Block-by-block writer for a ranged download (docs/spec.md §9.4b): the blocks are appended to the hidden temp file named
 // by tmpPathFor and only commit() replaces the target, so the whole body never has to sit in memory.
@@ -216,80 +216,78 @@ export class LocalAdapter {
     }
   }
 
-  // An open leaf is updated in place via Vault.modify (no delete event, so Obsidian never detaches it, issue #15);
-  // otherwise tmp-write -> remove existing -> rename.
+  // An open leaf is updated in place through the Vault (no delete event, so Obsidian never detaches it, issue #15).
+  // Returns false when the path is not open.
+  private async modifyIfOpen(
+    path: string, ctime: number | undefined, modify: (file: TFile) => Promise<void>,
+  ): Promise<boolean> {
+    const openFile = this.findOpenTFile(path);
+    if (!openFile) return false;
+    this.ignore(path);
+    await modify(openFile);
+    await this.correctTunneling(path, ctime);
+    return true;
+  }
+
+  // tmp-write -> remove existing -> rename. `verify` runs after the rename, under the same cleanup and error translation.
+  private async replaceViaTmp(
+    path: string, write: (tmpPath: string) => Promise<void>, verify?: () => Promise<void>,
+  ): Promise<void> {
+    const tmpPath = tmpPathFor(path);
+    this.ignore(tmpPath);
+    this.ignore(path);
+    let targetRemoved = false;
+    try {
+      await this.ensureParentDir(path);
+      await write(tmpPath);
+      if (await this.adapter.exists(path)) {
+        await this.adapter.remove(path);
+        targetRemoved = true;
+      }
+      await this.adapter.rename(tmpPath, path);
+      if (verify) await verify();
+    } catch (err) {
+      // If remove(path) already succeeded before rename threw, tmpPath is the ONLY surviving copy of the new content:
+      // clean up tmp only when the destructive remove() never happened. If rename already succeeded, tmp is gone and
+      // this is a no-op.
+      if (!targetRemoved && await this.adapter.exists(tmpPath)) {
+        await this.adapter.remove(tmpPath);
+      }
+      throw translateNameTooLong(err, path);
+    }
+  }
+
+  // Open file: Vault.modify in place; otherwise replaceViaTmp.
   async atomicWrite(targetPath: string, content: string, mtime?: number, ctime?: number): Promise<void> {
     targetPath = this.vaultPath(targetPath);
     await this.guard.assertAllowed(targetPath);
     const effCtime = await this.effectiveCtime(ctime);
-    const openFile = this.findOpenTFile(targetPath);
-    if (openFile) {
-      this.ignore(targetPath);
-      await this.vault!.modify(openFile, content, ...writeOptionsArgs(mtime, effCtime));
-      await this.correctTunneling(targetPath, effCtime);
-      return;
-    }
-    const tmpPath = tmpPathFor(targetPath);
-    this.ignore(tmpPath);
-    this.ignore(targetPath);
-    let targetRemoved = false;
-    try {
-      await this.ensureParentDir(targetPath);
-      await this.adapter.write(tmpPath, content, ...writeOptionsArgs(mtime, effCtime));
-      if (await this.adapter.exists(targetPath)) {
-        await this.adapter.remove(targetPath);
-        targetRemoved = true;
-      }
-      await this.adapter.rename(tmpPath, targetPath);
-    } catch (err) {
-      // If remove(targetPath) already succeeded before rename threw, tmpPath is the ONLY surviving copy of the new content:
-      // clean up tmp only when the destructive remove() never happened.
-      if (!targetRemoved && await this.adapter.exists(tmpPath)) {
-        await this.adapter.remove(tmpPath);
-      }
-      throw translateNameTooLong(err, targetPath);
-    }
+    if (await this.modifyIfOpen(targetPath, effCtime, (file) =>
+      this.vault!.modify(file, content, ...writeOptionsArgs(mtime, effCtime)))) return;
+    await this.replaceViaTmp(targetPath, (tmpPath) =>
+      this.adapter.write(tmpPath, content, ...writeOptionsArgs(mtime, effCtime)));
     await this.correctTunneling(targetPath, effCtime);
   }
 
-  // Same open-file in-place path as atomicWrite (Vault.modifyBinary); otherwise tmp-write -> remove -> rename with read-back verification.
+  // Same open-file in-place path as atomicWrite (Vault.modifyBinary); otherwise replaceViaTmp with read-back verification.
   async atomicWriteBinary(targetPath: string, data: ArrayBuffer, mtime?: number, ctime?: number): Promise<void> {
     targetPath = this.vaultPath(targetPath);
     await this.guard.assertAllowed(targetPath);
     const effCtime = await this.effectiveCtime(ctime);
-    const openFile = this.findOpenTFile(targetPath);
-    if (openFile) {
-      this.ignore(targetPath);
-      await this.vault!.modifyBinary(openFile, data, ...writeOptionsArgs(mtime, effCtime));
-      await this.correctTunneling(targetPath, effCtime);
-      return;
-    }
-    const tmpPath = tmpPathFor(targetPath);
-    this.ignore(tmpPath);
-    this.ignore(targetPath);
-    let targetRemoved = false;
-    try {
-      await this.ensureParentDir(targetPath);
-      await this.adapter.writeBinary(tmpPath, data, ...writeOptionsArgs(mtime, effCtime));
-      if (await this.adapter.exists(targetPath)) {
-        await this.adapter.remove(targetPath);
-        targetRemoved = true;
-      }
-      await this.adapter.rename(tmpPath, targetPath);
-      // Read-back verification (docs/spec.md §9.2): fsync is unavailable through the adapter, so confirm the byte length;
-      // a truncated write throws so the caller leaves Base unadvanced and re-syncs.
-      const written = await this.adapter.stat(targetPath);
-      if (!written || written.size !== data.byteLength) {
-        throw new Error(`write-back verification failed for ${targetPath}: expected ${data.byteLength} bytes, found ${written ? written.size : 'none'}`);
-      }
-    } catch (err) {
-      // See atomicWrite(): once remove(targetPath) has run, tmpPath may be the only copy and must not be deleted;
-      // if rename already succeeded, tmp is gone and this is a no-op.
-      if (!targetRemoved && await this.adapter.exists(tmpPath)) {
-        await this.adapter.remove(tmpPath);
-      }
-      throw translateNameTooLong(err, targetPath);
-    }
+    if (await this.modifyIfOpen(targetPath, effCtime, (file) =>
+      this.vault!.modifyBinary(file, data, ...writeOptionsArgs(mtime, effCtime)))) return;
+    await this.replaceViaTmp(
+      targetPath,
+      (tmpPath) => this.adapter.writeBinary(tmpPath, data, ...writeOptionsArgs(mtime, effCtime)),
+      async () => {
+        // Read-back verification (docs/spec.md §9.2): fsync is unavailable through the adapter, so confirm the byte length;
+        // a truncated write throws so the caller leaves Base unadvanced and re-syncs.
+        const written = await this.adapter.stat(targetPath);
+        if (!written || written.size !== data.byteLength) {
+          throw new Error(`write-back verification failed for ${targetPath}: expected ${data.byteLength} bytes, found ${written ? written.size : 'none'}`);
+        }
+      },
+    );
     await this.correctTunneling(targetPath, effCtime);
   }
 
@@ -403,10 +401,6 @@ export class LocalAdapter {
     if (isSyncTmpPath(normalized) && await this.adapter.exists(normalized)) {
       await this.adapter.remove(normalized);
     }
-  }
-
-  showNotice(message: string, timeout = 4000): void {
-    new Notice(message, timeout);
   }
 
   // Reads Vault.getFiles()/TFile.stat from Obsidian's in-memory index to avoid native-bridge round trips on mobile.

@@ -1,5 +1,4 @@
 import { RequestUrlParam, RequestUrlResponse } from 'obsidian';
-import { requestUrlWithTimeout } from './requestWithTimeout';
 import { parseServerUrl } from './serverUrl';
 import {
   NextcloudFeatures,
@@ -9,27 +8,22 @@ import {
   FileVersion,
   NetworkError,
   SyncTokenExpiredError,
-  ConflictError,
   FeatureUnsupportedError,
   FileLockedError,
   MaintenanceModeError,
   PreconditionFailedError,
   RemoteRootMissingError,
   RemoteDirCreateError,
-  VaultRootOutcome,
   ServerLockedError,
   AppPasswordReader,
-  CredentialsNotFoundError,
 } from '../types';
-import { IWebDAVClient, RangeResponse } from './IWebDAVClient';
-import { rangeRequestHeaders, toRangeResponse } from './rangeRequest';
+import { IWebDAVClient } from './IWebDAVClient';
 import { DavSyncSettings } from '../types';
-import { toRemotePath, hrefToRelative, encodeRemoteUrl, encodeServerUrl, ensureRemoteDir, mkcolStrict, prepareMissingParentRetry, isTransportFailure } from './remotePath';
-import { RemoteDirCache } from './RemoteDirCache';
-import { assertVaultPath } from '../util/externalPath';
+import { toRemotePath, hrefToRelative, encodeServerUrl, prepareMissingParentRetry, isTransportFailure } from './remotePath';
 import { sha256 } from '../util/hash';
 import { PARSE_YIELD_EVERY } from '../util/limits';
 import { NO_CACHE_HEADERS } from './noCacheHeaders';
+import { WebDavClientBase } from './WebDavClientBase';
 import {
   readMultistatus, readSyncToken, readHref, readProp, readStatusText,
   readIsCollection, readDavProps, readOwncloudProps, readNextcloudProps, readLockDiscoveryOwner,
@@ -85,19 +79,20 @@ function readJsonObject(res: RequestUrlResponse): Record<string, unknown> | null
   }
 }
 
-export class NextcloudClient implements IWebDAVClient {
+export class NextcloudClient extends WebDavClientBase implements IWebDAVClient {
   private features: NextcloudFeatures | null = null;
-  private readonly createdDirs = new RemoteDirCache();
 
   constructor(
-    private readonly settings: DavSyncSettings,
-    private readonly readAppPassword: AppPasswordReader,
+    settings: DavSyncSettings,
+    readAppPassword: AppPasswordReader,
     // Remote base folder (usually the Vault name); '' = directly under the files root.
-    private readonly remoteBase: string = '',
+    remoteBase: string = '',
     private readonly diag?: (msg: string) => void,
-  ) {}
+  ) {
+    super(settings, readAppPassword, remoteBase);
+  }
 
-  private get baseUrl(): string {
+  protected get baseUrl(): string {
     // encodeServerUrl: the configured Server URL may end in a subfolder containing a space or
     // non-ASCII characters, and it is the base of every request URL (see remotePath.ts).
     return encodeServerUrl(this.settings.serverUrl.replace(/\/$/, ''));
@@ -117,33 +112,9 @@ export class NextcloudClient implements IWebDAVClient {
     return `${this.serverBaseUrl()}/remote.php/dav/${namespace}/${encodeURIComponent(this.settings.username)}`;
   }
 
-  private remoteUrl(rel: string): string {
-    return encodeRemoteUrl(this.baseUrl, toRemotePath(this.remoteBase, rel));
-  }
-
-  private get authHeader(): string {
-    const password = this.readAppPassword();
-    // Read on every request so a changed secret applies without a restart (docs/spec.md §15.2).
-    if (!password) throw new CredentialsNotFoundError();
-    const credentials = `${this.settings.username}:${password}`;
-    const bytes = new TextEncoder().encode(credentials);
-    let binary = '';
-    for (let i = 0; i < bytes.byteLength; i++) binary += String.fromCharCode(bytes[i]);
-    return `Basic ${btoa(binary)}`;
-  }
-
-  // ms; 0 = unbounded. Read live so a settings change applies on the next request.
-  private get timeoutMs(): number {
-    return (this.settings.networkTimeoutSeconds ?? 0) * 1000;
-  }
-
-  private req(params: RequestUrlParam): Promise<RequestUrlResponse> {
-    return requestUrlWithTimeout(params, this.timeoutMs);
-  }
-
   // Read-only requests (PROPFIND/GET) retry up to 2x: req() rejects only when no HTTP response arrived, so every rejection here is
   // transient. Logs one debug line per retry. Writes and the REPORT-based sync-token/getChanges calls stay on plain req() (docs/spec.md §5.6a).
-  private reqReadonly(params: RequestUrlParam): Promise<RequestUrlResponse> {
+  protected reqReadonly(params: RequestUrlParam): Promise<RequestUrlResponse> {
     return withRetry(() => this.req(params), 2, 1000, (err) => {
       this.diag?.(`reqReadonly retry: ${params.method ?? 'GET'} ${params.url} (${err instanceof Error ? err.message : String(err)})`);
       return true;
@@ -220,19 +191,23 @@ export class NextcloudClient implements IWebDAVClient {
     };
   }
 
-  async getFiles(path: string): Promise<RemoteFileInfo[]> {
-    const res = await this.reqReadonly({
-      url: this.remoteUrl(path),
+  private propfind(rel: string, depth: '0' | 'infinity'): Promise<RequestUrlResponse> {
+    return this.reqReadonly({
+      url: this.remoteUrl(rel),
       method: 'PROPFIND',
       headers: {
         Authorization: this.authHeader,
-        Depth: 'infinity',
+        Depth: depth,
         'Content-Type': 'application/xml; charset=utf-8',
         ...NO_CACHE_HEADERS,
       },
       body: PROPFIND_BODY,
       throw: false,
     });
+  }
+
+  async getFiles(path: string): Promise<RemoteFileInfo[]> {
+    const res = await this.propfind(path, 'infinity');
     // A 404 on the vault folder itself is NOT an empty listing (issue #50, docs/spec.md §5.2): an empty listing drives absence-based
     // deletion, a missing folder drives a re-seed. Subpaths keep the empty meaning.
     if (res.status === 404) {
@@ -247,18 +222,7 @@ export class NextcloudClient implements IWebDAVClient {
   // can be reused. A collection yields no entry, hence null. Unlike getFiles, a non-207 other than 404 THROWS: reading an
   // ambiguous failure as "absent" would send the caller down the create path and blind-overwrite the file.
   async statFile(remotePath: string): Promise<RemoteFileInfo | null> {
-    const res = await this.reqReadonly({
-      url: this.remoteUrl(remotePath),
-      method: 'PROPFIND',
-      headers: {
-        Authorization: this.authHeader,
-        Depth: '0',
-        'Content-Type': 'application/xml; charset=utf-8',
-        ...NO_CACHE_HEADERS,
-      },
-      body: PROPFIND_BODY,
-      throw: false,
-    });
+    const res = await this.propfind(remotePath, '0');
     if (res.status === 404) return null; // no such file (or its parent folder does not exist)
     if (res.status !== 207) throw new NetworkError(res.status, res.text, 'PROPFIND');
     const entries = await this.parsePropfindResponse(res.text, { op: 'statFile', path: remotePath, status: res.status, method: 'PROPFIND' });
@@ -269,13 +233,7 @@ export class NextcloudClient implements IWebDAVClient {
     // One Depth:0 PROPFIND on the vault root (docs/spec.md §8a.5): Nextcloud propagates descendant changes to the root ETag.
     // Never throws; any non-207, unreadable body or other error yields null so the caller full-scans.
     try {
-      const res = await this.reqReadonly({
-        url: this.remoteUrl(''),
-        method: 'PROPFIND',
-        headers: { Authorization: this.authHeader, Depth: '0', 'Content-Type': 'application/xml; charset=utf-8', ...NO_CACHE_HEADERS },
-        body: PROPFIND_BODY,
-        throw: false,
-      });
+      const res = await this.propfind('', '0');
       if (res.status !== 207) return null;
       const responses = readMultistatus(res.text, { op: 'getRootEtag', path: '', status: res.status, method: 'PROPFIND' });
       const etag = readProp(responses[0])
@@ -287,18 +245,7 @@ export class NextcloudClient implements IWebDAVClient {
   }
 
   async getDirectories(path: string): Promise<RemoteDirInfo[]> {
-    const res = await this.reqReadonly({
-      url: this.remoteUrl(path),
-      method: 'PROPFIND',
-      headers: {
-        Authorization: this.authHeader,
-        Depth: 'infinity',
-        'Content-Type': 'application/xml; charset=utf-8',
-        ...NO_CACHE_HEADERS,
-      },
-      body: PROPFIND_BODY,
-      throw: false,
-    });
+    const res = await this.propfind(path, 'infinity');
     if (res.status === 404) return [];
     if (res.status !== 207) throw new NetworkError(res.status, res.text, 'PROPFIND');
     return await this.parsePropfindDirectories(res.text, { op: 'getDirectories', path, status: res.status, method: 'PROPFIND' });
@@ -333,39 +280,6 @@ export class NextcloudClient implements IWebDAVClient {
 
   // Fails if any level could not be created: watch mode tracks the folder right after this returns, and a tracked folder
   // the server lacks drives delete propagation (issue #46).
-  async createDirectory(path: string): Promise<void> {
-    // ensureRemoteDir MKCOLs every segment of the path it is given EXCEPT the last (it assumes a
-    // trailing file name), so append a dummy segment to have `path` itself (and its ancestors) created.
-    await ensureRemoteDir(
-      { baseUrl: this.baseUrl, authHeader: this.authHeader, timeoutMs: this.timeoutMs },
-      toRemotePath(this.remoteBase, `${path}/_`),
-      this.createdDirs,
-    );
-  }
-
-  async createVaultRoot(): Promise<VaultRootOutcome> {
-    // A client whose remote base IS the files root has no vault folder to create; answering 'exists'
-    // keeps the caller on its no-destructive-action path rather than inventing a re-seed.
-    if (!this.remoteBase) return 'exists';
-    const ctx = { baseUrl: this.baseUrl, authHeader: this.authHeader, timeoutMs: this.timeoutMs };
-    // Ancestors are best-effort (as in the first upload); only the vault folder is judged strictly, since its 201-vs-405 decides
-    // whether the caller may reset tracking and re-seed. The swallow is explicit: a transient 423 on an ancestor must not stop mkcolStrict.
-    await ensureRemoteDir(ctx, this.remoteBase, this.createdDirs).catch(() => undefined);
-    const outcome = await mkcolStrict(ctx, this.remoteBase);
-    // A 201 means the vault folder was absent, so every cached "already created" entry under it is stale; otherwise an EMPTY
-    // directory (no write to fail and re-drive MKCOL) never reappears after the re-seed.
-    if (outcome === 'created') this.createdDirs.clear();
-    return outcome;
-  }
-
-  async deleteCollection(path: string): Promise<void> {
-    const res = await this.req({
-      url: this.remoteUrl(path), method: 'DELETE', headers: { Authorization: this.authHeader, ...NO_CACHE_HEADERS }, throw: false,
-    });
-    if (res.status === 404) return; // already gone — the desired end state.
-    if (res.status < 200 || res.status >= 300) throw new NetworkError(res.status, res.text, 'DELETE');
-  }
-
   async getChanges(syncToken: string): Promise<SyncChanges> {
     // Run the sync-collection REPORT scoped to the base folder (the Vault folder) only.
     const res = await this.req({
@@ -382,25 +296,6 @@ export class NextcloudClient implements IWebDAVClient {
     if (res.status === 410) throw new SyncTokenExpiredError();
     if (res.status !== 207) throw new NetworkError(res.status, res.text, 'REPORT');
     return await this.parseSyncChanges(res.text, { op: 'getChanges', path: '', status: res.status, method: 'REPORT' });
-  }
-
-  async downloadFile(remotePath: string): Promise<ArrayBuffer> {
-    const res = await this.reqReadonly({ url: this.remoteUrl(remotePath), method: 'GET', headers: { Authorization: this.authHeader, ...NO_CACHE_HEADERS }, throw: false });
-    if (res.status !== 200) throw new NetworkError(res.status, '', 'GET');
-    // Return the bytes directly (no shared field) so concurrent downloads cannot race each other.
-    return res.arrayBuffer;
-  }
-
-  // One block of a ranged download (docs/spec.md §9.4b). An HTTP status never throws here: the caller (the support probe or the
-  // ranged downloader) decides what a 200, 404, 412, 416 or 500 means. A rejection (no HTTP response) retries like any read-only GET.
-  async getRange(remotePath: string, start: number, endInclusive: number, etag: string): Promise<RangeResponse> {
-    const res = await this.reqReadonly({
-      url: this.remoteUrl(remotePath),
-      method: 'GET',
-      headers: rangeRequestHeaders(this.authHeader, start, endInclusive, etag),
-      throw: false,
-    });
-    return toRangeResponse(res);
   }
 
   // A PUT or DELETE just came back 423. Always throws: ServerLockedError naming the lock owner, or the plain NetworkError.
@@ -437,18 +332,13 @@ export class NextcloudClient implements IWebDAVClient {
       'OC-Checksum': checksum,
       ...NO_CACHE_HEADERS,
     };
-    // X-OC-MTime (Unix seconds) tells Nextcloud to preserve the local file's modification time.
-    if (mtime) headers['X-OC-MTime'] = String(Math.floor(mtime / 1000));
-    // X-OC-CTime (Unix seconds) sets the creation time (docs/spec.md §9.7); an invalid value is not sent.
-    if (opts?.ctime !== undefined && isValidCreationMs(opts.ctime)) headers['X-OC-CTime'] = String(creationSeconds(opts.ctime));
-    // If-Match optimistic concurrency: a remote changed since this etag returns 412.
-    if (opts?.ifMatchEtag) headers['If-Match'] = `"${opts.ifMatchEtag.replace(/^"|"$/g, '')}"`;
+    this.applyUploadMetadata(headers, { ifMatchEtag: opts?.ifMatchEtag, mtime, ctime: opts?.ctime });
 
     let res = await this.req({ url: this.remoteUrl(remotePath), method: 'PUT', headers, body: data, throw: false });
     // Missing parent: create the ancestors, then retry the PUT once. Standard WebDAV answers 409, Nextcloud 404; handle both.
     let dirError: RemoteDirCreateError | null = null;
     if (res.status === 409 || res.status === 404) {
-      dirError = await prepareMissingParentRetry({ baseUrl: this.baseUrl, authHeader: this.authHeader, timeoutMs: this.timeoutMs }, toRemotePath(this.remoteBase, remotePath), this.createdDirs);
+      dirError = await prepareMissingParentRetry(this.dirContext, toRemotePath(this.remoteBase, remotePath), this.createdDirs);
       if (isTransportFailure(dirError)) throw dirError;
       res = await this.req({ url: this.remoteUrl(remotePath), method: 'PUT', headers, body: data, throw: false });
     }
@@ -477,39 +367,6 @@ export class NextcloudClient implements IWebDAVClient {
     return m ? m[1].toLowerCase() : null;
   }
 
-  async moveFile(oldPath: string, newPath: string): Promise<void> {
-    // Both ends are checked before ensureRemoteDir, which would otherwise send MKCOL for a refused move.
-    assertVaultPath(oldPath);
-    assertVaultPath(newPath);
-    // Ensure the destination parent exists before MOVE. This deliberately does NOT drop stale cache entries: if the folder went away
-    // after we created it, the MKCOL is skipped, the MOVE 404s, and the recovery below puts it back.
-    const ctx = { baseUrl: this.baseUrl, authHeader: this.authHeader, timeoutMs: this.timeoutMs };
-    const target = toRemotePath(this.remoteBase, newPath);
-    // A failure here is DISCARDED on purpose. This call is speculative — it runs before the MOVE has
-    // said anything — so it cannot explain a MOVE that fails for some entirely unrelated reason. Only
-    // the recovery below, which the server's own "missing parent" answer triggers, may do that.
-    await ensureRemoteDir(ctx, target, this.createdDirs).catch((err) => {
-      if (!(err instanceof RemoteDirCreateError)) throw err;
-    });
-    const move = () => this.req({
-      url: this.remoteUrl(oldPath),
-      method: 'MOVE',
-      headers: { Authorization: this.authHeader, Destination: this.remoteUrl(newPath), Overwrite: 'F', ...NO_CACHE_HEADERS },
-      throw: false,
-    });
-    let res = await move();
-    let dirError: RemoteDirCreateError | null = null;
-    // Same missing-parent recovery as uploadFile: a destination folder another device deleted leaves a stale "already created" entry
-    // that makes the MKCOL above a no-op.
-    if (res.status === 409 || res.status === 404) {
-      dirError = await prepareMissingParentRetry(ctx, target, this.createdDirs);
-      if (isTransportFailure(dirError)) throw dirError;
-      res = await move();
-    }
-    if (res.status === 412) throw new ConflictError(newPath);
-    if (res.status < 200 || res.status >= 300) throw dirError ?? new NetworkError(res.status, res.text, 'MOVE');
-  }
-
   async deleteFile(path: string, _expectedRemoteId: string): Promise<void> {
     const res = await this.req({
       url: this.remoteUrl(path), method: 'DELETE', headers: { Authorization: this.authHeader, ...NO_CACHE_HEADERS }, throw: false,
@@ -520,30 +377,6 @@ export class NextcloudClient implements IWebDAVClient {
     if (res.status === 423) await this.errorFor423(path, 'DELETE', res.text);
     if (res.status < 200 || res.status >= 300) throw new NetworkError(res.status, res.text, 'DELETE');
   }
-
-  // Always null: Nextcloud's files DAV does not implement the sync-collection REPORT (Sabre answers 415), so sending it cost a
-  // guaranteed-415 round-trip and wrote a server-side ERROR stack trace on every plugin load (issue #37, docs/spec.md §18).
-  // getChanges() is kept: it is the only implementation of the incremental path should a token ever arrive.
-  async getSyncToken(): Promise<string | null> {
-    return null;
-  }
-
-  async remoteExists(remotePath: string): Promise<boolean> {
-    // Targeted existence probe (PROPFIND Depth 0). Only a definitive 404 means "gone"; any other
-    // status (incl. transient errors) is treated as "present" so callers never delete on ambiguity.
-    try {
-      const res = await this.reqReadonly({
-        url: this.remoteUrl(remotePath),
-        method: 'PROPFIND',
-        headers: { Authorization: this.authHeader, Depth: '0', ...NO_CACHE_HEADERS },
-        throw: false,
-      });
-      return res.status !== 404;
-    } catch {
-      return true; // conservative: never report "gone" on a failed check
-    }
-  }
-
 
   async listVersions(fileId: string): Promise<FileVersion[]> {
     if (!fileId) throw new FeatureUnsupportedError('versions');
@@ -633,58 +466,8 @@ export class NextcloudClient implements IWebDAVClient {
     const sum = await sha256(data);
 
     try {
-      const mk = await this.req({ url: sessionUrl, method: 'MKCOL', headers: { Authorization: this.authHeader, ...NO_CACHE_HEADERS }, throw: false });
-      if (mk.status < 200 || mk.status >= 300) throw new NetworkError(mk.status, mk.text, 'MKCOL');
-
-      // PUT each chunk named by its start byte offset (15-digit zero-padded) so lexical order = assembly order.
-      for (let offset = 0; offset < total; offset += chunkSizeBytes) {
-        const end = Math.min(offset + chunkSizeBytes, total);
-        const chunk = data.slice(offset, end);
-        const chunkName = String(offset).padStart(15, '0');
-        const put = await this.req({
-          url: `${sessionUrl}/${chunkName}`,
-          method: 'PUT',
-          headers: { Authorization: this.authHeader, ...NO_CACHE_HEADERS },
-          body: chunk,
-          throw: false,
-        });
-        if (put.status < 200 || put.status >= 300) throw new NetworkError(put.status, put.text, 'PUT');
-      }
-
-      // Ensure the final file's parent exists, then assemble by MOVE-ing .file. Drop stale "already created" entries first so a folder
-      // another device deleted is re-created. The failure is kept but not acted on yet: the MOVE fails for many reasons unrelated to the parent.
-      const dirError = await prepareMissingParentRetry({ baseUrl: this.baseUrl, authHeader: this.authHeader, timeoutMs: this.timeoutMs }, toRemotePath(this.remoteBase, remotePath), this.createdDirs);
-      const moveHeaders: Record<string, string> = {
-        Authorization: this.authHeader,
-        Destination: finalUrl,
-        'OC-Total-Length': String(total),
-        // Persist the SHA-256 on the assembled file (same rationale as uploadFile).
-        'OC-Checksum': `SHA256:${sum}`,
-        ...NO_CACHE_HEADERS,
-      };
-      // If-Match optimistic concurrency on the assembling MOVE (mirrors uploadFile): a remote
-      // changed since this etag returns 412, mapped below to PreconditionFailedError.
-      if (opts?.ifMatchEtag) moveHeaders['If-Match'] = `"${opts.ifMatchEtag.replace(/^"|"$/g, '')}"`;
-      // Same rules as uploadFile: the MOVE carries the times, and whatever the server does not acknowledge is set afterwards.
-      const sentMtime = opts?.mtime ? Math.floor(opts.mtime / 1000) : null;
-      const sentCtime = opts?.ctime !== undefined && isValidCreationMs(opts.ctime) ? creationSeconds(opts.ctime) : null;
-      if (sentMtime !== null) moveHeaders['X-OC-MTime'] = String(sentMtime);
-      if (sentCtime !== null) moveHeaders['X-OC-CTime'] = String(sentCtime);
-      const move = await this.req({
-        url: `${sessionUrl}/.file`,
-        method: 'MOVE',
-        headers: moveHeaders,
-        throw: false,
-      });
-      if (move.status === 412) throw new PreconditionFailedError(remotePath); // remote changed (If-Match)
-      // The assembling MOVE has no retry (the upload session is single-use), so when the server says the parent is missing, the level
-      // we could not create IS the explanation, instead of "HTTP 404 (MOVE)". Any other failure is reported as itself.
-      const parentMissing = move.status === 404 || move.status === 409;
-      if (move.status < 200 || move.status >= 300) {
-        throw (parentMissing && dirError) ? dirError : new NetworkError(move.status, move.text, 'MOVE');
-      }
-
-      await this.completeAssembledTimes(remotePath, move.headers, sentMtime, sentCtime);
+      await this.putChunks(sessionUrl, data, chunkSizeBytes);
+      await this.assembleChunks(sessionUrl, remotePath, finalUrl, total, sum, opts);
 
       // Verify the checksum after assembly (FR-012), passing the precomputed hash to avoid hashing the buffer twice.
       await this.verifyRemoteChecksum(remotePath, data, sum);
@@ -693,6 +476,78 @@ export class NextcloudClient implements IWebDAVClient {
       await this.req({ url: sessionUrl, method: 'DELETE', headers: { Authorization: this.authHeader, ...NO_CACHE_HEADERS }, throw: false }).catch(() => undefined);
       throw err;
     }
+  }
+
+  // Opens the upload session and sends the chunks in order.
+  private async putChunks(sessionUrl: string, data: ArrayBuffer, chunkSizeBytes: number): Promise<void> {
+    const mk = await this.req({ url: sessionUrl, method: 'MKCOL', headers: { Authorization: this.authHeader, ...NO_CACHE_HEADERS }, throw: false });
+    if (mk.status < 200 || mk.status >= 300) throw new NetworkError(mk.status, mk.text, 'MKCOL');
+
+    // PUT each chunk named by its start byte offset (15-digit zero-padded) so lexical order = assembly order.
+    const total = data.byteLength;
+    for (let offset = 0; offset < total; offset += chunkSizeBytes) {
+      const end = Math.min(offset + chunkSizeBytes, total);
+      const chunk = data.slice(offset, end);
+      const chunkName = String(offset).padStart(15, '0');
+      const put = await this.req({
+        url: `${sessionUrl}/${chunkName}`,
+        method: 'PUT',
+        headers: { Authorization: this.authHeader, ...NO_CACHE_HEADERS },
+        body: chunk,
+        throw: false,
+      });
+      if (put.status < 200 || put.status >= 300) throw new NetworkError(put.status, put.text, 'PUT');
+    }
+  }
+
+  // Assembles the session into the final file and completes the times the server did not acknowledge.
+  private async assembleChunks(
+    sessionUrl: string, remotePath: string, finalUrl: string, total: number, sum: string,
+    opts?: { ifMatchEtag?: string | null; mtime?: number; ctime?: number },
+  ): Promise<void> {
+    // Ensure the final file's parent exists, then assemble by MOVE-ing .file. Drop stale "already created" entries first so a folder
+    // another device deleted is re-created. The failure is kept but not acted on yet: the MOVE fails for many reasons unrelated to the parent.
+    const dirError = await prepareMissingParentRetry(this.dirContext, toRemotePath(this.remoteBase, remotePath), this.createdDirs);
+    const moveHeaders: Record<string, string> = {
+      Authorization: this.authHeader,
+      Destination: finalUrl,
+      'OC-Total-Length': String(total),
+      // Persist the SHA-256 on the assembled file (same rationale as uploadFile).
+      'OC-Checksum': `SHA256:${sum}`,
+      ...NO_CACHE_HEADERS,
+    };
+    // Same rules as uploadFile: the MOVE carries If-Match and the times; times the server does not acknowledge are set afterwards.
+    const { sentMtime, sentCtime } = this.applyUploadMetadata(moveHeaders, opts);
+    const move = await this.req({
+      url: `${sessionUrl}/.file`,
+      method: 'MOVE',
+      headers: moveHeaders,
+      throw: false,
+    });
+    if (move.status === 412) throw new PreconditionFailedError(remotePath); // remote changed (If-Match)
+    // The assembling MOVE has no retry (the upload session is single-use), so when the server says the parent is missing, the level
+    // we could not create IS the explanation, instead of "HTTP 404 (MOVE)". Any other failure is reported as itself.
+    const parentMissing = move.status === 404 || move.status === 409;
+    if (move.status < 200 || move.status >= 300) {
+      throw (parentMissing && dirError) ? dirError : new NetworkError(move.status, move.text, 'MOVE');
+    }
+
+    await this.completeAssembledTimes(remotePath, move.headers, sentMtime, sentCtime);
+  }
+
+  // Adds the If-Match and time headers shared by the direct PUT and the assembling MOVE; returns the times sent, in seconds.
+  private applyUploadMetadata(
+    headers: Record<string, string>, opts?: { ifMatchEtag?: string | null; mtime?: number; ctime?: number },
+  ): { sentMtime: number | null; sentCtime: number | null } {
+    // If-Match optimistic concurrency: a remote changed since this etag returns 412, mapped to PreconditionFailedError.
+    if (opts?.ifMatchEtag) headers['If-Match'] = `"${opts.ifMatchEtag.replace(/^"|"$/g, '')}"`;
+    // X-OC-MTime (Unix seconds) tells Nextcloud to preserve the local file's modification time.
+    const sentMtime = opts?.mtime ? Math.floor(opts.mtime / 1000) : null;
+    // X-OC-CTime (Unix seconds) sets the creation time (docs/spec.md §9.7); an invalid value is not sent.
+    const sentCtime = opts?.ctime !== undefined && isValidCreationMs(opts.ctime) ? creationSeconds(opts.ctime) : null;
+    if (sentMtime !== null) headers['X-OC-MTime'] = String(sentMtime);
+    if (sentCtime !== null) headers['X-OC-CTime'] = String(sentCtime);
+    return { sentMtime, sentCtime };
   }
 
   // PROPPATCH for the attributes the assembling MOVE did not acknowledge with `accepted`; only attributes that were sent are

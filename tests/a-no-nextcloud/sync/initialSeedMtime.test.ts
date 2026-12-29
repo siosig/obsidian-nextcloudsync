@@ -1,5 +1,6 @@
 // [SPEC:MT-6] A path that writes no content leaves the local mtime unchanged (docs/spec.md §9.6). The first-sync seed loop
 // (plan.unchanged: both sides identical) only records State; it never touches the local file or its mtime.
+import { describe, it, expect, doubles } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { RemoteFileInfo } from '../../../src/types';
 import { spec } from '../support/specRef';
@@ -16,7 +17,7 @@ const LOCAL_MTIME = Date.UTC(2024, 5, 15);
 function makeEngine(localAdapter: unknown, stateDB: unknown) {
   const opts = {
     app: {}, settings: SETTINGS, localAdapter,
-    stateDB, statusBar: { setProgress: jest.fn() }, webdavFactory: {},
+    stateDB, statusBar: { setProgress: doubles.fn() }, webdavFactory: {},
     pluginDir: '.obsidian/plugins/x', configDir: '.obsidian',
   };
   return new SyncEngine(opts as never);
@@ -38,14 +39,14 @@ async function runSeed(
   statNow: { mtime: number; size: number } = { size: 4, mtime: LOCAL_MTIME },
 ) {
   const localAdapter = {
-    atomicWrite: jest.fn(async () => undefined),
-    atomicWriteBinary: jest.fn(async () => undefined),
-    stat: jest.fn(async () => statNow),
+    atomicWrite: doubles.fn(async () => undefined),
+    atomicWriteBinary: doubles.fn(async () => undefined),
+    stat: doubles.fn(async () => statNow),
   };
-  const setFile = jest.fn();
+  const setFile = doubles.fn();
   const engine = makeEngine(localAdapter, { setFile });
   (engine as unknown as { client: unknown }).client = {};
-  (engine as unknown as { uploadStrategy: unknown }).uploadStrategy = { upload: jest.fn(async () => 'skipped') };
+  (engine as unknown as { uploadStrategy: unknown }).uploadStrategy = { upload: doubles.fn(async () => 'skipped') };
   const localFiles = new Map([[remote.path, { size: 4, mtime: LOCAL_MTIME }]]);
   await (engine as unknown as {
     executePlan(p: unknown, r: unknown[], s: unknown, l: unknown): Promise<void>;

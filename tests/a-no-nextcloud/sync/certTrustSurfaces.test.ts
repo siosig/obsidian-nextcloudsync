@@ -1,5 +1,6 @@
 // docs/spec.md §11.3: the guidance travels inside the request failure's `message`, so every sync surface
 // (notice, log, session result) shows it unchanged. These surfaces are unmodified code, fed a guided failure.
+import { describe, it, expect, beforeEach, doubles } from '../../testkit';
 import { Notice } from '../support/obsidian';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { DEFAULT_SETTINGS } from '../../../src/types';
@@ -18,21 +19,21 @@ describe('[SPEC:CTE-5] SyncEngine — an untrusted-certificate failure reaches e
   // Same assembly as the CONC-1 suite: createClient rejects, so ensureClient fails inside runSyncSession.
   function makeFailingEngine(failure: unknown) {
     const logs: string[] = [];
-    const createClient = jest.fn(async () => { throw withCertTrustGuidance(failure); });
+    const createClient = doubles.fn(async () => { throw withCertTrustGuidance(failure); });
     const opts = {
       app: {},
       settings: { ...DEFAULT_SETTINGS, syncOnWifiOnly: false },
       localAdapter: {},
       stateDB: {
-        setLastSyncTime: jest.fn(),
-        save: jest.fn(async () => undefined),
-        countConflicted: jest.fn(() => 0),
-        getSyncToken: jest.fn(() => null),
-        getAllFiles: jest.fn(() => []),
+        setLastSyncTime: doubles.fn(),
+        save: doubles.fn(async () => undefined),
+        countConflicted: doubles.fn(() => 0),
+        getSyncToken: doubles.fn(() => null),
+        getAllFiles: doubles.fn(() => []),
       },
-      statusBar: { setStatus: jest.fn(), setSyncComplete: jest.fn() },
+      statusBar: { setStatus: doubles.fn(), setSyncComplete: doubles.fn() },
       webdavFactory: { createClient },
-      logger: { log: jest.fn(async (m: string) => { logs.push(m); }) },
+      logger: { log: doubles.fn(async (m: string) => { logs.push(m); }) },
       pluginDir: '', configDir: '.obsidian',
     };
     const engine = new SyncEngine(opts as never) as unknown as SurfaceEngine;

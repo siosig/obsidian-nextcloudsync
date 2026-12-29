@@ -9,6 +9,7 @@
 // Two properties matter most. (a) A path that is not removed must never be reported as removed: a throw or a
 // leftover on disk reaches the caller, which keeps its tracking so the next sync retries. (b) The vault events
 // this plugin causes are marked as its own BEFORE the removal starts, so the watcher cannot feed them back.
+import { describe, it, expect, doubles, type Mock } from '../../../testkit';
 import {
   LocalRemovalDeps,
   TrashOption,
@@ -53,34 +54,34 @@ function build(opts: Options) {
 
   const adapter = {
     // `exists` and `list` answer from the same disk: the guard of docs/spec.md §9.3a compares them.
-    exists: jest.fn(async (p: string) => disk.has(p)),
-    list: jest.fn(async () => rootListing(
+    exists: doubles.fn(async (p: string) => disk.has(p)),
+    list: doubles.fn(async () => rootListing(
       [...disk].filter(([, kind]) => kind === 'file').map(([p]) => p),
       [...disk].filter(([, kind]) => kind === 'folder').map(([p]) => p),
     )),
-    stat: jest.fn(async (p: string) => {
+    stat: doubles.fn(async (p: string) => {
       calls.push(`stat:${p}`);
       if (opts.statThrows) throw opts.statThrows;
       const type = disk.get(p);
       return type ? { type, size: 0, mtime: 0, ctime: 0 } : null;
     }),
-    trashSystem: jest.fn(async (p: string) => {
+    trashSystem: doubles.fn(async (p: string) => {
       calls.push(`trashSystem:${p}`);
       if (opts.trashSystemThrows) throw opts.trashSystemThrows;
       const result = opts.trashSystemResult ?? true;
       if (result) removeUnlessStuck(p);
       return result;
     }),
-    trashLocal: jest.fn(async (p: string) => {
+    trashLocal: doubles.fn(async (p: string) => {
       calls.push(`trashLocal:${p}`);
       removeUnlessStuck(p);
       return true;
     }),
-    rmdir: jest.fn(async (p: string, recursive: boolean) => {
+    rmdir: doubles.fn(async (p: string, recursive: boolean) => {
       calls.push(`rmdir:${p}:${recursive}`);
       removeUnlessStuck(p);
     }),
-    remove: jest.fn(async (p: string) => {
+    remove: doubles.fn(async (p: string) => {
       calls.push(`remove:${p}`);
       removeUnlessStuck(p);
     }),
@@ -88,14 +89,14 @@ function build(opts: Options) {
 
   const vault: Record<string, unknown> = {
     adapter,
-    getAbstractFileByPath: jest.fn((p: string) => opts.index?.[p] ?? null),
+    getAbstractFileByPath: doubles.fn((p: string) => opts.index?.[p] ?? null),
   };
   if (opts.hasGetConfig !== false) {
-    vault.getConfig = jest.fn((key: string) => (key === 'trashOption' ? opts.trashOption : undefined));
+    vault.getConfig = doubles.fn((key: string) => (key === 'trashOption' ? opts.trashOption : undefined));
   }
-  const fileManager = { trashFile: jest.fn().mockResolvedValue(undefined) };
-  const markOwnEvent = jest.fn();
-  const log = jest.fn();
+  const fileManager = { trashFile: doubles.fn().mockResolvedValue(undefined) };
+  const markOwnEvent = doubles.fn();
+  const log = doubles.fn();
 
   const deps: LocalRemovalDeps = {
     app: { vault, fileManager } as unknown as LocalRemovalDeps['app'],
@@ -113,7 +114,7 @@ function build(opts: Options) {
 
 // Calls that remove something; `stat` is a read and is counted separately.
 const removalCalls = (calls: string[]): string[] => calls.filter((c) => !c.startsWith('stat:'));
-const markedPaths = (markOwnEvent: jest.Mock): string[] =>
+const markedPaths = (markOwnEvent: Mock): string[] =>
   markOwnEvent.mock.calls.map((c) => c[0] as string).sort();
 
 // `.archive/a` is a folder outside the vault index with tracked children; `.archive/a2` shares its prefix
@@ -135,7 +136,7 @@ const SUBTREE_MARKS = [FOLDER, '.archive/a/n1.md', '.archive/a/sub', '.archive/a
 
 describe('readTrashOption', () => {
   const vaultReturning = (value: unknown): VaultArg =>
-    ({ getConfig: jest.fn(() => value) }) as unknown as VaultArg;
+    ({ getConfig: doubles.fn(() => value) }) as unknown as VaultArg;
 
   it.each<[string, unknown, TrashOption]>([
     ["'system'", 'system', 'system'],
@@ -156,7 +157,7 @@ describe('readTrashOption', () => {
   it('[SPEC:LTR-1] asks the vault for the trashOption key', () => {
     const vault = vaultReturning('local');
     readTrashOption(vault);
-    expect((vault as unknown as { getConfig: jest.Mock }).getConfig).toHaveBeenCalledWith('trashOption');
+    expect((vault as unknown as { getConfig: Mock }).getConfig).toHaveBeenCalledWith('trashOption');
   });
 });
 

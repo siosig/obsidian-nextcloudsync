@@ -1,5 +1,6 @@
 // First uploads from the engine (docs/spec.md §9.7): the initial-sync upload and a brand-new local file both
 // send the local creation time as X-OC-CTime, unless the server already holds a smaller valid value.
+import { describe, it, expect, doubles } from '../../../testkit';
 import { RemoteFileInfo, SyncSessionSummary } from '../../../../src/types';
 import { sha256 } from '../../../../src/util/hash';
 import { buildEngine, makeLocalAdapter, makeSummary, remoteOf, toBuf } from '../../support/engineHarness';
@@ -30,10 +31,10 @@ function setup(support: CreationTimeSupport, ctimes: Record<string, number> = { 
   const adapter = {
     ...base,
     listVaultFiles: () => [{ path: PATH, size, mtime: MTIME }],
-    list: jest.fn(async () => ({ files: [], folders: [] })),
+    list: doubles.fn(async () => ({ files: [], folders: [] })),
   };
-  const upload = jest.fn(async () => 'uploaded' as const);
-  const client = { statFile: jest.fn(async () => null) };
+  const upload = doubles.fn(async () => 'uploaded' as const);
+  const client = { statFile: doubles.fn(async () => null) };
   return { adapter, upload, client, size };
 }
 
@@ -42,7 +43,7 @@ async function runInitialUpload(support: CreationTimeSupport, remote: RemoteFile
   if (duringUpload) upload.mockImplementation(async () => { duringUpload(adapter.files); return 'uploaded' as const; });
   const { engine, stateDB } = await buildEngine(adapter as never, client, {}, { upload });
   // buildEngine's status bar is an empty object; executePlan reports progress through it.
-  (engine as unknown as { opts: { statusBar: unknown } }).opts.statusBar = { setProgress: jest.fn() };
+  (engine as unknown as { opts: { statusBar: unknown } }).opts.statusBar = { setProgress: doubles.fn() };
   const localFiles: LocalStats = new Map([[PATH, { size, mtime: MTIME }]]);
   await (engine as unknown as Internals).executePlan(
     { uploads: [PATH], downloads: [], conflicts: [], deletes: [], unchanged: [], unchangedSignatures: new Map() },
@@ -55,7 +56,7 @@ async function runNewLocalFile(support: CreationTimeSupport) {
   const { adapter, upload, client } = setup(support);
   const { engine } = await buildEngine(adapter as never, client, {}, { upload });
   const internals = engine as unknown as Internals;
-  const uploadFile = jest.spyOn(internals, 'uploadFile');
+  const uploadFile = doubles.spyOn(internals, 'uploadFile');
   await internals.processLocalModifications([], makeSummary(), false);
   return { upload, uploadFile };
 }

@@ -1,7 +1,8 @@
 // The expansion circuit breaker. With an empty base (the State DB stores only hashes) reconcile-text can DUPLICATE
 // shared blocks; the guard downgrades such a bloated "clean" merge to a conflict so the corrupted body is never written.
-// The block-duplication case runs the REAL reconcile-text; the length-overflow case uses a mocked reconcile (isolated
-// module) to force an over-long merge.
+// The block-duplication case runs the REAL reconcile-text; the length-overflow case uses a mocked reconcile to force an
+// over-long merge and lives in expansionGuardOverflow.test.ts (its own process).
+import { describe, it, expect } from '../../testkit';
 import { MergeEngine } from '../../../src/sync/merge/MergeEngine';
 
 describe('[SPEC:CSF-5] expansion guard — block duplication (real reconcile, SC-009)', () => {
@@ -22,22 +23,5 @@ describe('[SPEC:CSF-5] expansion guard — block duplication (real reconcile, SC
     const r = engine.merge('', 'line1\nLOCAL\nline3', 'line1\nline3\nREMOTE');
     expect(r.success).toBe(true);
     expect(r.hadConflicts).toBe(false);
-  });
-});
-
-describe('[SPEC:CSF-5] expansion guard — length overflow (mocked reconcile)', () => {
-  it('[SPEC:CSF-5] a merged body longer than local+remote combined is treated as a conflict', () => {
-    jest.isolateModules(() => {
-      // Force reconcile to return a body far longer than the two inputs combined.
-      jest.doMock('reconcile-text', () => ({
-        reconcile: (_b: string, l: string, r: string) => ({ text: (l + r).repeat(5) }),
-      }));
-      jest.doMock('node-diff3', () => ({ diff3Merge: () => [{ ok: [] }] }));
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { MergeEngine: ME } = require('../../../src/sync/merge/MergeEngine') as typeof import('../../../src/sync/merge/MergeEngine');
-      const engine = new ME();
-      const res = engine.merge('', 'alpha', 'bravo');
-      expect(res.hadConflicts).toBe(true); // downgraded to a conflict (success stays true)
-    });
   });
 });

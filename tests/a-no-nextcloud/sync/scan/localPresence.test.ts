@@ -4,6 +4,7 @@
 // the folders the disk walk found outside it. stat answers null only for ENOENT: every other failure
 // is treated as present, so an unanswerable check can never lead to a deletion.
 import { normalizePath, Vault } from 'obsidian';
+import { describe, it, expect, doubles } from '../../../testkit';
 import {
   probeLocalPresence,
   probeLocalPresenceAll,
@@ -17,12 +18,12 @@ const FOLDER_STAT: Stat = { type: 'folder', size: 0, mtime: 0, ctime: 0 };
 const FILE_STAT: Stat = { type: 'file', size: 3, mtime: 1, ctime: 1 };
 
 function makeAdapter(stat: (p: string) => Promise<Stat>) {
-  const statMock = jest.fn(stat);
+  const statMock = doubles.fn(stat);
   return { adapter: { stat: statMock }, statMock };
 }
 
 function makeLogger() {
-  const log = jest.fn();
+  const log = doubles.fn();
   return { logger: { log }, log };
 }
 

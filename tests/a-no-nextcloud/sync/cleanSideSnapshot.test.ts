@@ -1,7 +1,9 @@
 // Capture, recovery and self-heal of the clean-side snapshot. The real reconcile-text + node-diff3 run (no mocks),
 // so a same-line conflict produces markers (clean:false) and both clean sides must be captured first. (docs/spec.md §6.4)
 import { DataAdapter } from 'obsidian';
+import { describe, it, expect, doubles, type Mock } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
+import type { TransferService } from '../../../src/sync/transfer/TransferService';
 import { CleanSideStore } from '../../../src/data/CleanSideStore';
 import { DEFAULT_SETTINGS, DavSyncSettings, FileState, RemoteFileInfo, SyncSessionSummary } from '../../../src/types';
 
@@ -13,11 +15,11 @@ const DIR = '.obsidian/plugins/nextcloud-sync';
 function fakeAdapter(): DataAdapter {
   const files: Record<string, string> = {};
   return {
-    read: jest.fn(async (p: string) => { if (!(p in files)) throw new Error('ENOENT'); return files[p]; }),
-    write: jest.fn(async (p: string, d: string) => { files[p] = d; }),
-    exists: jest.fn(async (p: string) => p in files),
-    remove: jest.fn(async (p: string) => { delete files[p]; }),
-    rename: jest.fn(async (f: string, t: string) => { files[t] = files[f]; delete files[f]; }),
+    read: doubles.fn(async (p: string) => { if (!(p in files)) throw new Error('ENOENT'); return files[p]; }),
+    write: doubles.fn(async (p: string, d: string) => { files[p] = d; }),
+    exists: doubles.fn(async (p: string) => p in files),
+    remove: doubles.fn(async (p: string) => { delete files[p]; }),
+    rename: doubles.fn(async (f: string, t: string) => { files[t] = files[f]; delete files[f]; }),
   } as unknown as DataAdapter;
 }
 
@@ -39,29 +41,29 @@ interface HarnessOpts {
 async function buildHarness(o: HarnessOpts) {
   const cleanSideStore = new CleanSideStore(fakeAdapter(), DIR, 'dev1');
   await cleanSideStore.load();
-  const baseStore = { get: jest.fn(() => o.base), set: jest.fn(), delete: jest.fn(), requestSave: jest.fn(), flush: jest.fn(async () => undefined) };
+  const baseStore = { get: doubles.fn(() => o.base), set: doubles.fn(), delete: doubles.fn(), requestSave: doubles.fn(), flush: doubles.fn(async () => undefined) };
 
-  const atomicWrite = jest.fn(async (_p: string, _d: string) => undefined);
-  const atomicWriteBinary = jest.fn(async (_p: string, _d: ArrayBuffer) => undefined);
+  const atomicWrite = doubles.fn(async (_p: string, _d: string) => undefined);
+  const atomicWriteBinary = doubles.fn(async (_p: string, _d: ArrayBuffer) => undefined);
   const localAdapter = {
-    stat: jest.fn(async () => ({ size: enc.encode(o.local).byteLength, mtime: 1000 })),
-    read: jest.fn(async () => o.local),
-    readBinary: jest.fn(async () => toBuf(o.local)),
+    stat: doubles.fn(async () => ({ size: enc.encode(o.local).byteLength, mtime: 1000 })),
+    read: doubles.fn(async () => o.local),
+    readBinary: doubles.fn(async () => toBuf(o.local)),
     atomicWrite, atomicWriteBinary,
   };
-  const setFile = jest.fn();
+  const setFile = doubles.fn();
   const stateDB = {
-    setFile, getFile: jest.fn(() => o.stateFile), setRemoteRootEtag: jest.fn(),
-    save: jest.fn(async () => undefined), requestSave: jest.fn(),
+    setFile, getFile: doubles.fn(() => o.stateFile), setRemoteRootEtag: doubles.fn(),
+    save: doubles.fn(async () => undefined), requestSave: doubles.fn(),
   };
-  const upload = jest.fn(async (_client: unknown, _path: string, _data: ArrayBuffer, _mtime: number) => 'uploaded' as const);
+  const upload = doubles.fn(async (_client: unknown, _path: string, _data: ArrayBuffer, _mtime: number) => 'uploaded' as const);
   const remoteInfo: RemoteFileInfo = {
     path: PATH, fileId: 'fid-1', checksum: 'rem-checksum', etag: 'etag-1',
     size: enc.encode(o.remote).byteLength, lastModified: 2000,
   };
   const client = {
-    downloadFile: jest.fn(async () => toBuf(o.remote)),
-    getFiles: jest.fn(async () => [remoteInfo]),
+    downloadFile: doubles.fn(async () => toBuf(o.remote)),
+    getFiles: doubles.fn(async () => [remoteInfo]),
   };
 
   const engine = new SyncEngine({
@@ -150,6 +152,19 @@ describe('[SPEC:CSS-2][SPEC:CSS-4][SPEC:CSS-6] recover a real clean side from th
     expect(h.cleanSideStore.get(PATH)).toBeUndefined();
   });
 
+  it('a clean side the server does not take rejects, releases the lock and leaves local and the snapshot alone', async () => {
+    const h = await withSnapshot();
+    const { transfer } = h.engine as unknown as { transfer: TransferService };
+    doubles.spyOn(transfer, 'acquireLock').mockResolvedValue('token-1');
+    const release = doubles.spyOn(transfer, 'releaseLock').mockResolvedValue(undefined);
+    h.upload.mockResolvedValue('skipped' as never);
+    await expect(h.engine.applyCleanLocal(PATH)).rejects.toThrow('Upload skipped (over the size limit)');
+    expect(release).toHaveBeenCalledWith(h.client, PATH, 'token-1');
+    expect(h.atomicWriteBinary).not.toHaveBeenCalled();
+    expect(h.setFile).not.toHaveBeenCalled();
+    expect(h.cleanSideStore.get(PATH)).toBeDefined();
+  });
+
   it('[SPEC:CSS-3] cleanSideMetrics returns the captured clean sides metrics (for Latest/Biggest)', async () => {
     const h = await withSnapshot();
     expect(h.engine.cleanSideMetrics(PATH)).toEqual({ localMtime: 3000, remoteMtime: 1000, localSize: 11, remoteSize: 12 });
@@ -182,8 +197,8 @@ describe('[SPEC:CSS-6][SPEC:CSS-8] self-heal sweep drops snapshots for converged
     // Two snapshots; stateDB says only 'still.md' is still conflicted.
     h.cleanSideStore.set('gone.md', { local: 'a', remote: 'b', localMtime: 1, remoteMtime: 1, localSize: 1, remoteSize: 1 });
     h.cleanSideStore.set('still.md', { local: 'a', remote: 'b', localMtime: 1, remoteMtime: 1, localSize: 1, remoteSize: 1 });
-    (h.engine as unknown as { opts: { stateDB: { getFile: jest.Mock } } }).opts.stateDB.getFile =
-      jest.fn((p: string) => (p === 'still.md' ? conflicted : { ...conflicted, path: p, isConflicted: false }));
+    (h.engine as unknown as { opts: { stateDB: { getFile: Mock } } }).opts.stateDB.getFile =
+      doubles.fn((p: string) => (p === 'still.md' ? conflicted : { ...conflicted, path: p, isConflicted: false }));
 
     (h.engine as unknown as { sweepResolvedSnapshots(): void }).sweepResolvedSnapshots();
 

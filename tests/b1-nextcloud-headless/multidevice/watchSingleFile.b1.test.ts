@@ -4,6 +4,7 @@
 // overwriting edits from another device): a different-line edit on another device survives (merged), a same-line clash
 // resolves per `conflictStrategy` exactly like `syncManual`, the two entry points converge on an identical result from
 // the same start (C-3), and a converged FileState after an upload never triggers a redundant download/upload (C-4).
+import { it, expect, beforeAll, afterAll, doubles, type Mock } from '../../testkit';
 import { describeLive } from '../support/env';
 import { setupWorkspace } from '../support/workspace';
 import { cleanupWorkspace, IsolatedWorkspace } from '../support/isolation';
@@ -171,9 +172,9 @@ describeLive('Layer B — watch-mode single-file sync (feature 064 / issue #23)'
     // Scoped per path on purpose: this device is fresh and the workspace is shared with the other
     // cases in this file, so its full sync legitimately downloads THEIR notes. Asserting "never
     // called" would fail for a reason that has nothing to do with the clause under test.
-    const downloadSpy = jest.spyOn(d.client, 'downloadFile');
-    const uploadSpy = jest.spyOn(d.client, 'uploadFile');
-    const touched = (spy: jest.SpyInstance): boolean =>
+    const downloadSpy = doubles.spyOn(d.client, 'downloadFile');
+    const uploadSpy = doubles.spyOn(d.client, 'uploadFile');
+    const touched = (spy: Mock): boolean =>
       spy.mock.calls.some(([p]) => p === file);
 
     await d.engine.syncSingleFile(file); // watch mode: local-unchanged fast path

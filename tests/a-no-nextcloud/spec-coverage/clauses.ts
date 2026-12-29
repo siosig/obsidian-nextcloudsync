@@ -26,7 +26,7 @@ const SF_AGG = 'sync-folder subcategory aggregated under CG/SF-1; dedicated spli
 // skipped tests.
 const DEFER_HARNESS = 'b-1 e2e deferred (it.skip) — engine-level, needs a SyncEngine harness';
 const DEFER_SERVER = 'b-1 e2e deferred (it.skip) — cannot force the required live-server condition from a test';
-// jest runs under testEnvironment 'node' (no `document`, no real Modal/Setting), so SyncStatusModal DOM
+// The tests run under plain Node (no `document`, no real Modal/Setting), so SyncStatusModal DOM
 // rendering and main.ts host wiring are waived to the b-2 UI layer / manual check; the pure batch logic
 // is covered by BRC-1..7/9.
 const BRC_DOM =
@@ -112,8 +112,8 @@ export const CLAUSES: Clause[] = [
   // counted against a threshold.
   { id: 'CF-10', source: 'report/mock_test.md §3.F', layer: 'b-1' },
   { id: 'CF-11', source: 'report/mock_test.md §3.F', layer: 'b-1' },
-  // F4 resolved: Diff3Strategy uses diff3Merge; verified at layer a.
-  { id: 'CF-12', source: 'specs/main/spec.md §6.2 / §18 (F4 resolved)', layer: 'a' },
+  // MergeEngine uses diff3Merge; verified at layer a.
+  { id: 'CF-12', source: 'specs/main/spec.md §6.2 / §18', layer: 'a' },
   { id: 'CF-13', source: 'report/mock_test.md §3.F', layer: 'b-1', waiver: 'CF-13 If-Match 412 → conflict routing: b-1 e2e deferred (it.skip, engine-level); the 412→PreconditionFailedError client unit is exercised at layer a' },
   // F5 resolved: MergeEngine.mergeText feeds the real diff3 region count to the maxConflictRegions
   // breaker, so body conflicts reach conflictFailurePolicy once the cap is exceeded. Verified at layer a
@@ -539,7 +539,7 @@ export const CLAUSES: Clause[] = [
   { id: 'DSD-14', source: 'docs/spec.md §15 (typing into a text control, flipping another toggle and changing a slider keep the row set; the edited field keeps its focus and its text, and text typed but not yet added in Add excluded folder survives, which a rebuild would discard)', layer: 'b-2' },
   { id: 'DOC-1', source: 'docs/spec.md §19 (every docs/spec.md / docs/plan.md section reference in a comment resolves to a heading)', layer: 'a' },
   { id: 'DOC-2', source: 'docs/spec.md §19 (no comment references a private path or carries a feature-number history marker)', layer: 'a' },
-  { id: 'DEP-1', source: 'docs/spec.md §20 (typescript is held at 6.0.3 in the lockfile, webdriverio resolves to one version, minAppVersion is 1.13.0, every specifier is a caret range, and tslib, mocha, @types/mocha, semver, @types/semver and @secretlint/secretlint-rule-* are not direct dependencies)', layer: 'a' },
+  { id: 'DEP-1', source: 'docs/spec.md §20 (TypeScript 7 provides tsc and checks sources and tests in the build, the typescript name resolves to the 6.0 API package, webdriverio resolves to one version, minAppVersion is 1.13.0, every specifier is a caret range, and tslib, mocha, @types/mocha, semver, @types/semver and @secretlint/secretlint-rule-* are not direct dependencies)', layer: 'a' },
   { id: 'DEP-2', source: 'docs/spec.md §15 / §20 (the app-password SecretComponent stores the chosen secret ID and shows the default ID when none is stored)', layer: 'a' },
   { id: 'DEP-3', source: 'docs/spec.md §15 / §20 (a null selection from SecretComponent is stored as the unset value and resolves to the default secret ID at read time)', layer: 'a' },
   { id: 'DEP-4', source: 'docs/spec.md §20 (a three-way merge whose two sides are identical returns exactly that text for an empty, equal or different base)', layer: 'a' },

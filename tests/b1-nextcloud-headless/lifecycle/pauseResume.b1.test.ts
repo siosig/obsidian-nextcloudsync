@@ -1,5 +1,6 @@
 // Lifecycle — pause / resume mid-sync against a live server (FR-016): an interrupted batch of uploads resumed by a
 // fresh client must show no duplication, no lost work, and convergence.
+import { it, expect, beforeAll, afterAll } from '../../testkit';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { describeLive } from '../support/env';
 import { makeClient } from '../support/clientFactory';

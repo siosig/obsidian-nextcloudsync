@@ -3,6 +3,7 @@
 // The disk resolves names like a case-insensitive file system, plus a rule `canonicalName` does not model (U+00AD), so
 // these cases are ones the list of spellings alone cannot refuse.
 import { Vault } from 'obsidian';
+import { describe, it, expect, doubles } from '../../testkit';
 import { LocalAdapter } from '../../../src/data/LocalAdapter';
 import {
   ProtectedPathError,
@@ -146,7 +147,7 @@ describe('[SPEC:EXCL-ALIAS-5] ProtectedPathGuard keeps the root listing', () => 
 describe('[SPEC:EXCL-ALIAS-5] ProtectedPathGuard failure paths and concurrency', () => {
   it('a failing listing fails the check with that error and never allows', async () => {
     const disk = vaultDisk();
-    jest.spyOn(disk.adapter, 'list').mockRejectedValue(new Error('listing boom'));
+    doubles.spyOn(disk.adapter, 'list').mockRejectedValue(new Error('listing boom'));
     const guard = guardFor(disk);
     await expect(guard.assertAllowed(`${UNMODELLED_GIT}/hooks/x`)).rejects.toThrow('listing boom');
     await expect(guard.assertAllowed('Notes/a.md')).rejects.toThrow('listing boom');
@@ -154,13 +155,13 @@ describe('[SPEC:EXCL-ALIAS-5] ProtectedPathGuard failure paths and concurrency',
 
   it('a failing existence check fails the check with that error', async () => {
     const disk = vaultDisk();
-    jest.spyOn(disk.adapter, 'exists').mockRejectedValue(new Error('exists boom'));
+    doubles.spyOn(disk.adapter, 'exists').mockRejectedValue(new Error('exists boom'));
     await expect(guardFor(disk).assertAllowed('Notes/a.md')).rejects.toThrow('exists boom');
   });
 
   it('a listing that failed once does not stay failed: the next check reads again', async () => {
     const disk = vaultDisk();
-    const list = jest.spyOn(disk.adapter, 'list').mockRejectedValueOnce(new Error('listing boom'));
+    const list = doubles.spyOn(disk.adapter, 'list').mockRejectedValueOnce(new Error('listing boom'));
     const guard = guardFor(disk);
     await expect(guard.assertAllowed('Notes/a.md')).rejects.toThrow('listing boom');
     await expect(guard.assertAllowed('Notes/a.md')).resolves.toBeUndefined();

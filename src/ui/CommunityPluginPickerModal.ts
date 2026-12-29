@@ -1,7 +1,7 @@
 import { App, Modal, Setting } from 'obsidian';
 import type { PluginCandidate, PluginCandidateList } from '../sync/plugins/candidates';
 
-export interface CommunityPluginPickerOptions {
+interface CommunityPluginPickerOptions {
   load(): Promise<PluginCandidateList>;
   current: readonly string[];
   apply(chosen: string[]): Promise<void>;

@@ -2,6 +2,7 @@
 // be downloaded, changed or deleted, because Obsidian resolves such a path to a real file anywhere on the device.
 // The entry is prepared and inspected with raw WebDAV requests, since the plugin's own client refuses these paths.
 import { requestUrl, RequestUrlResponse } from 'obsidian';
+import { it, expect, beforeAll, afterAll } from '../../testkit';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { encodeRemoteUrl } from '../../../src/network/remotePath';
 import { authHeaderOf, baseUrlOf } from '../support/clientFactory';

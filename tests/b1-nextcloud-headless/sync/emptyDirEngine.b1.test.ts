@@ -1,5 +1,6 @@
 // Layer B — full SyncEngine against a live Nextcloud: a folder emptied on one device is pruned from the remote AND
 // from the other device on its next sync.
+import { it, expect, beforeAll, afterAll } from '../../testkit';
 import { describeLive } from '../support/env';
 import { setupWorkspace } from '../support/workspace';
 import { cleanupWorkspace, IsolatedWorkspace } from '../support/isolation';

@@ -1,4 +1,5 @@
 import type { RequestUrlParam, RequestUrlResponse } from 'obsidian';
+import { describe, it, expect, beforeEach, afterEach, doubles, type Mock } from '../../testkit';
 import { requestUrl } from '../support/obsidian';
 import { LoginFlowV2 } from '../../../src/auth/LoginFlowV2';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
@@ -16,7 +17,7 @@ import { DEFAULT_SETTINGS, DavSyncSettings, LoginFlowInit } from '../../../src/t
 // The request boundary of the untrusted-server-certificate guidance (docs/spec.md §11.3): every place that issues a
 // request rejects with CertTrustError for a failure measured on a runtime, and passes every other outcome through unchanged.
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 const ANDROID_FULL =
   'Request Failed. SSLHandshakeException java.security.cert.CertPathValidatorException: Trust anchor for certification path not found.';
@@ -82,12 +83,12 @@ function expectGuided(caught: unknown, failure: unknown, platform: CertTrustPlat
 const DEFAULT_RESPONSE = (): Promise<RequestUrlResponse> => Promise.resolve(response(200));
 
 beforeEach(() => {
-  jest.useFakeTimers();
+  doubles.useFakeTimers();
   mockRequestUrl.mockReset();
 });
 
 afterEach(() => {
-  jest.useRealTimers();
+  doubles.useRealTimers();
   mockRequestUrl.mockReset();
   // Back to the default implementation of support/obsidian.ts (a 200 response).
   mockRequestUrl.mockImplementation(DEFAULT_RESPONSE);
@@ -144,8 +145,8 @@ describe('[SPEC:CTE-3] an untrusted-issuer failure reaches the caller as CertTru
       mockRequestUrl.mockImplementation(() => Promise.reject(new Error(DESKTOP_TEXT)));
 
       const outcome = rejectionOf(new StandardWebDAVClient(settings, () => 'pw', 'Vault').statFile('Notes/a.md'));
-      await jest.advanceTimersByTimeAsync(1000); // 1st backoff -> retry #1
-      await jest.advanceTimersByTimeAsync(2000); // 2nd backoff -> retry #2
+      await doubles.advanceTimersByTimeAsync(1000); // 1st backoff -> retry #1
+      await doubles.advanceTimersByTimeAsync(2000); // 2nd backoff -> retry #2
       const caught = await outcome;
 
       expect(mockRequestUrl).toHaveBeenCalledTimes(3); // initial + 2 retries
@@ -161,8 +162,8 @@ describe('[SPEC:CTE-3] an untrusted-issuer failure reaches the caller as CertTru
         lines.push(msg);
       });
       const outcome = rejectionOf(client.statFile('Notes/a.md'));
-      await jest.advanceTimersByTimeAsync(1000); // 1st backoff -> retry #1
-      await jest.advanceTimersByTimeAsync(2000); // 2nd backoff -> retry #2
+      await doubles.advanceTimersByTimeAsync(1000); // 1st backoff -> retry #1
+      await doubles.advanceTimersByTimeAsync(2000); // 2nd backoff -> retry #2
       const caught = await outcome;
 
       expect(mockRequestUrl).toHaveBeenCalledTimes(3); // initial + 2 retries
@@ -188,7 +189,7 @@ describe('[SPEC:CTE-3] an untrusted-issuer failure reaches the caller as CertTru
       mockRequestUrl.mockReturnValue(new Promise<RequestUrlResponse>(() => undefined)); // a hung request
 
       const outcome = rejectionOf(requestUrlWithTimeout(PARAMS, 30000));
-      await jest.advanceTimersByTimeAsync(30000);
+      await doubles.advanceTimersByTimeAsync(30000);
 
       expectTimeout(await outcome);
     });
@@ -202,9 +203,9 @@ describe('[SPEC:CTE-3] an untrusted-issuer failure reaches the caller as CertTru
       );
 
       const outcome = rejectionOf(requestUrlWithTimeout(PARAMS, 30000));
-      await jest.advanceTimersByTimeAsync(30000);
+      await doubles.advanceTimersByTimeAsync(30000);
       rejectLate(new Error(ANDROID_FULL)); // arrives after the timer already settled the promise
-      await jest.advanceTimersByTimeAsync(0);
+      await doubles.advanceTimersByTimeAsync(0);
 
       expectTimeout(await outcome);
     });

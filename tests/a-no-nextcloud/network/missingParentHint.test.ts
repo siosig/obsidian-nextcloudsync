@@ -1,6 +1,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { requestUrl } from 'obsidian';
+import { describe, it, expect, beforeEach, type Mock } from '../../testkit';
 import { mkcolStrict } from '../../../src/network/remotePath';
 import { RemoteDirCache } from '../../../src/network/RemoteDirCache';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
@@ -12,7 +13,7 @@ import {
 // A Server URL whose trailing subfolder does not exist makes the vault-folder MKCOL answer 409. The message must say so
 // (docs/spec.md §11.2) without changing what the plugin does.
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 const BASE = 'https://nc/remote.php/dav/files/alice/Test';
 const ctx = { baseUrl: BASE, authHeader: 'Basic redacted', timeoutMs: 0 };

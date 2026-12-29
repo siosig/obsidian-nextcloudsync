@@ -3,6 +3,7 @@
 // upload, so it is the live counterpart of the two ceiling paths: a file over the ceiling arrives in ranges, and an upload
 // over the ceiling is refused without a single PUT (docs/spec.md §9.4b).
 import { createHash } from 'node:crypto';
+import { it, expect } from '../../testkit';
 import { WebDAVFactory } from '../../../src/network/WebDAVFactory';
 import { IWebDAVClient } from '../../../src/network/IWebDAVClient';
 import type { StagingWriter } from '../../../src/data/LocalAdapter';

@@ -1,4 +1,4 @@
-// Shared by DiffModal and CompareModal so both render diffs identically.
+// Diff rendering for CompareModal.
 
 type DiffRow = { left?: string; right?: string; type: 'same' | 'del' | 'add' };
 

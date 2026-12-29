@@ -1,3 +1,4 @@
+import { describe, it, expect, doubles } from '../../testkit';
 import { StateDB } from '../../../src/data/StateDB';
 import { DavSyncSettings, DEFAULT_SETTINGS, FileState, RemoteFileInfo, SyncSessionSummary } from '../../../src/types';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
@@ -58,15 +59,15 @@ describe('StateDB integration with SyncEngine logic', () => {
   function makeAdapter(files: Record<string, string> = {}) {
     const store = { ...files };
     return {
-      read: jest.fn(async (p: string) => store[p] ?? ''),
-      write: jest.fn(async (p: string, d: string) => { store[p] = d; }),
-      readBinary: jest.fn(),
-      writeBinary: jest.fn(),
-      exists: jest.fn(async (p: string) => p in store),
-      remove: jest.fn(async (p: string) => { delete store[p]; }),
-      rename: jest.fn(async (from: string, to: string) => { store[to] = store[from]; delete store[from]; }),
-      stat: jest.fn(),
-      list: jest.fn(),
+      read: doubles.fn(async (p: string) => store[p] ?? ''),
+      write: doubles.fn(async (p: string, d: string) => { store[p] = d; }),
+      readBinary: doubles.fn(),
+      writeBinary: doubles.fn(),
+      exists: doubles.fn(async (p: string) => p in store),
+      remove: doubles.fn(async (p: string) => { delete store[p]; }),
+      rename: doubles.fn(async (from: string, to: string) => { store[to] = store[from]; delete store[from]; }),
+      stat: doubles.fn(),
+      list: doubles.fn(),
     };
   }
 
@@ -109,22 +110,22 @@ describe('SyncEngine.handleConflict — strategy actions (feature 037)', () => {
   ) {
     const localMtime = opts.localMtime ?? 1000;
     const remoteMtime = opts.remoteMtime ?? 2000;
-    const setFile = jest.fn();
-    const atomicWrite = jest.fn(async () => undefined);
-    const atomicWriteBinary = jest.fn(async () => undefined);
-    const upload = jest.fn(async () => 'uploaded' as const);
+    const setFile = doubles.fn();
+    const atomicWrite = doubles.fn(async () => undefined);
+    const atomicWriteBinary = doubles.fn(async () => undefined);
+    const upload = doubles.fn(async () => 'uploaded' as const);
 
     const localAdapter = {
-      stat: jest.fn(async () => ({ size: enc.encode(localContent).byteLength, mtime: localMtime })),
-      read: jest.fn(async () => localContent),
-      readBinary: jest.fn(async () => toBuf(localContent)),
+      stat: doubles.fn(async () => ({ size: enc.encode(localContent).byteLength, mtime: localMtime })),
+      read: doubles.fn(async () => localContent),
+      readBinary: doubles.fn(async () => toBuf(localContent)),
       atomicWrite,
       atomicWriteBinary,
     };
-    const setRemoteRootEtag = jest.fn();
-    const stateDB = { setFile, getFile: jest.fn(() => undefined), setRemoteRootEtag };
+    const setRemoteRootEtag = doubles.fn();
+    const stateDB = { setFile, getFile: doubles.fn(() => undefined), setRemoteRootEtag };
     const client = {
-      downloadFile: jest.fn(async () => toBuf(remoteContent)),
+      downloadFile: doubles.fn(async () => toBuf(remoteContent)),
     };
 
     const opts2 = {
@@ -304,17 +305,17 @@ describe('SyncEngine.processRemoteDeletion — out-of-scope safety', () => {
     opts: { bookmarks?: boolean; onDisk?: Record<string, 'file' | 'folder'> } = {},
   ) {
     const disk = new Map(Object.entries(opts.onDisk ?? {}));
-    const stat = jest.fn(async (p: string) => {
+    const stat = doubles.fn(async (p: string) => {
       const type = disk.get(p);
       return type ? { type, size: 0, mtime: 0, ctime: 0 } : null;
     });
-    const trashSystem = jest.fn(async (p: string) => { disk.delete(p); return true; });
-    const trashLocal = jest.fn(async () => undefined);
-    const remove = jest.fn(async () => undefined);
-    const rmdir = jest.fn(async () => undefined);
-    const trashFile = jest.fn(async () => undefined);
-    const getAbstractFileByPath = jest.fn((p: string) => getAbstractFile(p));
-    const deleteFile = jest.fn();
+    const trashSystem = doubles.fn(async (p: string) => { disk.delete(p); return true; });
+    const trashLocal = doubles.fn(async () => undefined);
+    const remove = doubles.fn(async () => undefined);
+    const rmdir = doubles.fn(async () => undefined);
+    const trashFile = doubles.fn(async () => undefined);
+    const getAbstractFileByPath = doubles.fn((p: string) => getAbstractFile(p));
+    const deleteFile = doubles.fn();
 
     const app = {
       vault: { adapter: {
@@ -330,7 +331,7 @@ describe('SyncEngine.processRemoteDeletion — out-of-scope safety', () => {
     };
     // getAllFiles/getAllDirs/deleteDir: the deletion sink forgets a trashed folder's whole subtree, so it
     // enumerates tracking even for a plain file path (where it finds nothing).
-    const stateDB = { deleteFile, getAllFiles: () => [], getAllDirs: () => [], deleteDir: jest.fn() };
+    const stateDB = { deleteFile, getAllFiles: () => [], getAllDirs: () => [], deleteDir: doubles.fn() };
     const bookmarks = opts.bookmarks ?? false;
     const settings = {
       configDir: '.obsidian',
@@ -422,14 +423,14 @@ describe('SyncEngine.processRemoteFile — stale conflict-flag clearing', () => 
   };
 
   function buildHarness(base: FileState) {
-    const setFile = jest.fn();
+    const setFile = doubles.fn();
     const localAdapter = {
       // The stat signature matches base.localMtime/localSize so the fast-path treats the file as
       // unchanged and does NOT recompute the hash → localChanged stays false.
-      stat: jest.fn(async () => ({ size: base.size, mtime: base.mtime })),
-      readBinary: jest.fn(async () => new ArrayBuffer(0)),
+      stat: doubles.fn(async () => ({ size: base.size, mtime: base.mtime })),
+      readBinary: doubles.fn(async () => new ArrayBuffer(0)),
     };
-    const stateDB = { getFile: jest.fn(() => base), setFile, getLastSyncTime: jest.fn(() => 0) };
+    const stateDB = { getFile: doubles.fn(() => base), setFile, getLastSyncTime: doubles.fn(() => 0) };
     const opts = {
       app: {}, settings: {}, localAdapter, stateDB,
       statusBar: {}, webdavFactory: {}, pluginDir: '', configDir: '.obsidian',
@@ -485,13 +486,13 @@ describe('SyncEngine.processRemoteFile — divergent (corrupt) baseline detectio
   };
 
   function buildHarness(base: FileState, localData: ArrayBuffer, localSize: number, localMtime: number) {
-    const setFile = jest.fn();
-    const handleConflict = jest.fn(async () => undefined);
+    const setFile = doubles.fn();
+    const handleConflict = doubles.fn(async () => undefined);
     const localAdapter = {
-      stat: jest.fn(async () => ({ size: localSize, mtime: localMtime })),
-      readBinary: jest.fn(async () => localData),
+      stat: doubles.fn(async () => ({ size: localSize, mtime: localMtime })),
+      readBinary: doubles.fn(async () => localData),
     };
-    const stateDB = { getFile: jest.fn(() => base), setFile };
+    const stateDB = { getFile: doubles.fn(() => base), setFile };
     const opts = {
       app: {}, settings: {}, localAdapter, stateDB,
       statusBar: {}, webdavFactory: {}, pluginDir: '', configDir: '.obsidian',
@@ -530,13 +531,13 @@ describe('SyncEngine.processRemoteFile — divergent (corrupt) baseline detectio
       size: localData.byteLength, mtime: 1000, remoteFileId: 'fid-1', isConflicted: false,
     };
     const remoteConverged: RemoteFileInfo = { ...remote, size: localData.byteLength };
-    const setFile = jest.fn();
-    const handleConflict = jest.fn(async () => undefined);
+    const setFile = doubles.fn();
+    const handleConflict = doubles.fn(async () => undefined);
     const localAdapter = {
-      stat: jest.fn(async () => ({ size: localData.byteLength, mtime: 1000 })),
-      readBinary: jest.fn(async () => localData),
+      stat: doubles.fn(async () => ({ size: localData.byteLength, mtime: 1000 })),
+      readBinary: doubles.fn(async () => localData),
     };
-    const stateDB = { getFile: jest.fn(() => base), setFile };
+    const stateDB = { getFile: doubles.fn(() => base), setFile };
     const engine = new SyncEngine({
       app: {}, settings: {}, localAdapter, stateDB,
       statusBar: {}, webdavFactory: {}, pluginDir: '', configDir: '.obsidian',

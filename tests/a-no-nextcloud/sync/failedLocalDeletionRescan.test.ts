@@ -1,6 +1,7 @@
 // [SPEC:MDF-4] A local deletion that fails in an ordinary sync keeps its tracking entry for a retry. That entry
 // describes a file the server no longer has, so the next sync must not short-circuit: a listing rebuilt from
 // State would report the file as still on the server and the retry would never run (docs/spec.md §8a.5).
+import { describe, it, expect, doubles } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { TFile } from '../support/obsidian';
 import { DavSyncSettings, FileState, SyncSessionSummary } from '../../../src/types';
@@ -28,11 +29,11 @@ function makeEngine(opts: { present: boolean; trashFails: boolean }) {
     remoteFileId: null, isConflicted: false,
   };
   const store = new Map<string, FileState>([[state.path, state]]);
-  const setRemoteRootEtag = jest.fn();
-  const trashFile = jest.fn(async () => { if (opts.trashFails) throw new Error('trash failed'); });
+  const setRemoteRootEtag = doubles.fn();
+  const trashFile = doubles.fn(async () => { if (opts.trashFails) throw new Error('trash failed'); });
   const adapter = {
-    stat: jest.fn(async () => null), exists: jest.fn(async () => false), remove: jest.fn(async () => undefined),
-    ignore: jest.fn(),
+    stat: doubles.fn(async () => null), exists: doubles.fn(async () => false), remove: doubles.fn(async () => undefined),
+    ignore: doubles.fn(),
   };
   const vault = {
     adapter,
@@ -45,7 +46,7 @@ function makeEngine(opts: { present: boolean; trashFails: boolean }) {
     deleteFile: (p: string) => { store.delete(p); },
     getAllFiles: () => [...store.values()],
     getAllDirs: () => [],
-    deleteDir: jest.fn(),
+    deleteDir: doubles.fn(),
     setRemoteRootEtag,
   };
   const engine = new SyncEngine({

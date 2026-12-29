@@ -3,6 +3,7 @@
 // over the local content: silent data loss (GitHub issue #23; docs/spec.md §5.3).
 // These tests drive the REAL SyncEngine.processRemoteFile and do NOT reimplement the classification: a
 // test asserting against a local copy of `classify()` that the engine never calls hid the bug.
+import { describe, it, expect, doubles } from '../../testkit';
 import { RemoteFileInfo } from '../../../src/types';
 import { sha256 } from '../../../src/util/hash';
 import {
@@ -14,7 +15,7 @@ describe('[SPEC:UBC-1] untracked file present on both sides — local content is
     const LOCAL = 'shared intro\n\nwritten on this device\n';
     const REMOTE = 'shared intro\n\nwritten on the other device\n';
     const local = makeLocalAdapter({ 'note.md': LOCAL });
-    const client = { downloadFile: jest.fn(async () => toBuf(REMOTE)) };
+    const client = { downloadFile: doubles.fn(async () => toBuf(REMOTE)) };
     const { engine, stateDB } = await buildEngine(local, client);
     seedUnrelated(stateDB);
     expect(stateDB.getFile('note.md')).toBeUndefined();
@@ -32,7 +33,7 @@ describe('[SPEC:UBC-2] untracked .md on both sides is merged, not overwritten', 
     const LOCAL = 'shared intro\n\nwritten on this device\n';
     const REMOTE = 'shared intro\n\nwritten on the other device\n';
     const local = makeLocalAdapter({ 'note.md': LOCAL });
-    const client = { downloadFile: jest.fn(async () => toBuf(REMOTE)) };
+    const client = { downloadFile: doubles.fn(async () => toBuf(REMOTE)) };
     const { engine, stateDB } = await buildEngine(local, client);
     seedUnrelated(stateDB);
 
@@ -49,7 +50,7 @@ describe('[SPEC:UBC-5] untracked non-mergeable file follows the configured strat
     const REMOTE = 'remote-binary-ish';
     // local mtime 1000 < remote lastModified 9000 => latest-mtime must choose remote.
     const local = makeLocalAdapter({ 'asset.bin': LOCAL }, { 'asset.bin': 1_000 });
-    const client = { downloadFile: jest.fn(async () => toBuf(REMOTE)) };
+    const client = { downloadFile: doubles.fn(async () => toBuf(REMOTE)) };
     const { engine, stateDB } = await buildEngine(local, client, { otherFileStrategy: 'latest-mtime' });
     seedUnrelated(stateDB);
 
@@ -65,8 +66,8 @@ describe('[SPEC:UBC-5] untracked non-mergeable file follows the configured strat
     const LOCAL = 'local-newer';
     const REMOTE = 'remote-older';
     const local = makeLocalAdapter({ 'asset.bin': LOCAL }, { 'asset.bin': 20_000 });
-    const client = { downloadFile: jest.fn(async () => toBuf(REMOTE)) };
-    const upload = jest.fn(async () => 'uploaded' as const);
+    const client = { downloadFile: doubles.fn(async () => toBuf(REMOTE)) };
+    const upload = doubles.fn(async () => 'uploaded' as const);
     const { engine, stateDB } = await buildEngine(local, client, { otherFileStrategy: 'latest-mtime' }, { upload });
     seedUnrelated(stateDB);
 
@@ -82,8 +83,8 @@ describe('[SPEC:UBC-3] untracked file whose content already matches the remote',
     const BODY = 'already identical on both sides\n';
     const checksum = await sha256(toBuf(BODY));
     const local = makeLocalAdapter({ 'same.md': BODY });
-    const client = { downloadFile: jest.fn(async () => toBuf(BODY)) };
-    const upload = jest.fn(async () => 'uploaded' as const);
+    const client = { downloadFile: doubles.fn(async () => toBuf(BODY)) };
+    const upload = doubles.fn(async () => 'uploaded' as const);
     const { engine, stateDB } = await buildEngine(local, client, {}, { upload });
     seedUnrelated(stateDB);
 
@@ -108,8 +109,8 @@ describe('[SPEC:UBC-3] untracked file whose content already matches the remote',
     const BODY = 'already identical on both sides\n';
     const checksum = await sha256(toBuf(BODY));
     const local = makeLocalAdapter({ 'same.md': BODY });
-    const client = { downloadFile: jest.fn(async () => toBuf(BODY)) };
-    const upload = jest.fn(async () => 'uploaded' as const);
+    const client = { downloadFile: doubles.fn(async () => toBuf(BODY)) };
+    const upload = doubles.fn(async () => 'uploaded' as const);
     const { engine, stateDB } = await buildEngine(local, client, {}, { upload });
     seedUnrelated(stateDB);
 
@@ -127,8 +128,8 @@ describe('[SPEC:UBC-4] a remote-only file is still a plain download', () => {
   it('[SPEC:UBC-4] downloads when there is no StateDB record AND no local file (regression guard)', async () => {
     const REMOTE = 'brand new note from the server\n';
     const local = makeLocalAdapter({}); // nothing locally
-    const client = { downloadFile: jest.fn(async () => toBuf(REMOTE)) };
-    const upload = jest.fn(async () => 'uploaded' as const);
+    const client = { downloadFile: doubles.fn(async () => toBuf(REMOTE)) };
+    const upload = doubles.fn(async () => 'uploaded' as const);
     const { engine, stateDB } = await buildEngine(local, client, {}, { upload });
     seedUnrelated(stateDB);
 
@@ -149,7 +150,7 @@ describe('[SPEC:UBC-8] tracked files keep their existing classification', () => 
     const oldHash = await sha256(toBuf(OLD));
     const newChecksum = await sha256(toBuf(NEW));
     const local = makeLocalAdapter({ 'tracked.md': OLD });
-    const client = { downloadFile: jest.fn(async () => toBuf(NEW)) };
+    const client = { downloadFile: doubles.fn(async () => toBuf(NEW)) };
     const { engine, stateDB } = await buildEngine(local, client);
     stateDB.setFile({
       path: 'tracked.md', localHash: oldHash, remoteId: oldHash, idType: 'sha256',
@@ -168,8 +169,8 @@ describe('[SPEC:UBC-8] tracked files keep their existing classification', () => 
     const EDITED = 'v1 plus a local edit\n';
     const syncedHash = await sha256(toBuf(SYNCED));
     const local = makeLocalAdapter({ 'tracked.md': EDITED });
-    const client = { downloadFile: jest.fn(async () => toBuf(SYNCED)) };
-    const upload = jest.fn(async () => 'uploaded' as const);
+    const client = { downloadFile: doubles.fn(async () => toBuf(SYNCED)) };
+    const upload = doubles.fn(async () => 'uploaded' as const);
     const { engine, stateDB } = await buildEngine(local, client, {}, { upload });
     stateDB.setFile({
       path: 'tracked.md', localHash: syncedHash, remoteId: syncedHash, idType: 'sha256',
@@ -188,8 +189,8 @@ describe('[SPEC:UBC-8] tracked files keep their existing classification', () => 
     const BODY = 'nothing changed here\n';
     const hash = await sha256(toBuf(BODY));
     const local = makeLocalAdapter({ 'tracked.md': BODY });
-    const client = { downloadFile: jest.fn(async () => toBuf(BODY)) };
-    const upload = jest.fn(async () => 'uploaded' as const);
+    const client = { downloadFile: doubles.fn(async () => toBuf(BODY)) };
+    const upload = doubles.fn(async () => 'uploaded' as const);
     const { engine, stateDB } = await buildEngine(local, client, {}, { upload });
     stateDB.setFile({
       path: 'tracked.md', localHash: hash, remoteId: hash, idType: 'sha256',
@@ -208,8 +209,8 @@ describe('[SPEC:UBC-8] tracked files keep their existing classification', () => 
     const BODY = 'to be deleted\n';
     const hash = await sha256(toBuf(BODY));
     const local = makeLocalAdapter({}); // gone locally
-    const deleteFile = jest.fn(async (_path: string, _ifMatch?: string) => undefined);
-    const client = { downloadFile: jest.fn(async () => toBuf(BODY)), deleteFile };
+    const deleteFile = doubles.fn(async (_path: string, _ifMatch?: string) => undefined);
+    const client = { downloadFile: doubles.fn(async () => toBuf(BODY)), deleteFile };
     const { engine, stateDB } = await buildEngine(local, client);
     stateDB.setFile({
       path: 'gone.md', localHash: hash, remoteId: hash, idType: 'sha256',
@@ -233,10 +234,10 @@ describe('[SPEC:UBC-7] a failed transfer during resolution still converges on th
     // test would measure the double, not the engine.
     const remoteState = { body: 'shared intro\n\nwritten on the other device\n' };
     const local = makeLocalAdapter({ 'note.md': LOCAL });
-    const client = { downloadFile: jest.fn(async () => toBuf(remoteState.body)) };
+    const client = { downloadFile: doubles.fn(async () => toBuf(remoteState.body)) };
     // First attempt: the push of the merged body fails (network drop mid-resolution).
     let failNext = true;
-    const upload = jest.fn(async (_c: unknown, _p: string, data: ArrayBuffer) => {
+    const upload = doubles.fn(async (_c: unknown, _p: string, data: ArrayBuffer) => {
       if (failNext) throw new Error('simulated upload failure');
       remoteState.body = dec.decode(data);
       return 'uploaded' as const;
@@ -268,7 +269,7 @@ describe('[SPEC:UBC-7] a failed transfer during resolution still converges on th
 describe('[SPEC:UBC-6] the outcome is surfaced in the session summary', () => {
   it('[SPEC:UBC-6] counts an untracked both-sides .md as merged or conflicted, not as a plain download', async () => {
     const local = makeLocalAdapter({ 'note.md': 'shared\n\nlocal line\n' });
-    const client = { downloadFile: jest.fn(async () => toBuf('shared\n\nremote line\n')) };
+    const client = { downloadFile: doubles.fn(async () => toBuf('shared\n\nremote line\n')) };
     const { engine, stateDB } = await buildEngine(local, client);
     seedUnrelated(stateDB);
 

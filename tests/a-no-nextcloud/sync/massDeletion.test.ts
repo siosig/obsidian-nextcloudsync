@@ -1,3 +1,4 @@
+import { describe, it, expect, doubles } from '../../testkit';
 import { massDeleteLimit, isMassDeletionGuarded, MASS_DELETE_MIN, effectiveMassDeleteLimit } from '../../../src/util/limits';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { sha256 } from '../../../src/util/hash';
@@ -89,15 +90,15 @@ describe('[SPEC:MDV-2] SyncEngine file mass-delete breaker — skippedPaths diag
     const store = new Map<string, FileState>(tracked.map((f) => [f.path, f]));
     const adapter = {
       listVaultFiles: () => tracked.map((f) => ({ path: f.path, size: 1, mtime: 0 })),
-      list: jest.fn(async () => ({ files: [], folders: [] })),
-      stat: jest.fn(async () => null),
-      readBinary: jest.fn(async () => unchangedData),
+      list: doubles.fn(async () => ({ files: [], folders: [] })),
+      stat: doubles.fn(async () => null),
+      readBinary: doubles.fn(async () => unchangedData),
     };
     const app = { vault: { adapter, getFiles: () => [] }, fileManager: {} };
     const stateDB = {
       getFile: (p: string) => store.get(p),
       getAllFiles: () => [...store.values()],
-      deleteFile: jest.fn(),
+      deleteFile: doubles.fn(),
       getLastSyncTime: () => 0,
     };
     const engine = new SyncEngine({

@@ -1,13 +1,15 @@
 // Isolate the wrapper from Obsidian: provide a controllable requestUrl mock for this file only.
-jest.mock('obsidian', () => ({ requestUrl: jest.fn() }));
+import { describe, it, expect, afterEach, doubles, type Mock } from '../../testkit';
 
-import { requestUrl } from 'obsidian';
-import { requestUrlWithTimeout } from '../../../src/network/requestWithTimeout';
+doubles.module(require, 'obsidian', { requestUrl: doubles.fn() });
+const { requestUrl } = require('obsidian') as typeof import('obsidian');
+const { requestUrlWithTimeout } =
+  require('../../../src/network/requestWithTimeout') as typeof import('../../../src/network/requestWithTimeout');
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 describe('[SPEC:NET-1] requestUrlWithTimeout — bounds a hanging WebDAV request', () => {
-  afterEach(() => { jest.clearAllMocks(); });
+  afterEach(() => { doubles.clearAllMocks(); });
 
   it('resolves with the response when the request completes before the timeout', async () => {
     mockRequestUrl.mockResolvedValue({ status: 200, text: 'ok' });

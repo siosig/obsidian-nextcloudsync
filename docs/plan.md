@@ -38,7 +38,8 @@ flowchart TD
 | Concern | Location |
 |---|---|
 | Orchestration, per-file decision | `SyncEngine.ts` |
-| Server capability detection, PROPFIND/REPORT, PUT/MOVE/LOCK | `network/NextcloudClient.ts`, `StandardWebDAVClient.ts` |
+| Server capability detection, PROPFIND/REPORT, PUT/MOVE/LOCK | `network/NextcloudClient.ts`, `network/StandardWebDAVClient.ts` |
+| What both clients share: authorization and timeout on every request, read-only retry, folder creation, collection delete, download, range GET, MOVE, existence probe (server-specific behaviour stays in each client) | `network/WebDavClientBase.ts` |
 | Untrusted server certificate: failure classification and guidance text, applied at the request boundary | `network/certTrust.ts`, `network/requestWithTimeout.ts` |
 | Pure conflict decision (no I/O) | `sync/ConflictResolver.ts` |
 | Text / frontmatter merge; the split at the frontmatter fences | `sync/merge/*` (ReconcileText → Diff3); `util/frontMatterInfo.ts` |
@@ -52,6 +53,7 @@ flowchart TD
 | Local FS + Vault cache enumeration | `data/LocalAdapter.ts` |
 | Paths outside the vault (a leading `file:`, docs/spec.md §9.3b): the predicate and its gates, `isSystemExcluded`, `isSafeVaultRelativePath`, `toRemotePath`, `moveFile` of both clients, `ProtectedPathGuard.assertAllowed`, `probeLocalPresence`, `LocalAdapter`, the leftover drop in `CrashGuard` and the engine entries that refuse a user path | `util/externalPath.ts` (pure); `sync/policy/index.ts`, `network/remotePath.ts`, `network/NextcloudClient.ts`, `network/StandardWebDAVClient.ts`, `data/ProtectedPathGuard.ts`, `data/LocalAdapter.ts`, `sync/scan/localPresence.ts`, `sync/session/CrashGuard.ts`, `sync/SyncEngine.ts`, `sync/watch/WatchOperations.ts` |
 | Persisted per-file state and sync token | `data/StateDB.ts` |
+| Path-keyed JSON file with serialized, debounced, tmp-then-rename saves; base of the merge-base and clean-side stores | `data/JsonRecordStore.ts` (`data/MergeBaseStore.ts`, `data/CleanSideStore.ts`) |
 | Tuning constants | `util/limits.ts` |
 | Creation time: pure decision, execution (port `CreationTimePort`), platform probe | `util/creationTime.ts`, `sync/ctime/CreationTimeAligner.ts`, `data/creationTimeProbe.ts` |
 | Community-plugin paths: the four bundle files, parsing `plugins/<id>/<file>`, the own-folder and state-DB exclusion | `sync/plugins/pluginPaths.ts` (pure) |
@@ -181,7 +183,7 @@ flowchart TD
   `SubtleCrypto.digest` is one-shot and has no incremental update. `@noble/hashes` was chosen because it has no dependencies, is MIT-licensed,
   documents its `create().update().digest()` interface and carries an independent third-party audit; the bundled code adds about 15 kB, and
   hashing ran at about 155 MiB/s in Node (speed on a mobile WebView was not measured). Its 2.x line ships ESM only, which the esbuild bundle
-  accepts and the jest configuration has to transform. Rejected: `@noble/hashes` 1.x (an unmaintained line that no longer receives fixes),
+  accepts and which Node loads from the CommonJS output of the test runner (§17.4). Rejected: `@noble/hashes` 1.x (an unmaintained line that no longer receives fixes),
   `hash-wasm` (needs WebAssembly, whose loading is reported to be refused in Obsidian mobile and under a CSP), `js-sha256` (no audit, and it
   writes to the global object on load), `node:crypto` (not available on mobile) and a hand-written SHA-256 (unaudited cryptography).
 
@@ -741,8 +743,27 @@ separate modules. `SyncEngine.ts` keeps orchestration and the per-file decision;
 - **Outward ports** are passed as functions (`queueRetry` / `onConflictEncountered` / `isCancelled` /
   `processFile` / `notify` / progress). These are not callbacks into the core loop; they are
   **the outlets through which a module notifies the outside**.
-- **Thin delegations remain on `SyncEngine` (about 60).** They bind nothing and decide nothing, but the existing suites pass through them,
-  which keeps proving that **the engine is wired to the modules** (INV-5).
+- **A thin delegation stays on `SyncEngine` only while it has a caller or a test.** A thin delegation is a method whose whole body is
+  one statement that forwards to a module or a store, at most adding the current client. There are 31: the six watch operations and
+  `drainWatchPending`; the calls into `SyncJournal`, `TransferService`, `ConflictApplier`, `DeletionService`, `DirectoryReconciler`,
+  `ResolutionService`, `MirrorService`, the scan classes and the merge-base recorder; and `getLastSyncTime`. They decide nothing.
+  Some are public API, some are the ports the engine hands to a module, and some exist because a suite drives the module through the
+  engine, which keeps proving that **the engine is wired to the modules**.
+- **A long procedure is one orchestrating method over private steps.** The method reads top to bottom as the order of work; the order of
+  the `await`s, the lock scope and the `try` / `catch` / `finally` scope are visible there, and an early exit of a step is returned to it
+  as a value.
+
+  | Orchestrating method | Its steps |
+  |---|---|
+  | `SyncEngine.incrementalSync` | obtain the changes (by token, or a full scan, which is also the fallback for an expired token), process the remote files and the local modifications, reconcile folders after a full scan, then clear the root ETag if anything is unresolved |
+  | `SyncEngine.processRemoteFileBody` | detect the local change (reading and hashing only when needed), then dispatch: plugin rule, local deletion, identical content, unchanged, upload, download or conflict |
+  | `SyncEngine.processLocalModifications` | collect the local files, upload changed ones, hash new ones, propagate renames, propagate deletions, and after a full scan reconcile files absent from the listing |
+  | `DirectoryReconciler.reconcileDirectories` | obtain the remote folders, classify and re-check on disk, apply the mass-delete breaker, then create remote, create local, delete remote, trash local, update tracking |
+  | `MirrorService.applyRemoteMirror` | download, delete what is local only, judge the failed deletions, create missing folders, converge the file state, converge the folder state |
+  | `ConflictApplier.handleConflict` | hold what is too large, try identical convergence, decide (from the plugin rule, the two texts, or size and mtime), apply the decision to one `ConflictTarget` |
+  | `ConflictApplier.resolveByWrite` | write the merged body locally, push it, record the state from whether the push succeeded |
+  | `TransferService.downloadFile` | skip or range a large file, fetch, refuse an anomalous body, converge an identical body, re-check the local expectation, write |
+  | `NextcloudClient.uploadChunked` | send the chunks, assemble them (which completes the times), verify the checksum; a failure deletes the upload session. The direct PUT and the assembling MOVE build their `If-Match` and time headers in one place |
 
 ### §17.2 Direction of dependencies
 
@@ -822,6 +843,18 @@ The extracted modules get **direct tests that carry no clause tags** (`tests/a-n
 `SyncEngine`-level tests — tagging the same clause twice would make the coverage checker double-count it,
 and would lose the verification that "it really passes through the engine".
 
+Layers a, b-1 and b-4 run on `node:test` through `tests/testkit/`:
+
+| File | Role |
+|---|---|
+| `run.mts` | The runner. It builds `src/` and the tests with esbuild into a temporary directory, runs the files of one layer with `node:test`, and fails on a failed test, a failed test process, a file without tests or an empty selection |
+| `layers.mts` | Per layer: the test files, the setup module, the default timeout and the concurrency |
+| `register.mts` | Module hooks of each test process: serves the built CommonJS for a `.ts` file, resolves extensionless relative imports, applies registered aliases, and turns an explicit `process.exit` into a failure |
+| `index.ts` | The API the test files import |
+| `suite.ts` | `describe` / `it` and the hooks over `node:test`: per-layer timeout, parameterised titles (an empty table is an error), reporting of every test in a skipped suite, and ending a test process that an open handle keeps alive |
+| `expect.ts` | Assertions and asynchronous matchers |
+| `doubles.ts` | Mocks and spies, fake timers, and module replacement through `require.cache` |
+
 ## §18. Decision and execution separation
 
 **The way to reduce branching is to peel "decision (pure functions)" apart from "execution (procedures that involve I/O)".**
@@ -843,6 +876,9 @@ Where §17 fixed "where things are", this chapter deals with "how many decisions
 - **The loop and the yield that avoids an ANR stay on the client side.** The parser is `async` only because of the
   `setTimeout(0)` every `PARSE_YIELD_EVERY` (=100) entries, and
   **keeping timers out of the pure-function side makes it structurally impossible to lose the yield**.
+
+- **Each client sends its listing requests through its own `propfind` method** (`NextcloudClient` with depth `0` or `infinity`,
+  `StandardWebDAVClient` with depth `0` or `1`), so headers and body are built in one place per server type.
 
 > **DOMParser implementation difference**: `@xmldom/xmldom` (layers a / b-1 / b-4) **throws** on malformed XML, but
 > the browser `DOMParser` that Obsidian actually uses returns a document containing `<parsererror>` (= 0 elements).
@@ -902,10 +938,10 @@ still disappear with its parent folder. Only paths that still exist are reported
 
 ### §18.4 What was decided not to separate (record of the decision gate)
 
-The decisions in `SyncEngine.processRemoteFile` (CC 33) and `processLocalModifications` (CC 29) are
-**interleaved with I/O and are not peeled apart**.
+The decisions in `SyncEngine.processRemoteFileBody` and `processLocalModifications` are
+**interleaved with I/O and are not peeled apart**. They are split into private steps (§17.1), which keep their I/O inside.
 
-- `processRemoteFile` **computes the hash conditionally, depending on the result of the stat-signature check**.
+- `detectLocalChange` **computes the hash conditionally, depending on the result of the stat-signature check**.
   If the decision were made a pure function that takes `localHash` as an argument, **the caller would always compute the hash**,
   which would disable the fast path (P0-A) and bring back a full re-hash on every sync on mobile.
 - "Pass a lazy thunk and it stays pure" does not hold. **The inside of the thunk is I/O**, so the decision function is no longer pure the moment it calls it.
@@ -959,10 +995,10 @@ Sync:     SyncEngine (capability detection, 3-point comparison, state decision, 
           sync/scan/ (LocalScanner / RemoteListingSource) / sync/transfer/ (TransferService, RangeSupport, RangedDownloader)
           sync/conflict/ (ConflictApplier) / sync/resolution/ (Compare, forced resolution, clean-side)
           sync/deletion/ / sync/directory/ / sync/watch/ / sync/versions/ / sync/mirror/
-          merge/ (MergeEngine, ReconcileTextStrategy, Diff3Strategy)
+          merge/ (MergeEngine, ReconcileTextStrategy)
 Network:  WebDAVFactory (clients take an AppPasswordReader and read the app password on every request) / NextcloudClient (extended PROPFIND, sync-token, OCS, chunk, lock, versions) / StandardWebDAVClient / serverUrl (parseServerUrl: probe root and public-share detection)
-          network/dav/ (pure functions that read PROPFIND responses) / network/rangeRequest.ts (range GET headers and response mapping)
-Data:     LocalAdapter (atomic, staging writer for ranged downloads, IgnoreList) / StateDB (per device, atomic, recovery) / MergeBaseStore (per device, 3-way base) / SyncHistoryStore
+          WebDavClientBase (shared base of the two clients) / network/dav/ (pure functions that read PROPFIND responses) / network/rangeRequest.ts (range GET headers and response mapping)
+Data:     LocalAdapter (atomic, staging writer for ranged downloads, IgnoreList) / StateDB (per device, atomic, recovery) / MergeBaseStore (per device, 3-way base) / CleanSideStore (both on JsonRecordStore) / SyncHistoryStore
 Core:     main.ts (initialisation, DI, lifecycle, command registration; the Vault watchers and the per-file entry points are registered through sync/watch/vaultWatchers and ui/fileEntryPoints)
 ```
 

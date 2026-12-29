@@ -8,6 +8,7 @@
 // This test drives the REAL SyncEngine.processRemoteFile (the classifier full sync and watch mode both call)
 // rather than re-implementing the classification/upload logic.
 import { DataAdapter } from 'obsidian';
+import { describe, it, expect, doubles, type Mock } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { StateDB } from '../../../src/data/StateDB';
 import { DEFAULT_SETTINGS, RemoteFileInfo, SyncSessionSummary } from '../../../src/types';
@@ -20,12 +21,12 @@ const PLUGIN_DIR = '.obsidian/plugins/nextcloud-sync';
 function makeStateAdapter(): DataAdapter {
   const store: Record<string, string> = {};
   return {
-    read: jest.fn(async (p: string) => store[p] ?? ''),
-    write: jest.fn(async (p: string, d: string) => { store[p] = d; }),
-    exists: jest.fn(async (p: string) => p in store),
-    remove: jest.fn(async (p: string) => { delete store[p]; }),
-    rename: jest.fn(async (f: string, t: string) => { store[t] = store[f]; delete store[f]; }),
-    stat: jest.fn(), list: jest.fn(), readBinary: jest.fn(), writeBinary: jest.fn(),
+    read: doubles.fn(async (p: string) => store[p] ?? ''),
+    write: doubles.fn(async (p: string, d: string) => { store[p] = d; }),
+    exists: doubles.fn(async (p: string) => p in store),
+    remove: doubles.fn(async (p: string) => { delete store[p]; }),
+    rename: doubles.fn(async (f: string, t: string) => { store[t] = store[f]; delete store[f]; }),
+    stat: doubles.fn(), list: doubles.fn(), readBinary: doubles.fn(), writeBinary: doubles.fn(),
   } as unknown as DataAdapter;
 }
 
@@ -41,28 +42,28 @@ function makeLocalAdapter(files: Record<string, string>, mtimes: Record<string, 
   const mtimeOf = (p: string): number => mtimes[p] ?? 1_000;
   return {
     files,
-    stat: jest.fn(async (p: string) =>
+    stat: doubles.fn(async (p: string) =>
       p in files ? { size: enc.encode(files[p]).length, mtime: mtimeOf(p) } : null),
-    exists: jest.fn(async (p: string) => p in files),
-    read: jest.fn(async (p: string) => files[p] ?? ''),
-    readBinary: jest.fn(async (p: string) => toBuf(files[p] ?? '')),
-    atomicWrite: jest.fn(async (p: string, d: string) => { files[p] = d; }),
-    atomicWriteBinary: jest.fn(async () => undefined),
-    writeBinary: jest.fn(async () => undefined),
-    remove: jest.fn(async (p: string) => { delete files[p]; }),
+    exists: doubles.fn(async (p: string) => p in files),
+    read: doubles.fn(async (p: string) => files[p] ?? ''),
+    readBinary: doubles.fn(async (p: string) => toBuf(files[p] ?? '')),
+    atomicWrite: doubles.fn(async (p: string, d: string) => { files[p] = d; }),
+    atomicWriteBinary: doubles.fn(async () => undefined),
+    writeBinary: doubles.fn(async () => undefined),
+    remove: doubles.fn(async (p: string) => { delete files[p]; }),
   };
 }
 
 async function buildEngine(
   localAdapter: Record<string, unknown>,
   client: Record<string, unknown>,
-  upload: jest.Mock,
+  upload: Mock,
 ) {
   const stateDB = new StateDB(makeStateAdapter(), PLUGIN_DIR, 'dev1');
   await stateDB.load();
   const baseStore = {
-    get: jest.fn(() => undefined), set: jest.fn(), delete: jest.fn(),
-    requestSave: jest.fn(), flush: jest.fn(async () => undefined),
+    get: doubles.fn(() => undefined), set: doubles.fn(), delete: doubles.fn(),
+    requestSave: doubles.fn(), flush: doubles.fn(async () => undefined),
   };
   const engine = new SyncEngine({
     app: {}, settings: { ...DEFAULT_SETTINGS },
@@ -93,8 +94,8 @@ describe('[SPEC:WSF-6] uploaded FileState converges instead of re-downloading (C
     const newHash = await sha256(toBuf(EDITED));
 
     const local = makeLocalAdapter({ 'note.md': EDITED }, { 'note.md': 5_000 });
-    const upload = jest.fn(async () => 'uploaded' as const);
-    const client = { downloadFile: jest.fn(async () => toBuf(OLD)) };
+    const upload = doubles.fn(async () => 'uploaded' as const);
+    const client = { downloadFile: doubles.fn(async () => toBuf(OLD)) };
     const { engine, stateDB } = await buildEngine(local, client, upload);
 
     // Baseline: this device previously synced OLD, and the server still holds OLD (unchanged).
@@ -127,8 +128,8 @@ describe('[SPEC:WSF-6] uploaded FileState converges instead of re-downloading (C
     const newHash = await sha256(toBuf(EDITED));
 
     const local = makeLocalAdapter({ 'note.md': EDITED }, { 'note.md': 5_000 });
-    const upload = jest.fn(async () => 'uploaded' as const);
-    const client = { downloadFile: jest.fn(async () => toBuf(OLD)) };
+    const upload = doubles.fn(async () => 'uploaded' as const);
+    const client = { downloadFile: doubles.fn(async () => toBuf(OLD)) };
     const { engine, stateDB } = await buildEngine(local, client, upload);
 
     stateDB.setFile({

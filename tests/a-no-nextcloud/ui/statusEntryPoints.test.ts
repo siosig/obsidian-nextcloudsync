@@ -1,4 +1,5 @@
 import type { Command, IconName } from 'obsidian';
+import { describe, it, expect } from '../../testkit';
 import {
   CMD_OPEN_SYNC_STATUS,
   CMD_MIRROR_FROM_REMOTE,

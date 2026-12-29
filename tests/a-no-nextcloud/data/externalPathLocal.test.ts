@@ -1,6 +1,7 @@
 // [SPEC:EXT-6] The local side of the gates for paths outside the vault (docs/spec.md §9.3b): no local operation may
 // reach the disk with such a path, and none may answer as if the file were simply absent.
 import { App, DataAdapter, TFile } from 'obsidian';
+import { describe, it, expect, doubles } from '../../testkit';
 import { LocalAdapter } from '../../../src/data/LocalAdapter';
 import { ProtectedPathError, ProtectedPathGuard } from '../../../src/data/ProtectedPathGuard';
 import { fromRemotePath, hrefToRelative, isSafeVaultRelativePath } from '../../../src/network/remotePath';
@@ -68,11 +69,13 @@ const PATH_METHODS: Array<[string, Invoke]> = [
   ['removeTmp', (local, path) => local.removeTmp(`${path}.ncs.tmp`)],
 ];
 // Public methods that take no path.
-const NO_PATH_METHODS = ['creationTimeSupport', 'dispose', 'showNotice', 'listVaultFiles'];
+const NO_PATH_METHODS = ['creationTimeSupport', 'dispose', 'listVaultFiles'];
 // Public methods that take a path but only touch in-memory state.
 const NO_DISK_METHODS = ['ignore', 'shouldIgnore'];
 // Private helpers: reachable only through the methods above.
-const PRIVATE_METHODS = ['effectiveCtime', 'correctTunneling', 'findOpenTFile', 'ensureParentDir', 'vaultPath'];
+const PRIVATE_METHODS = [
+  'effectiveCtime', 'correctTunneling', 'findOpenTFile', 'ensureParentDir', 'vaultPath', 'modifyIfOpen', 'replaceViaTmp',
+];
 
 describe('[SPEC:EXT-6] LocalAdapter refuses a path outside the vault', () => {
   it('the table covers every method of LocalAdapter', () => {
@@ -130,9 +133,9 @@ function removalWorld(indexed: TFile | null) {
       return true;
     },
   });
-  const getAbstractFileByPath = jest.fn(() => indexed);
-  const trashFile = jest.fn(async () => undefined);
-  const markOwnEvent = jest.fn();
+  const getAbstractFileByPath = doubles.fn(() => indexed);
+  const trashFile = doubles.fn(async () => undefined);
+  const markOwnEvent = doubles.fn();
   const deps: LocalRemovalDeps = {
     app: {
       vault: { adapter: disk.adapter, configDir: CONFIG_DIR, getAbstractFileByPath },
@@ -177,7 +180,7 @@ describe('[SPEC:EXT-6] probeLocalPresence keeps a path outside the vault as pres
 
   it.each(EXTERNAL)('answers present without stat or log: %s', async (path) => {
     const { adapter, calls } = absentDisk();
-    const logger = { log: jest.fn(async () => undefined) };
+    const logger = { log: doubles.fn(async () => undefined) };
     await expect(probeLocalPresence(adapter, path, logger)).resolves.toBe('present');
     expect(calls).toEqual([]);
     expect(logger.log).not.toHaveBeenCalled();
@@ -185,7 +188,7 @@ describe('[SPEC:EXT-6] probeLocalPresence keeps a path outside the vault as pres
 
   it('probeLocalPresenceAll keeps every outside path and asks the disk only about the others', async () => {
     const { adapter, calls } = absentDisk();
-    const logger = { log: jest.fn(async () => undefined) };
+    const logger = { log: doubles.fn(async () => undefined) };
     await expect(probeLocalPresenceAll(adapter, [...EXTERNAL, INSIDE], logger)).resolves.toEqual(new Set(EXTERNAL));
     expect(calls).toEqual(['stat']);
     expect(logger.log).not.toHaveBeenCalled();

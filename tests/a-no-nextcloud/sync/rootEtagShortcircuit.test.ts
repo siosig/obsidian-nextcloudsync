@@ -3,6 +3,7 @@
 // full scan. The listing is then rebuilt from State (skipping the infinity-depth PROPFINDs) and flows
 // through the unchanged full-scan logic.
 import { requestUrl, DataAdapter } from 'obsidian';
+import { describe, it, expect, beforeEach, beforeAll, afterAll, doubles, type Mock } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { StateDB } from '../../../src/data/StateDB';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
@@ -13,18 +14,18 @@ import { sha256 } from '../../../src/util/hash';
 import { computeSyncScopeFingerprint } from '../../../src/sync/plugins/scopeFingerprint';
 import type { SyncScopeInput } from '../../../src/sync/plugins/scopeFingerprint';
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 function makeAdapter(files: Record<string, string> = {}): DataAdapter {
   const store = { ...files };
   return {
-    read: jest.fn(async (p: string) => store[p] ?? ''),
-    write: jest.fn(async (p: string, d: string) => { store[p] = d; }),
-    readBinary: jest.fn(), writeBinary: jest.fn(),
-    exists: jest.fn(async (p: string) => p in store),
-    remove: jest.fn(async (p: string) => { delete store[p]; }),
-    rename: jest.fn(async (from: string, to: string) => { store[to] = store[from]; delete store[from]; }),
-    stat: jest.fn(), list: jest.fn(),
+    read: doubles.fn(async (p: string) => store[p] ?? ''),
+    write: doubles.fn(async (p: string, d: string) => { store[p] = d; }),
+    readBinary: doubles.fn(), writeBinary: doubles.fn(),
+    exists: doubles.fn(async (p: string) => p in store),
+    remove: doubles.fn(async (p: string) => { delete store[p]; }),
+    rename: doubles.fn(async (from: string, to: string) => { store[to] = store[from]; delete store[from]; }),
+    stat: doubles.fn(), list: doubles.fn(),
   } as unknown as DataAdapter;
 }
 
@@ -45,15 +46,15 @@ async function makeStateDB(seed?: (db: StateDB) => void): Promise<StateDB> {
 }
 
 interface FakeClient {
-  getRootEtag: jest.Mock;
-  getFiles: jest.Mock;
-  getDirectories: jest.Mock;
+  getRootEtag: Mock;
+  getFiles: Mock;
+  getDirectories: Mock;
 }
 function fakeClient(over: Partial<FakeClient> = {}): FakeClient {
   return {
-    getRootEtag: jest.fn(async (): Promise<string | null> => null),
-    getFiles: jest.fn(async (): Promise<RemoteFileInfo[]> => []),
-    getDirectories: jest.fn(async (): Promise<RemoteDirInfo[]> => []),
+    getRootEtag: doubles.fn(async (): Promise<string | null> => null),
+    getFiles: doubles.fn(async (): Promise<RemoteFileInfo[]> => []),
+    getDirectories: doubles.fn(async (): Promise<RemoteDirInfo[]> => []),
     ...over,
   };
 }
@@ -82,7 +83,7 @@ describe('[SPEC:ES-1..ES-10] root-ETag short-circuit', () => {
         d.setDir({ path: 'sub', remoteFileId: 'dfid' });
         d.setRemoteRootEtag('ROOT-1');
       });
-      const client = fakeClient({ getRootEtag: jest.fn(async () => 'ROOT-1') });
+      const client = fakeClient({ getRootEtag: doubles.fn(async () => 'ROOT-1') });
       const engine = makeEngine(db, true);
 
       const out = await priv(engine).obtainFullScanListing(client);
@@ -99,7 +100,7 @@ describe('[SPEC:ES-1..ES-10] root-ETag short-circuit', () => {
     it('[SPEC:ES-1][SPEC:ES-5] current != stored → REAL scan: getFiles called, stored etag updated, count reset', async () => {
       const db = await makeStateDB((d) => { d.setRemoteRootEtag('OLD'); d.setFullScanSkipCount(3); });
       const remote: RemoteFileInfo[] = [{ path: 'x.md', fileId: 'f', checksum: 'c', etag: null, size: 1, lastModified: 0 }];
-      const client = fakeClient({ getRootEtag: jest.fn(async () => 'NEW'), getFiles: jest.fn(async () => remote) });
+      const client = fakeClient({ getRootEtag: doubles.fn(async () => 'NEW'), getFiles: doubles.fn(async () => remote) });
       const engine = makeEngine(db, true);
 
       const out = await priv(engine).obtainFullScanListing(client);
@@ -114,7 +115,7 @@ describe('[SPEC:ES-1..ES-10] root-ETag short-circuit', () => {
 
     it('[SPEC:ES-5] getRootEtag returns null (fetch failure) → REAL scan, stored etag set null', async () => {
       const db = await makeStateDB((d) => d.setRemoteRootEtag('OLD'));
-      const client = fakeClient({ getRootEtag: jest.fn(async () => null), getFiles: jest.fn(async () => []) });
+      const client = fakeClient({ getRootEtag: doubles.fn(async () => null), getFiles: doubles.fn(async () => []) });
       const out = await priv(makeEngine(db, true)).obtainFullScanListing(client);
       expect(client.getFiles).toHaveBeenCalledWith('');
       expect(out.cachedDirs).toBeNull();
@@ -123,7 +124,7 @@ describe('[SPEC:ES-1..ES-10] root-ETag short-circuit', () => {
 
     it('[SPEC:ES-7] no stored root etag (first run after upgrade) → REAL scan even if current is present', async () => {
       const db = await makeStateDB(); // remoteRootEtag absent
-      const client = fakeClient({ getRootEtag: jest.fn(async () => 'ROOT-1'), getFiles: jest.fn(async () => []) });
+      const client = fakeClient({ getRootEtag: doubles.fn(async () => 'ROOT-1'), getFiles: doubles.fn(async () => []) });
       const out = await priv(makeEngine(db, true)).obtainFullScanListing(client);
       expect(client.getFiles).toHaveBeenCalledWith('');
       expect(out.cachedDirs).toBeNull();
@@ -132,7 +133,7 @@ describe('[SPEC:ES-1..ES-10] root-ETag short-circuit', () => {
 
     it('[SPEC:ES-7] non-Nextcloud → never short-circuits and never even fetches root etag', async () => {
       const db = await makeStateDB((d) => d.setRemoteRootEtag('ROOT-1'));
-      const client = fakeClient({ getRootEtag: jest.fn(async () => 'ROOT-1'), getFiles: jest.fn(async () => []) });
+      const client = fakeClient({ getRootEtag: doubles.fn(async () => 'ROOT-1'), getFiles: doubles.fn(async () => []) });
       const out = await priv(makeEngine(db, false)).obtainFullScanListing(client);
       expect(client.getRootEtag).not.toHaveBeenCalled();       // isNextcloud=false short-circuits the check
       expect(client.getFiles).toHaveBeenCalledWith('');
@@ -142,7 +143,7 @@ describe('[SPEC:ES-1..ES-10] root-ETag short-circuit', () => {
 
     it('[SPEC:ES-8] skip budget reached → FORCED real scan despite matching etag, then count resets', async () => {
       const db = await makeStateDB((d) => { d.setRemoteRootEtag('ROOT-1'); d.setFullScanSkipCount(FORCE_FULL_SCAN_EVERY); });
-      const client = fakeClient({ getRootEtag: jest.fn(async () => 'ROOT-1'), getFiles: jest.fn(async () => []) });
+      const client = fakeClient({ getRootEtag: doubles.fn(async () => 'ROOT-1'), getFiles: doubles.fn(async () => []) });
       const out = await priv(makeEngine(db, true)).obtainFullScanListing(client);
       expect(client.getFiles).toHaveBeenCalledWith('');        // forced real scan even though cur===stored
       expect(out.cachedDirs).toBeNull();
@@ -152,12 +153,12 @@ describe('[SPEC:ES-1..ES-10] root-ETag short-circuit', () => {
     it('[SPEC:ES-6] self-heal: a local upload changes the remote root etag → next sync real-scans', async () => {
       const db = await makeStateDB((d) => { d.setFile(fileState({ path: 'a.md', remoteId: 'h', idType: 'sha256' })); d.setRemoteRootEtag('ROOT-1'); });
       // Sync 1: unchanged → short-circuit (stored stays ROOT-1).
-      const c1 = fakeClient({ getRootEtag: jest.fn(async () => 'ROOT-1') });
+      const c1 = fakeClient({ getRootEtag: doubles.fn(async () => 'ROOT-1') });
       await priv(makeEngine(db, true)).obtainFullScanListing(c1);
       expect(c1.getFiles).not.toHaveBeenCalled();
       expect(db.getRemoteRootEtag()).toBe('ROOT-1');
       // Sync 2: an upload has since changed the remote → root etag differs → real scan.
-      const c2 = fakeClient({ getRootEtag: jest.fn(async () => 'ROOT-2'), getFiles: jest.fn(async () => []) });
+      const c2 = fakeClient({ getRootEtag: doubles.fn(async () => 'ROOT-2'), getFiles: doubles.fn(async () => []) });
       await priv(makeEngine(db, true)).obtainFullScanListing(c2);
       expect(c2.getFiles).toHaveBeenCalledWith('');
       expect(db.getRemoteRootEtag()).toBe('ROOT-2');
@@ -340,43 +341,43 @@ describe('[SPEC:CPS-16] sync-scope fingerprint and the root-ETag short-circuit',
     if (init.storedEtag !== undefined) db.setRemoteRootEtag(init.storedEtag);
     const sizeOf = (p: string): number => enc.encode(files[p]).length;
     const localAdapter = {
-      listVaultFiles: jest.fn(() => Object.keys(files).map((p) => ({ path: p, size: sizeOf(p), mtime: MTIME }))),
-      list: jest.fn(async () => ({ files: [], folders: [] })),
-      stat: jest.fn(async (p: string) => (p in files ? { size: sizeOf(p), mtime: MTIME } : null)),
-      exists: jest.fn(async (p: string) => p in files),
-      read: jest.fn(async (p: string) => files[p] ?? ''),
-      readBinary: jest.fn(async (p: string) => toBuf(files[p] ?? '')),
-      atomicWrite: jest.fn(async () => undefined), atomicWriteBinary: jest.fn(async () => undefined),
-      writeBinary: jest.fn(async () => undefined), remove: jest.fn(async () => undefined),
+      listVaultFiles: doubles.fn(() => Object.keys(files).map((p) => ({ path: p, size: sizeOf(p), mtime: MTIME }))),
+      list: doubles.fn(async () => ({ files: [], folders: [] })),
+      stat: doubles.fn(async (p: string) => (p in files ? { size: sizeOf(p), mtime: MTIME } : null)),
+      exists: doubles.fn(async (p: string) => p in files),
+      read: doubles.fn(async (p: string) => files[p] ?? ''),
+      readBinary: doubles.fn(async (p: string) => toBuf(files[p] ?? '')),
+      atomicWrite: doubles.fn(async () => undefined), atomicWriteBinary: doubles.fn(async () => undefined),
+      writeBinary: doubles.fn(async () => undefined), remove: doubles.fn(async () => undefined),
     };
     const listing: RemoteFileInfo[] = [
       { path: 'a.md', fileId: 'fid-a', checksum: hash, etag: null, size: 5, lastModified: MTIME },
     ];
     const client = {
-      getRootEtag: jest.fn(async () => ROOT),
-      getFiles: jest.fn(async () => listing),
-      getSyncToken: jest.fn(async (): Promise<string | null> => null),
-      getDirectories: jest.fn(async () => []),
-      remoteExists: jest.fn(async () => true),
-      statFile: jest.fn(async () => null),
-      downloadFile: jest.fn(async () => toBuf('')),
-      uploadFile: jest.fn(async () => undefined),
-      createDirectory: jest.fn(async () => undefined),
-      isRemoteDirEmpty: jest.fn(async () => true),
-      recalcChecksum: jest.fn(async (): Promise<string | null> => null),
+      getRootEtag: doubles.fn(async () => ROOT),
+      getFiles: doubles.fn(async () => listing),
+      getSyncToken: doubles.fn(async (): Promise<string | null> => null),
+      getDirectories: doubles.fn(async () => []),
+      remoteExists: doubles.fn(async () => true),
+      statFile: doubles.fn(async () => null),
+      downloadFile: doubles.fn(async () => toBuf('')),
+      uploadFile: doubles.fn(async () => undefined),
+      createDirectory: doubles.fn(async () => undefined),
+      isRemoteDirEmpty: doubles.fn(async () => true),
+      recalcChecksum: doubles.fn(async (): Promise<string | null> => null),
     };
     const settings: DavSyncSettings = { ...DEFAULT_SETTINGS, syncOnWifiOnly: false, ...(init.settings ?? {}) };
     const app = {
       vault: {
-        adapter: { exists: jest.fn(async (p: string) => p in files), mkdir: jest.fn(async () => undefined) },
+        adapter: { exists: doubles.fn(async (p: string) => p in files), mkdir: doubles.fn(async () => undefined) },
         getAbstractFileByPath: () => null, getAllFolders: () => [],
       },
-      fileManager: { trashFile: jest.fn(async () => undefined) },
+      fileManager: { trashFile: doubles.fn(async () => undefined) },
     };
-    const statusBar = { setStatus: jest.fn(), setSyncComplete: jest.fn(), setProgress: jest.fn() };
+    const statusBar = { setStatus: doubles.fn(), setSyncComplete: doubles.fn(), setProgress: doubles.fn() };
     const engine = new SyncEngine({
       app, settings, localAdapter, stateDB: db, statusBar,
-      webdavFactory: { createClient: jest.fn(async () => ({ client, features: { isNextcloud: true } })) },
+      webdavFactory: { createClient: doubles.fn(async () => ({ client, features: { isNextcloud: true } })) },
       pluginDir: PLUGIN_DIR, configDir: '.obsidian', pluginsAwaitingRestart: new Set(init.awaiting ?? []),
     } as never);
     const sync = async (): Promise<void> => { await engine.syncManual({ manual: true }); await db.flush(); };

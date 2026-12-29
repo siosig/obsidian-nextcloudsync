@@ -1,3 +1,4 @@
+import { describe, it, expect, doubles } from '../../../testkit';
 import { PluginSyncCoordinator } from '../../../../src/sync/plugins/PluginSyncCoordinator';
 import type { PluginSyncCoordinatorOptions } from '../../../../src/sync/plugins/PluginSyncCoordinator';
 import type { IWebDAVClient } from '../../../../src/network/IWebDAVClient';
@@ -75,35 +76,35 @@ function makeEnv(init: EnvInit = {}) {
   const tracked = init.tracked ?? [];
   const awaitingRestart = new Set(init.awaiting ?? []);
   const localAdapter = {
-    read: jest.fn(async (path: string): Promise<string> => {
+    read: doubles.fn(async (path: string): Promise<string> => {
       const file = local.get(path);
       if (!file) throw new Error(`ENOENT: ${path}`);
       return file.content;
     }),
-    readBinary: jest.fn(async (path: string): Promise<ArrayBuffer> => {
+    readBinary: doubles.fn(async (path: string): Promise<ArrayBuffer> => {
       const file = local.get(path);
       if (!file) throw new Error(`ENOENT: ${path}`);
       return toBuffer(file.content);
     }),
-    stat: jest.fn(async (path: string) => {
+    stat: doubles.fn(async (path: string) => {
       const file = local.get(path);
       return file ? { size: file.size ?? file.content.length, mtime: file.mtime } : null;
     }),
-    exists: jest.fn(async (path: string): Promise<boolean> => local.has(path)),
+    exists: doubles.fn(async (path: string): Promise<boolean> => local.has(path)),
   };
   const stateDB = {
-    getFile: jest.fn((path: string) => tracked.find((s) => s.path === path)),
-    getAllFiles: jest.fn(() => tracked),
-    getAllDirs: jest.fn(() => []),
+    getFile: doubles.fn((path: string) => tracked.find((s) => s.path === path)),
+    getAllFiles: doubles.fn(() => tracked),
+    getAllDirs: doubles.fn(() => []),
   };
-  const downloadFile = jest.fn(async (remotePath: string): Promise<ArrayBuffer> => {
+  const downloadFile = doubles.fn(async (remotePath: string): Promise<ArrayBuffer> => {
     for (const [path, file] of remote) {
       if (remotePath.endsWith(path)) return toBuffer(file.content);
     }
     throw new Error(`404: ${remotePath}`);
   });
   const client = { downloadFile } as unknown as IWebDAVClient;
-  const notify = jest.fn();
+  const notify = doubles.fn();
   const remoteFiles: RemoteFileInfo[] = [...remote].map(([path, file]) => ({
     path, fileId: `fid-${path}`, checksum: null, etag: `etag-${file.content}`,
     size: file.size ?? file.content.length, lastModified: file.mtime,

@@ -1,6 +1,7 @@
 // No request may ever carry a path outside the vault (docs/spec.md §9.3b). Every client method that takes a path is
 // listed in a table, and the table is matched against the class prototype so a new method cannot be left out.
 import { requestUrl } from 'obsidian';
+import { describe, it, expect, beforeEach, type Mock } from '../../testkit';
 import type { IWebDAVClient } from '../../../src/network/IWebDAVClient';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { toRemotePath } from '../../../src/network/remotePath';
@@ -8,7 +9,7 @@ import { StandardWebDAVClient } from '../../../src/network/StandardWebDAVClient'
 import { DEFAULT_SETTINGS, DavSyncSettings, FeatureUnsupportedError } from '../../../src/types';
 import { ExternalPathError } from '../../../src/util/externalPath';
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 const settings: DavSyncSettings = {
   ...DEFAULT_SETTINGS,
@@ -89,9 +90,9 @@ const clients = [
     make: (): IWebDAVClient => new NextcloudClient(settings, () => 'pw', 'Vault'),
     rows: nextcloudRows,
     privateMethods: [
-      'completeAssembledTimes', 'davBase', 'errorFor423', 'parsePropfindDirectories', 'parsePropfindResponse',
-      'parseSyncChanges', 'parseVersions', 'probeCapabilities', 'probeStatus', 'proppatch', 'remoteUrl', 'req',
-      'reqReadonly', 'serverBaseUrl', 'verifyRemoteChecksum', 'versionUrl',
+      'applyUploadMetadata', 'assembleChunks', 'completeAssembledTimes', 'davBase', 'errorFor423', 'parsePropfindDirectories',
+      'parsePropfindResponse', 'parseSyncChanges', 'parseVersions', 'probeCapabilities', 'probeStatus', 'propfind', 'proppatch',
+      'putChunks', 'remoteUrl', 'req', 'reqReadonly', 'serverBaseUrl', 'verifyRemoteChecksum', 'versionUrl',
     ],
   },
   {
@@ -100,17 +101,23 @@ const clients = [
     make: (): IWebDAVClient => new StandardWebDAVClient(settings, () => 'pw', 'Vault'),
     rows: standardRows,
     privateMethods: [
-      'dirsRecursive', 'hrefToRel', 'parseListing', 'propfindRecursive', 'readLockOwnerOn423', 'remoteUrl', 'req',
+      'dirsRecursive', 'hrefToRel', 'parseListing', 'propfind', 'propfindRecursive', 'readLockOwnerOn423', 'remoteUrl', 'req',
       'reqReadonly',
     ],
   },
 ];
 
+// Own and inherited methods, so moving one to a base class keeps it in the table.
 // Accessors are skipped: reading them on the prototype would run them without an instance.
-const prototypeMethods = (prototype: object): string[] =>
-  Object.getOwnPropertyNames(prototype).filter(
-    (name) => name !== 'constructor' && typeof Object.getOwnPropertyDescriptor(prototype, name)?.value === 'function',
-  );
+function prototypeMethods(prototype: object): string[] {
+  const names = new Set<string>();
+  for (let level = prototype; level !== Object.prototype; level = Object.getPrototypeOf(level) as object) {
+    for (const [name, { value }] of Object.entries(Object.getOwnPropertyDescriptors(level))) {
+      if (name !== 'constructor' && typeof value === 'function') names.add(name);
+    }
+  }
+  return [...names];
+}
 
 beforeEach(() => {
   mockRequestUrl.mockClear();
@@ -121,7 +128,9 @@ describe.each(clients)('[SPEC:EXT-6] $name refuses paths outside the vault', ({ 
 
   it('has a row or an exclusion for every method on the prototype', () => {
     const covered = new Set<string>([...rows.map((row) => row.method), ...PATHLESS, ...privateMethods]);
-    expect(prototypeMethods(ctor.prototype).filter((name) => !covered.has(name))).toEqual([]);
+    const actual = prototypeMethods(ctor.prototype);
+    expect(actual.filter((name) => !covered.has(name))).toEqual([]);
+    expect([...covered].filter((name) => !actual.includes(name))).toEqual([]);
   });
 
   describe.each(EXTERNAL)('path %s', (path) => {

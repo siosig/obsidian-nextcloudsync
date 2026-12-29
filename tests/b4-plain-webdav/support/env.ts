@@ -2,6 +2,8 @@
 // or any `NEXTCLOUD_*` key, so a misconfigured run cannot silently test the wrong server. Values come only from the
 // environment exported by `scripts/b4-plain-webdav.sh` for the container it started (`bash tests/docker/run.sh b4`).
 
+import { describe, it } from '../../testkit';
+
 export interface PlainDavEnv {
   // WebDAV collection URL of the ephemeral Apache container, e.g. http://127.0.0.1:32768/dav/
   serverUrl: string;
@@ -26,7 +28,7 @@ function requirePlainDavEnv(): EnvResult {
   };
 }
 
-// Skips loudly rather than failing when the harness is not started, so running jest directly reports "not set up"
+// Skips loudly rather than failing when the harness is not started, so running the tests directly reports "not set up"
 // instead of a wall of connection errors that look like product bugs.
 export function describePlainDav(title: string, fn: (getEnv: () => PlainDavEnv) => void): void {
   const result = requirePlainDavEnv();

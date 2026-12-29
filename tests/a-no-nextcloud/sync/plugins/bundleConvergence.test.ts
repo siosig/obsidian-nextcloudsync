@@ -1,6 +1,7 @@
 // Plugin bundle convergence: a half-written bundle heals on the next sync, manifest.json is written last in every
 // apply path, and a plugin data.json is written with the write time as its mtime. (docs/spec.md §7, §9.6)
 import { DataAdapter } from 'obsidian';
+import { describe, it, expect, beforeEach, afterEach, doubles } from '../../../testkit';
 import { SyncEngine } from '../../../../src/sync/SyncEngine';
 import { StateDB } from '../../../../src/data/StateDB';
 import { DEFAULT_SETTINGS, DavSyncSettings, NetworkError, RemoteFileInfo } from '../../../../src/types';
@@ -29,12 +30,12 @@ const entryOf = (file: string, version: string, mtime: number): [string, Entry] 
 function stateAdapter(): DataAdapter {
   const store: Record<string, string> = {};
   return {
-    read: jest.fn(async (p: string) => store[p] ?? ''),
-    write: jest.fn(async (p: string, d: string) => { store[p] = d; }),
-    exists: jest.fn(async (p: string) => p in store),
-    remove: jest.fn(async (p: string) => { delete store[p]; }),
-    rename: jest.fn(async (f: string, t: string) => { store[t] = store[f]; delete store[f]; }),
-    stat: jest.fn(), list: jest.fn(), readBinary: jest.fn(), writeBinary: jest.fn(),
+    read: doubles.fn(async (p: string) => store[p] ?? ''),
+    write: doubles.fn(async (p: string, d: string) => { store[p] = d; }),
+    exists: doubles.fn(async (p: string) => p in store),
+    remove: doubles.fn(async (p: string) => { delete store[p]; }),
+    rename: doubles.fn(async (f: string, t: string) => { store[t] = store[f]; delete store[f]; }),
+    stat: doubles.fn(), list: doubles.fn(), readBinary: doubles.fn(), writeBinary: doubles.fn(),
   } as unknown as DataAdapter;
 }
 
@@ -86,32 +87,32 @@ async function buildWorld(input: WorldInput) {
     vault.set(p, { body: data, mtime: mtime ?? Date.now() });
   };
   const localAdapter = {
-    listVaultFiles: jest.fn(() => [...vault.keys()].filter(p => !p.startsWith('.'))
+    listVaultFiles: doubles.fn(() => [...vault.keys()].filter(p => !p.startsWith('.'))
       .map(p => ({ path: p, size: sizeOf(p), mtime: vault.get(p)!.mtime }))),
-    list: jest.fn(async () => ({ files: [], folders: [] })),
-    stat: jest.fn(async (p: string) => (vault.has(p) ? { size: sizeOf(p), mtime: vault.get(p)!.mtime } : null)),
-    exists: jest.fn(async (p: string) => vault.has(p)),
-    read: jest.fn(async (p: string) => vault.get(p)?.body ?? ''),
-    readBinary: jest.fn(async (p: string) => toBuf(vault.get(p)?.body ?? '')),
-    atomicWrite: jest.fn(async (p: string, d: string, m?: number) => { store(p, d, m); }),
-    atomicWriteBinary: jest.fn(async (p: string, d: ArrayBuffer, m?: number) => { store(p, dec.decode(d), m); }),
-    writeBinary: jest.fn(async (p: string, d: ArrayBuffer) => { store(p, dec.decode(d)); }),
-    remove: jest.fn(async (p: string) => { vault.delete(p); }),
-    ignore: jest.fn(),
+    list: doubles.fn(async () => ({ files: [], folders: [] })),
+    stat: doubles.fn(async (p: string) => (vault.has(p) ? { size: sizeOf(p), mtime: vault.get(p)!.mtime } : null)),
+    exists: doubles.fn(async (p: string) => vault.has(p)),
+    read: doubles.fn(async (p: string) => vault.get(p)?.body ?? ''),
+    readBinary: doubles.fn(async (p: string) => toBuf(vault.get(p)?.body ?? '')),
+    atomicWrite: doubles.fn(async (p: string, d: string, m?: number) => { store(p, d, m); }),
+    atomicWriteBinary: doubles.fn(async (p: string, d: ArrayBuffer, m?: number) => { store(p, dec.decode(d), m); }),
+    writeBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { store(p, dec.decode(d)); }),
+    remove: doubles.fn(async (p: string) => { vault.delete(p); }),
+    ignore: doubles.fn(),
   };
   const client = {
-    getRootEtag: jest.fn(async (): Promise<string | null> => null),
-    getFiles: jest.fn(async () => Promise.all([...remote.entries()].map(([p, e]) => remoteInfo(p, e)))),
-    getDirectories: jest.fn(async () => []),
-    getSyncToken: jest.fn(async (): Promise<string | null> => null),
-    remoteExists: jest.fn(async (p: string) => remote.has(p)),
-    statFile: jest.fn(async () => null),
-    uploadFile: jest.fn(async () => undefined),
-    deleteFile: jest.fn(async () => undefined),
-    createDirectory: jest.fn(async () => undefined),
-    isRemoteDirEmpty: jest.fn(async () => true),
-    recalcChecksum: jest.fn(async () => null),
-    downloadFile: jest.fn(async (p: string) => {
+    getRootEtag: doubles.fn(async (): Promise<string | null> => null),
+    getFiles: doubles.fn(async () => Promise.all([...remote.entries()].map(([p, e]) => remoteInfo(p, e)))),
+    getDirectories: doubles.fn(async () => []),
+    getSyncToken: doubles.fn(async (): Promise<string | null> => null),
+    remoteExists: doubles.fn(async (p: string) => remote.has(p)),
+    statFile: doubles.fn(async () => null),
+    uploadFile: doubles.fn(async () => undefined),
+    deleteFile: doubles.fn(async () => undefined),
+    createDirectory: doubles.fn(async () => undefined),
+    isRemoteDirEmpty: doubles.fn(async () => true),
+    recalcChecksum: doubles.fn(async () => null),
+    downloadFile: doubles.fn(async (p: string) => {
       if (failOnce.delete(p)) throw new NetworkError(503, 'unavailable', 'GET');
       return toBuf(remote.get(p)?.body ?? '');
     }),
@@ -119,23 +120,23 @@ async function buildWorld(input: WorldInput) {
   const app = {
     vault: {
       adapter: {
-        exists: jest.fn(async (p: string) => vault.has(p)),
-        remove: jest.fn(async (p: string) => { vault.delete(p); }),
-        mkdir: jest.fn(async () => undefined),
+        exists: doubles.fn(async (p: string) => vault.has(p)),
+        remove: doubles.fn(async (p: string) => { vault.delete(p); }),
+        mkdir: doubles.fn(async () => undefined),
       },
       getAbstractFileByPath: (p: string) => (vault.has(p) ? new TFile(p) : null),
       getAllFolders: () => [],
       configDir: CONFIG_DIR,
     },
-    fileManager: { trashFile: jest.fn(async (f: TFile) => { vault.delete(f.path); }) },
+    fileManager: { trashFile: doubles.fn(async (f: TFile) => { vault.delete(f.path); }) },
   };
   const settings: DavSyncSettings = {
     ...DEFAULT_SETTINGS, syncOnWifiOnly: false, syncConfigFolder: true, syncedCommunityPlugins: ['p'],
   };
   const engine = new SyncEngine({
     app, settings, localAdapter, stateDB,
-    statusBar: { setStatus: jest.fn(), setSyncComplete: jest.fn(), setProgress: jest.fn() },
-    webdavFactory: { createClient: jest.fn(async () => ({ client, features: { isNextcloud: true } })) },
+    statusBar: { setStatus: doubles.fn(), setSyncComplete: doubles.fn(), setProgress: doubles.fn() },
+    webdavFactory: { createClient: doubles.fn(async () => ({ client, features: { isNextcloud: true } })) },
     pluginDir: PLUGIN_DIR, configDir: CONFIG_DIR,
   } as never);
   const sync = async (): Promise<void> => { await engine.syncManual({ manual: true }); await stateDB.flush(); };
@@ -149,7 +150,7 @@ const codeWriteOrder = (writes: string[]): string[] => writes.filter(p => codePa
 beforeEach(() => {
   (globalThis as { navigator?: unknown }).navigator ??= {};
 });
-afterEach(() => { jest.restoreAllMocks(); });
+afterEach(() => { doubles.restoreAllMocks(); });
 
 describe('[SPEC:CPS-14] a half-written bundle converges', () => {
   it('heals a bundle whose main.js download failed once, and reports the restart in both syncs', async () => {
@@ -235,7 +236,7 @@ describe('[SPEC:CPS-14] mirror from remote writes manifest.json last', () => {
 describe('[SPEC:CPS-19] plugin data.json is written with the write time as mtime', () => {
   it('stamps data.json with the write time, keeps remote mtimes elsewhere, and does not upload it next', async () => {
     const WRITE_TIME = 123_456_789_000;
-    jest.spyOn(Date, 'now').mockReturnValue(WRITE_TIME);
+    doubles.spyOn(Date, 'now').mockReturnValue(WRITE_TIME);
     // The plugin is not enabled locally, so its data.json is not held back in the sync that delivers the code.
     const w = await buildWorld({
       incremental: true, local: [[`${CONFIG_DIR}/community-plugins.json`, { body: '["q"]', mtime: OLD_MTIME }]],

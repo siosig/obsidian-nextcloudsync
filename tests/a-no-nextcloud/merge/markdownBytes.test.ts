@@ -1,20 +1,22 @@
-import { MergeEngine, joinMarkdown } from '../../../src/sync/merge/MergeEngine';
 import { MergeContext } from '../../../src/types';
+import { describe, it, expect, doubles } from '../../testkit';
 
 // Same dependency mocks as the main MergeEngine suite, so body merges behave identically here.
-jest.mock('reconcile-text', () => ({
+doubles.module(require, 'reconcile-text', {
   reconcile: (base: string, local: string, remote: string) => {
     const text = local === remote ? local : local + remote;
     return { text, cursors: [] };
   },
-}));
+});
 
-jest.mock('node-diff3', () => ({
+doubles.module(require, 'node-diff3', {
   diff3Merge: (a: string[], _o: string[], b: string[], _opts: unknown) => {
     const hasConflict = JSON.stringify(a) !== JSON.stringify(b);
     return hasConflict ? [{ conflict: { a, b } }] : [{ ok: a }];
   },
-}));
+});
+const { MergeEngine, joinMarkdown } =
+  require('../../../src/sync/merge/MergeEngine') as typeof import('../../../src/sync/merge/MergeEngine');
 
 const ctx: MergeContext = { conflictStrategy: 'conflict-markers', localMtime: 2, remoteMtime: 1 };
 

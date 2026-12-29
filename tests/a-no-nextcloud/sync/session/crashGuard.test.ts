@@ -4,6 +4,7 @@
 // and a fresh CrashGuard started on the same Map.
 import { existsSync } from 'fs';
 import { join } from 'path';
+import { describe, it, expect, doubles } from '../../../testkit';
 import {
   CRASH_QUARANTINE_COUNT,
   CrashGuard,
@@ -57,22 +58,22 @@ function setup(file?: CrashGuardFile | string, sharedStore?: Map<string, string>
   if (file !== undefined) store.set(STATE_PATH, typeof file === 'string' ? file : JSON.stringify(file));
   const faults: Faults = { read: null, write: null };
   const adapter = {
-    exists: jest.fn(async (p: string) => store.has(p)),
-    read: jest.fn(async (p: string) => {
+    exists: doubles.fn(async (p: string) => store.has(p)),
+    read: doubles.fn(async (p: string) => {
       if (faults.read) throw faults.read;
       const content = store.get(p);
       if (content === undefined) throw new Error(`ENOENT: ${p}`);
       return content;
     }),
-    write: jest.fn(async (p: string, data: string) => {
+    write: doubles.fn(async (p: string, data: string) => {
       if (faults.write) throw faults.write;
       store.set(p, data);
     }),
-    remove: jest.fn(async (p: string) => { store.delete(p); }),
+    remove: doubles.fn(async (p: string) => { store.delete(p); }),
   };
   const logs: string[] = [];
-  const logger = { log: jest.fn(async (message: string) => { logs.push(message); }) };
-  const removeStagingFor = jest.fn(async (_path: string): Promise<void> => undefined);
+  const logger = { log: doubles.fn(async (message: string) => { logs.push(message); }) };
+  const removeStagingFor = doubles.fn(async (_path: string): Promise<void> => undefined);
   const guard = new CrashGuard({ adapter, pluginDir: PLUGIN_DIR, deviceId: DEVICE_ID, removeStagingFor, logger });
   return { guard, store, adapter, faults, logs, removeStagingFor };
 }
@@ -408,8 +409,8 @@ describe('[SPEC:CGD-5] CrashGuard.isQuarantined', () => {
 describe('[SPEC:CGD-5] CrashGuard.guarded', () => {
   it('[SPEC:CGD-5] runs fn without a marker when the entry is null', async () => {
     const { guard, adapter } = setup();
-    const onQuarantined = jest.fn((_e: CrashEntry) => 'kept');
-    const fn = jest.fn(async () => 'ran');
+    const onQuarantined = doubles.fn((_e: CrashEntry) => 'kept');
+    const fn = doubles.fn(async () => 'ran');
 
     await expect(guard.guarded(null, onQuarantined, fn)).resolves.toBe('ran');
 
@@ -422,8 +423,8 @@ describe('[SPEC:CGD-5] CrashGuard.guarded', () => {
     const { guard, adapter, logs } = setup(stateFile(null, [record(DOWN, 2)]));
     await guard.load();
     const writesAfterLoad = adapter.write.mock.calls.length;
-    const onQuarantined = jest.fn((_e: CrashEntry) => 'kept');
-    const fn = jest.fn(async () => 'ran');
+    const onQuarantined = doubles.fn((_e: CrashEntry) => 'kept');
+    const fn = doubles.fn(async () => 'ran');
 
     await expect(guard.guarded(DOWN, onQuarantined, fn)).resolves.toBe('kept');
 
@@ -438,7 +439,7 @@ describe('[SPEC:CGD-5] CrashGuard.guarded', () => {
     const { guard, store } = setup(stateFile(null, [record(DOWN, 1)]));
     await guard.load();
     const seen: CrashGuardFile[] = [];
-    const onQuarantined = jest.fn((_e: CrashEntry) => 'kept');
+    const onQuarantined = doubles.fn((_e: CrashEntry) => 'kept');
 
     const result = await guard.guarded(DOWN, onQuarantined, async () => {
       seen.push(readState(store));
@@ -455,7 +456,7 @@ describe('[SPEC:CGD-5] CrashGuard.guarded', () => {
   it('[SPEC:CGD-5] does not skip a new version of a quarantined path, and the old record goes away', async () => {
     const { guard, store } = setup(stateFile(null, [record(DOWN, 2)]));
     await guard.load();
-    const onQuarantined = jest.fn((_e: CrashEntry) => 'kept');
+    const onQuarantined = doubles.fn((_e: CrashEntry) => 'kept');
 
     const result = await guard.guarded(DOWN_V2, onQuarantined, async () => 'ran');
 
@@ -734,7 +735,7 @@ describe('[SPEC:CGD-9] a failing save never reaches the caller', () => {
   it('[SPEC:CGD-9] run still runs fn, returns its value and logs when the marker cannot be written', async () => {
     const { guard, faults, logs } = setup();
     faults.write = new Error('disk full');
-    const fn = jest.fn(async () => 'done');
+    const fn = doubles.fn(async () => 'done');
 
     await expect(guard.run(DOWN, fn)).resolves.toBe('done');
 

@@ -4,6 +4,7 @@
 // skip: counted, logged, not an error and not retried. A file at or under the ceiling is uploaded as before. Runs the real
 // SyncEngine over the shared in-memory vault and range-capable fake server; the fake `uploadChunked` records every chunk as a
 // CHUNK request and the fake `uploadFile` records a PUT.
+import { describe, it, expect, beforeEach, doubles } from '../../testkit';
 import { NetworkError } from '../../../src/types';
 import { sha256 } from '../../../src/util/hash';
 import { AT, CEILING_MB, OVER, PROBE_BODY, PROBE_PATH, buildRangedWorld } from '../support/rangedWorld';
@@ -299,10 +300,10 @@ describe.each(NO_CHUNKED_UPLOAD)('[SPEC:RQC-18] a server without chunked upload:
     it('[SPEC:RQC-18] is a ceiling skip: nothing is sent, nothing changes, no error, no retry', async () => {
       // A Markdown name makes the merge base and the history observable: a skip must touch neither.
       const path = 'big.md';
-      const record = jest.fn();
-      const historyStore = { record, save: jest.fn(async () => undefined), recent: jest.fn(() => []) };
+      const record = doubles.fn();
+      const historyStore = { record, save: doubles.fn(async () => undefined), recent: doubles.fn(() => []) };
       const baseStore = {
-        get: jest.fn(() => undefined), set: jest.fn(), delete: jest.fn(), requestSave: jest.fn(), flush: jest.fn(async () => undefined),
+        get: doubles.fn(() => undefined), set: doubles.fn(), delete: doubles.fn(), requestSave: doubles.fn(), flush: doubles.fn(async () => undefined),
       };
       const w = await build({ engineOptions: { historyStore, baseStore } }, path);
       const localBefore = snapshot(w.vault.get(path));

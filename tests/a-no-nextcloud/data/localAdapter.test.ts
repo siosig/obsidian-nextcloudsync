@@ -1,3 +1,4 @@
+import { describe, it, expect, doubles, type Mock } from '../../testkit';
 import { LocalAdapter } from '../../../src/data/LocalAdapter';
 import { DataAdapter, TFile, Vault } from 'obsidian';
 
@@ -5,40 +6,40 @@ function makeAdapter(files: Record<string, string> = {}): DataAdapter {
   const store = { ...files };
   const sizes = new Map<string, number>(); // byte length per path (for atomicWriteBinary read-back)
   return {
-    read: jest.fn(async (p: string) => store[p] ?? ''),
-    write: jest.fn(async (p: string, d: string) => { store[p] = d; }),
-    readBinary: jest.fn(),
-    writeBinary: jest.fn(async (p: string, d: ArrayBuffer) => { sizes.set(p, d.byteLength); }),
-    exists: jest.fn(async (p: string) => p in store || sizes.has(p)),
-    remove: jest.fn(async (p: string) => { delete store[p]; sizes.delete(p); }),
-    rename: jest.fn(async (from: string, to: string) => {
+    read: doubles.fn(async (p: string) => store[p] ?? ''),
+    write: doubles.fn(async (p: string, d: string) => { store[p] = d; }),
+    readBinary: doubles.fn(),
+    writeBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { sizes.set(p, d.byteLength); }),
+    exists: doubles.fn(async (p: string) => p in store || sizes.has(p)),
+    remove: doubles.fn(async (p: string) => { delete store[p]; sizes.delete(p); }),
+    rename: doubles.fn(async (from: string, to: string) => {
       if (from in store) { store[to] = store[from]; delete store[from]; }
       if (sizes.has(from)) { sizes.set(to, sizes.get(from)!); sizes.delete(from); }
     }),
-    mkdir: jest.fn(async () => {}),
-    stat: jest.fn(async (p: string) => (sizes.has(p) ? { size: sizes.get(p)!, mtime: 0 } : null)),
-    list: jest.fn(),
+    mkdir: doubles.fn(async () => {}),
+    stat: doubles.fn(async (p: string) => (sizes.has(p) ? { size: sizes.get(p)!, mtime: 0 } : null)),
+    list: doubles.fn(),
   } as unknown as DataAdapter;
 }
 
 describe('LocalAdapter', () => {
   describe('IgnoreList', () => {
     it('keeps the entry across repeated checks within the window (one write fires several events)', () => {
-      jest.useFakeTimers();
+      doubles.useFakeTimers();
       const adapter = new LocalAdapter(makeAdapter());
       adapter.ignore('Notes/test.md');
       expect(adapter.shouldIgnore('Notes/test.md')).toBe(true);
       expect(adapter.shouldIgnore('Notes/test.md')).toBe(true); // NOT consumed: create/delete/rename all check it
-      jest.useRealTimers();
+      doubles.useRealTimers();
     });
 
     it('expires the entry after the ignore window', () => {
-      jest.useFakeTimers();
+      doubles.useFakeTimers();
       const adapter = new LocalAdapter(makeAdapter());
       adapter.ignore('Notes/test.md');
-      jest.advanceTimersByTime(5001);
+      doubles.advanceTimersByTime(5001);
       expect(adapter.shouldIgnore('Notes/test.md')).toBe(false);
-      jest.useRealTimers();
+      doubles.useRealTimers();
     });
 
     it('returns false for paths not in ignore list', () => {
@@ -47,23 +48,23 @@ describe('LocalAdapter', () => {
     });
 
     it('resets timer on re-registration', () => {
-      jest.useFakeTimers();
+      doubles.useFakeTimers();
       const adapter = new LocalAdapter(makeAdapter());
       adapter.ignore('file.md');
       adapter.ignore('file.md'); // re-register resets timer
       expect(adapter.shouldIgnore('file.md')).toBe(true);
-      jest.useRealTimers();
+      doubles.useRealTimers();
     });
 
     it('dispose clears all pending entries and their timers', () => {
-      jest.useFakeTimers();
+      doubles.useFakeTimers();
       const adapter = new LocalAdapter(makeAdapter());
       adapter.ignore('a.md');
       adapter.ignore('b.md');
       adapter.dispose();
       expect(adapter.shouldIgnore('a.md')).toBe(false);
       expect(adapter.shouldIgnore('b.md')).toBe(false);
-      jest.useRealTimers();
+      doubles.useRealTimers();
     });
   });
 
@@ -90,7 +91,7 @@ describe('LocalAdapter', () => {
 
     it('cleans up tmp file on write failure', async () => {
       const raw = makeAdapter();
-      (raw.write as jest.Mock).mockRejectedValueOnce(new Error('disk full'));
+      (raw.write as Mock).mockRejectedValueOnce(new Error('disk full'));
       const adapter = new LocalAdapter(raw);
       await expect(adapter.atomicWrite('Notes/fail.md', 'x')).rejects.toThrow('disk full');
     });
@@ -106,9 +107,9 @@ describe('LocalAdapter', () => {
     function makeVault(files: TFile[]): Vault {
       return {
         adapter: makeAdapter(),
-        getAbstractFileByPath: jest.fn(),
-        getFiles: jest.fn(() => files),
-        trash: jest.fn(),
+        getAbstractFileByPath: doubles.fn(),
+        getFiles: doubles.fn(() => files),
+        trash: doubles.fn(),
       } as unknown as Vault;
     }
 

@@ -1,4 +1,7 @@
-import { parse as parseYamlText, stringify as stringifyYamlText } from 'yaml';
+import { doubles } from '../../testkit';
+
+export { parseYaml, stringifyYaml, parseFrontMatterStringArray } from '../../fixtures/obsidianYaml';
+export type { FrontMatterInfo } from '../../fixtures/obsidianYaml';
 
 export class Plugin {
   app: App;
@@ -105,7 +108,7 @@ export interface Workspace {
   iterateAllLeaves(callback: (leaf: WorkspaceLeaf) => void): void;
 }
 
-export const requestUrl = jest.fn(
+export const requestUrl = doubles.fn(
   (_req: RequestUrlParam): Promise<RequestUrlResponse> =>
     Promise.resolve({ status: 200, text: '', json: {}, arrayBuffer: new ArrayBuffer(0), headers: {} }),
 );
@@ -169,7 +172,7 @@ export interface PluginManifest {
   minAppVersion: string;
 }
 
-// The `node` jest environment has no `document`, so elements only track attributes.
+// The Node test environment has no `document`, so elements only track attributes.
 export class FakeEl {
   private attrs = new Map<string, string>();
   setAttribute(key: string, value: string): void { this.attrs.set(key, value); }
@@ -262,58 +265,6 @@ export function debounce<T extends unknown[]>(cb: (...args: T) => unknown, timeo
 
 export function normalizePath(path: string): string {
   return path.replace(/\\/g, '/').replace(/\/+/g, '/');
-}
-
-// Obsidian returns null for empty / whitespace-only input; short-circuit it before the YAML library.
-export function parseYaml(s: string): any {
-  if (s == null) return null;
-  if (s.trim() === '') return null;
-  return parseYamlText(s);
-}
-
-// version '1.1' quotes scalars a YAML 1.1 reader would retype (yes, n, dates), matching the output the
-// merge tests were written against; parse stays 1.2 core. lineWidth 0 disables folding.
-const YAML_STRINGIFY_OPTIONS = { version: '1.1', singleQuote: true, lineWidth: 0 } as const;
-export function stringifyYaml(obj: any): string {
-  return stringifyYamlText(obj, YAML_STRINGIFY_OPTIONS);
-}
-
-export interface FrontMatterInfo {
-  exists: boolean;
-  frontmatter: string;
-  // Start of the frontmatter contents (excluding the opening `---`).
-  from: number;
-  // End of the frontmatter contents (excluding the closing `---`).
-  to: number;
-  // Offset where the block ends (including the closing `---` and its newline).
-  contentStart: number;
-}
-
-// Scalars become one-element arrays; entries are string-coerced and trimmed, with a leading `#`
-// stripped. Null when absent. Duplicates are preserved (callers dedup).
-export function parseFrontMatterStringArray(frontmatter: any, key: string | RegExp): string[] | null {
-  if (frontmatter == null || typeof frontmatter !== 'object') return null;
-  let value: any = null;
-  if (key instanceof RegExp) {
-    for (const k of Object.keys(frontmatter)) {
-      if (key.test(k)) { value = frontmatter[k]; break; }
-    }
-  } else if (Object.prototype.hasOwnProperty.call(frontmatter, key)) {
-    value = frontmatter[key];
-  }
-  if (value == null) return null;
-  const items = Array.isArray(value) ? value : [value];
-  const out: string[] = [];
-  for (const item of items) {
-    if (item == null) continue;
-    let s: string;
-    if (typeof item === 'string') s = item;
-    else if (typeof item === 'number' || typeof item === 'boolean') s = String(item);
-    else continue;
-    s = s.trim().replace(/^#/, '');
-    if (s.length > 0) out.push(s);
-  }
-  return out;
 }
 
 // Mutable platform flags so tests can simulate desktop / iOS / Android.

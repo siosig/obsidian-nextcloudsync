@@ -1,14 +1,15 @@
 import { requestUrl } from 'obsidian';
+import { describe, it, expect, beforeEach, afterAll, type Mock } from '../../testkit';
 import { StandardWebDAVClient } from '../../../src/network/StandardWebDAVClient';
 import { DEFAULT_SETTINGS, DavSyncSettings, NetworkError, ServerLockedError } from '../../../src/types';
 import { installBrowserLikeDOMParser } from '../support/browserLikeDOMParser';
 
-// jest's 'node' test environment has no DOMParser; readLockDiscoveryOwner (src/network/dav/propfind.ts)
+// The Node test environment has no DOMParser; readLockDiscoveryOwner (src/network/dav/propfind.ts)
 // needs one to read the lockdiscovery PROPFIND body. Same installation as propfind.test.ts.
 const dom = installBrowserLikeDOMParser();
 afterAll(() => dom.restore());
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 const settings: DavSyncSettings = {
   ...DEFAULT_SETTINGS,

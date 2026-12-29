@@ -1,5 +1,6 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import { describe, it, expect } from '../../testkit';
 import { CERT_TRUST_FAQ_TITLE } from '../../../src/network/certTrust';
 
 // The READMEs must explain the untrusted-server-certificate problem before a user hits it (docs/spec.md §11.3): the

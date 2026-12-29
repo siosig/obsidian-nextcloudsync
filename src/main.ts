@@ -25,6 +25,7 @@ import { CommunityPluginPickerModal } from './ui/CommunityPluginPickerModal';
 import { applyPluginSelection, type PluginSelectionConfirmStep } from './ui/pluginSelection';
 import { collectCommunityPluginCandidates, type PluginCandidateList } from './sync/plugins/candidates';
 import { debugLogPath, isActiveOwnLog } from './util/logPaths';
+import { compareVersions } from './util/version';
 import { autoNetworkConcurrency } from './util/platformDefaults';
 
 const MIN_OBSIDIAN_VERSION = '1.13.0';
@@ -65,7 +66,7 @@ export default class ObsidianNextcloudsync extends Plugin {
 
   async onload(): Promise<void> {
     const currentVersion = (this.app as App & { appVersion?: string }).appVersion ?? '';
-    if (currentVersion && this.compareVersions(currentVersion, MIN_OBSIDIAN_VERSION) < 0) {
+    if (currentVersion && compareVersions(currentVersion, MIN_OBSIDIAN_VERSION) < 0) {
       new Notice(
         `Nextcloud Sync requires Obsidian ${MIN_OBSIDIAN_VERSION} or later. Current: ${currentVersion}`,
         0,
@@ -551,15 +552,5 @@ export default class ObsidianNextcloudsync extends Plugin {
       const delayMs = this.settings.startupSyncDelaySeconds * 1000;
       window.setTimeout(() => { void this.syncEngine?.syncManual(); }, delayMs);
     }
-  }
-
-  private compareVersions(a: string, b: string): number {
-    const pa = a.split('.').map(Number);
-    const pb = b.split('.').map(Number);
-    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-      const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
-      if (diff !== 0) return diff;
-    }
-    return 0;
   }
 }

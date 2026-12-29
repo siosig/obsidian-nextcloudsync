@@ -1,3 +1,4 @@
+import { describe, it, expect, doubles } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { ExternalPathError } from '../../../src/util/externalPath';
 import { FileVersion } from '../../../src/types';
@@ -29,7 +30,7 @@ const OPERATIONS: Operation[] = [
 ];
 
 function makeEngine() {
-  const createClient = jest.fn(async () => {
+  const createClient = doubles.fn(async () => {
     throw new Error(CONNECT_REACHED);
   });
   const engine = new SyncEngine({

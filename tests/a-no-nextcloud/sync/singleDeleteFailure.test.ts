@@ -5,6 +5,7 @@
 // deleteSingleFile stats the remote first and delegates to the same guarded delete as the full sync
 // (applyLocalDeletion), so the doubles must answer `statFile`. The remote carries a checksum EQUAL to the
 // base localHash, the only case where a deletion may propagate at all.
+import { describe, it, expect, doubles } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { FileState, DirState, RemoteFileInfo } from '../../../src/types';
 
@@ -15,16 +16,16 @@ const unchangedRemote = (path: string, hash: string): RemoteFileInfo => ({
 
 function makeFileEngine(base: FileState) {
   const files = new Map<string, FileState>([[base.path, base]]);
-  const deleteFile = jest.fn(async () => { throw new Error('500 Internal Server Error'); });
-  const statFile = jest.fn(async (p: string) => unchangedRemote(p, base.localHash));
+  const deleteFile = doubles.fn(async () => { throw new Error('500 Internal Server Error'); });
+  const statFile = doubles.fn(async (p: string) => unchangedRemote(p, base.localHash));
   const stateDB = {
     getFile: (p: string) => files.get(p),
-    deleteFile: jest.fn((p: string) => { files.delete(p); }),
-    requestSave: jest.fn(),
+    deleteFile: doubles.fn((p: string) => { files.delete(p); }),
+    requestSave: doubles.fn(),
   };
   const engine = new SyncEngine({
-    app: {}, settings: {}, localAdapter: {}, stateDB, statusBar: { setStatus: jest.fn() },
-    webdavFactory: { createClient: jest.fn(async () => ({ client: { deleteFile, statFile }, features: {} })) },
+    app: {}, settings: {}, localAdapter: {}, stateDB, statusBar: { setStatus: doubles.fn() },
+    webdavFactory: { createClient: doubles.fn(async () => ({ client: { deleteFile, statFile }, features: {} })) },
     pluginDir: '', configDir: '.obsidian',
   } as never);
   return { engine, files, stateDB, deleteFile, statFile };
@@ -32,15 +33,15 @@ function makeFileEngine(base: FileState) {
 
 function makeFolderEngine(dir: DirState) {
   const dirs = new Map<string, DirState>([[dir.path, dir]]);
-  const deleteCollection = jest.fn(async () => { throw new Error('500 Internal Server Error'); });
+  const deleteCollection = doubles.fn(async () => { throw new Error('500 Internal Server Error'); });
   const stateDB = {
     getDir: (p: string) => dirs.get(p),
-    deleteDir: jest.fn((p: string) => { dirs.delete(p); }),
-    requestSave: jest.fn(),
+    deleteDir: doubles.fn((p: string) => { dirs.delete(p); }),
+    requestSave: doubles.fn(),
   };
   const engine = new SyncEngine({
-    app: {}, settings: {}, localAdapter: {}, stateDB, statusBar: { setStatus: jest.fn() },
-    webdavFactory: { createClient: jest.fn(async () => ({ client: { deleteCollection }, features: {} })) },
+    app: {}, settings: {}, localAdapter: {}, stateDB, statusBar: { setStatus: doubles.fn() },
+    webdavFactory: { createClient: doubles.fn(async () => ({ client: { deleteCollection }, features: {} })) },
     pluginDir: '', configDir: '.obsidian',
   } as never);
   return { engine, dirs, stateDB, deleteCollection };
@@ -65,16 +66,16 @@ describe('[SPEC:G1-2] SyncEngine.deleteSingleFile — remote delete failure must
 
   it('drops the StateDB entry when the remote DELETE succeeds', async () => {
     const files = new Map<string, FileState>([['Notes/gone.md', fileState('Notes/gone.md')]]);
-    const deleteFile = jest.fn(async () => undefined);
-    const statFile = jest.fn(async (p: string) => unchangedRemote(p, 'h1'));
+    const deleteFile = doubles.fn(async () => undefined);
+    const statFile = doubles.fn(async (p: string) => unchangedRemote(p, 'h1'));
     const stateDB = {
       getFile: (p: string) => files.get(p),
-      deleteFile: jest.fn((p: string) => { files.delete(p); }),
-      requestSave: jest.fn(),
+      deleteFile: doubles.fn((p: string) => { files.delete(p); }),
+      requestSave: doubles.fn(),
     };
     const engine = new SyncEngine({
-      app: {}, settings: {}, localAdapter: {}, stateDB, statusBar: { setStatus: jest.fn() },
-      webdavFactory: { createClient: jest.fn(async () => ({ client: { deleteFile, statFile }, features: {} })) },
+      app: {}, settings: {}, localAdapter: {}, stateDB, statusBar: { setStatus: doubles.fn() },
+      webdavFactory: { createClient: doubles.fn(async () => ({ client: { deleteFile, statFile }, features: {} })) },
       pluginDir: '', configDir: '.obsidian',
     } as never);
 
@@ -97,15 +98,15 @@ describe('[SPEC:G1-2] SyncEngine.deleteSingleFolder — remote delete failure mu
 
   it('drops the tracked directory when the remote collection DELETE succeeds', async () => {
     const dirs = new Map<string, DirState>([['Old', { path: 'Old', remoteFileId: null }]]);
-    const deleteCollection = jest.fn(async () => undefined);
+    const deleteCollection = doubles.fn(async () => undefined);
     const stateDB = {
       getDir: (p: string) => dirs.get(p),
-      deleteDir: jest.fn((p: string) => { dirs.delete(p); }),
-      requestSave: jest.fn(),
+      deleteDir: doubles.fn((p: string) => { dirs.delete(p); }),
+      requestSave: doubles.fn(),
     };
     const engine = new SyncEngine({
-      app: {}, settings: {}, localAdapter: {}, stateDB, statusBar: { setStatus: jest.fn() },
-      webdavFactory: { createClient: jest.fn(async () => ({ client: { deleteCollection }, features: {} })) },
+      app: {}, settings: {}, localAdapter: {}, stateDB, statusBar: { setStatus: doubles.fn() },
+      webdavFactory: { createClient: doubles.fn(async () => ({ client: { deleteCollection }, features: {} })) },
       pluginDir: '', configDir: '.obsidian',
     } as never);
 

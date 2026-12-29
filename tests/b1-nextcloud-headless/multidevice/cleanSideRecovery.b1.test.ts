@@ -3,6 +3,7 @@
 // clean sides captured at conflict time let force-resolution restore a real clean version instead of re-syncing markers.
 // "Use remote" / "Use local" reduce to the CompareEngine methods (applyCleanRemote / applyCleanLocal when a snapshot
 // exists); we drive those directly on the resolver device, as the Sync dialog does.
+import { it, expect, beforeAll, afterAll } from '../../testkit';
 import { describeLive } from '../support/env';
 import { setupWorkspace } from '../support/workspace';
 import { cleanupWorkspace, IsolatedWorkspace } from '../support/isolation';

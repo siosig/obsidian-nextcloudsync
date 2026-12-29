@@ -1,6 +1,7 @@
 // Layer B (MM-11): two real devices edit the SAME line of one file, producing conflict markers, then keep syncing.
 // Proves the re-entrancy guard holds on a live server: once markers exist, repeated syncs leave them at a SINGLE level
 // and do not grow the file (no geometric re-wrapping); when the markers are removed, normal merge resumes.
+import { it, expect, beforeAll, afterAll } from '../../testkit';
 import { describeLive } from '../support/env';
 import { setupWorkspace } from '../support/workspace';
 import { cleanupWorkspace, IsolatedWorkspace } from '../support/isolation';

@@ -8,12 +8,13 @@
 // Capabilities comes first because it backs every other feature flag; status.php is the second witness so a genuine
 // Nextcloud whose OCS is closed off (401/403) is not misfiled as plain WebDAV.
 import { requestUrl } from 'obsidian';
+import { describe, it, expect, beforeEach, type Mock } from '../../testkit';
 import { WebDAVFactory } from '../../../src/network/WebDAVFactory';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { StandardWebDAVClient } from '../../../src/network/StandardWebDAVClient';
 import { DEFAULT_SETTINGS, DavSyncSettings, MaintenanceModeError } from '../../../src/types';
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 const app = { vault: { getName: () => 'Vault' } } as never;
 const MULTISTATUS = '<d:multistatus xmlns:d="DAV:"></d:multistatus>';
