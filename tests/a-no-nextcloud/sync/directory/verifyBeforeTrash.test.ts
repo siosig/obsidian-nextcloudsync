@@ -4,6 +4,7 @@
 // recorded and absent from the next listing then reads as "deleted remotely" and is trashed with its contents.
 // One folder is one deletion, so the mass-delete breaker does not fire. Before a tracked local folder is
 // trashed, the server is asked directly (PROPFIND Depth 0) whether it is really gone. (docs/spec.md §8a.1)
+import { describe, it, expect } from '../../../testkit';
 import { DirectoryReconciler, DirectoryDeps } from '../../../../src/sync/directory/DirectoryReconciler';
 import { SyncJournal } from '../../../../src/sync/session/SyncJournal';
 import { TransferService } from '../../../../src/sync/transfer/TransferService';

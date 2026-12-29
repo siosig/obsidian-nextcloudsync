@@ -1,8 +1,7 @@
 import { readFileSync, readdirSync, statSync } from 'fs';
 import { join, resolve } from 'path';
 import { parseYaml } from 'obsidian';
-import { FrontmatterMergeStrategy } from '../../../src/sync/merge/FrontmatterMergeStrategy';
-import { MergeEngine } from '../../../src/sync/merge/MergeEngine';
+import { describe, it, expect, doubles } from '../../testkit';
 import { MergeContext } from '../../../src/types';
 import { readFrontMatterInfo } from '../../../src/util/frontMatterInfo';
 
@@ -15,21 +14,24 @@ function tagsOf(frontmatter: string): unknown {
 function hasMarkerLines(s: string): boolean {
   return /^(?:<<<<<<<|=======|>>>>>>>)/m.test(s);
 }
-
 // MergeEngine needs these for body merging (tests that exercise the full engine)
-jest.mock('reconcile-text', () => ({
+doubles.module(require, 'reconcile-text', {
   reconcile: (base: string, local: string, remote: string) => {
     const text = local === remote ? local : local + remote;
     return { text, cursors: [] };
   },
-}));
+});
 
-jest.mock('node-diff3', () => ({
+doubles.module(require, 'node-diff3', {
   diff3Merge: (a: string[], _o: string[], b: string[], _opts: unknown) => {
     const hasConflict = JSON.stringify(a) !== JSON.stringify(b);
     return hasConflict ? [{ conflict: { a, b } }] : [{ ok: a }];
   },
-}));
+});
+const { FrontmatterMergeStrategy } =
+  require('../../../src/sync/merge/FrontmatterMergeStrategy') as typeof import('../../../src/sync/merge/FrontmatterMergeStrategy');
+const { MergeEngine } =
+  require('../../../src/sync/merge/MergeEngine') as typeof import('../../../src/sync/merge/MergeEngine');
 
 function fm(...lines: string[]): string {
   return `---\n${lines.join('\n')}\n---`;

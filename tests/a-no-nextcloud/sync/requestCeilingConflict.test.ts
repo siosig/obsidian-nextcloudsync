@@ -4,6 +4,7 @@
 // remote win is a ranged write and a local win a ceiling upload (chunks, never one PUT). A conflict with both sides at or under the
 // ceiling is exactly what it was. A conflict is made the way a real one arises: both sides changed since the last sync, so the
 // baseline names an older body. Runs the real SyncEngine over the shared in-memory vault and range-capable fake server.
+import { describe, it, expect, beforeEach, doubles } from '../../testkit';
 import type { SyncSessionSummary } from '../../../src/types';
 import { sha256 } from '../../../src/util/hash';
 import { AT, CEILING_MB, OVER, buildRangedWorld } from '../support/rangedWorld';
@@ -100,11 +101,11 @@ function historyRecorder(): { rows: HistoryRow[]; store: Record<string, unknown>
 function baseStoreOf(initial: Array<[string, string]>) {
   const map = new Map<string, string>(initial);
   return {
-    get: jest.fn((p: string) => map.get(p)),
-    set: jest.fn((p: string, b: string) => { map.set(p, b); }),
-    delete: jest.fn((p: string) => { map.delete(p); }),
-    requestSave: jest.fn(),
-    flush: jest.fn(async () => undefined),
+    get: doubles.fn((p: string) => map.get(p)),
+    set: doubles.fn((p: string, b: string) => { map.set(p, b); }),
+    delete: doubles.fn((p: string) => { map.delete(p); }),
+    requestSave: doubles.fn(),
+    flush: doubles.fn(async () => undefined),
   };
 }
 

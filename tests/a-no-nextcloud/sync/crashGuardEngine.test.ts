@@ -6,6 +6,7 @@
 // A "stop" of the app is simulated by taking the state file's text while a transfer is in flight: that is what the disk
 // holds when the process dies at that moment. The next "launch" starts a new CrashGuard from that text.
 import type { DataAdapter } from 'obsidian';
+import { describe, it, expect, beforeEach, type Mock } from '../../testkit';
 import {
   OVERSIZE_SKIP_NOTICE_MS, ceilingSkipNoticeText, oversizeSkipNoticeText,
 } from '../../../src/sync/session/OversizeSkipNotifier';
@@ -129,7 +130,7 @@ interface Run extends GuardKit { w: RangedWorld; seen: Observed[] }
 /** Wraps a mock so that each call is recorded with the state file's `inFlight` at that moment; the behaviour is kept. */
 function observe(w: RangedWorld, mem: MemoryVault): Observed[] {
   const seen: Observed[] = [];
-  const hook = (call: Observed['call'], mock: jest.Mock): void => {
+  const hook = (call: Observed['call'], mock: Mock): void => {
     const real = mock.getMockImplementation() as ((...args: unknown[]) => unknown) | undefined;
     if (!real) throw new Error(`${call} has no implementation to keep`);
     mock.mockImplementation((...args: unknown[]) => {

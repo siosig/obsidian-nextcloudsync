@@ -1,6 +1,7 @@
 // [SPEC:ES-1][SPEC:ES-6] Root-ETag short-circuit: live check of its core premise, that Nextcloud propagates ANY
 // descendant change up to the vault root ETag and that the ETag is stable while nothing changes (otherwise the
 // short-circuit could miss remote changes). Manual only (pnpm test:b1 -- rootEtagShortcircuit); skips without live env.
+import { it, expect, afterAll } from '../../testkit';
 import { describeLive } from '../support/env';
 import { makeClient, baseUrlOf, authHeaderOf } from '../support/clientFactory';
 import { requestUrl } from 'obsidian';

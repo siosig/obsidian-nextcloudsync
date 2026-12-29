@@ -5,6 +5,7 @@
 //
 // Concurrency is deterministic, never timer-based: `mkcol` returns a deferred this file settles, so "N callers, one
 // MKCOL" is asserted while the single MKCOL is still outstanding.
+import { describe, it, expect, doubles } from '../../testkit';
 import { MkcolFn, RemoteDirCache } from '../../../src/network/RemoteDirCache';
 import { NetworkError, RemoteDirCreateError } from '../../../src/types';
 
@@ -66,7 +67,7 @@ async function outcome(p: Promise<void>): Promise<{ ok: true } | { ok: false; er
   }
 }
 
-const immediate = (status: number): MkcolFn => jest.fn(() => Promise.resolve(status));
+const immediate = (status: number): MkcolFn => doubles.fn(() => Promise.resolve(status));
 
 const CONCURRENCY: ReadonlyArray<number> = [2, 4, 8];
 
@@ -324,7 +325,7 @@ describe('RemoteDirCache — one MKCOL per directory, and only success is rememb
       const cache = new RemoteDirCache();
       const thrown = new Error('socket hang up');
       const err: unknown = await cache
-        .ensure('F', jest.fn(() => Promise.reject(thrown)))
+        .ensure('F', doubles.fn(() => Promise.reject(thrown)))
         .catch((e: unknown) => e);
 
       expect(err).toBeInstanceOf(RemoteDirCreateError);

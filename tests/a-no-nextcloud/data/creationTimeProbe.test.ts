@@ -1,5 +1,6 @@
 // [SPEC:CT-10] The platform probe classifies creation-time support as settable / readOnly / untrusted.
 import type { DataAdapter } from 'obsidian';
+import { describe, it, expect, doubles, type Mock } from '../../testkit';
 import {
   probeCreationTimeSupport,
   PROBE_CTIME_MS,
@@ -24,22 +25,22 @@ interface Behavior {
   removeThrows?: boolean;
 }
 
-function fake(b: Behavior): { adapter: Pick<DataAdapter, 'write' | 'append' | 'stat' | 'remove' | 'exists'>; remove: jest.Mock; present: () => boolean } {
+function fake(b: Behavior): { adapter: Pick<DataAdapter, 'write' | 'append' | 'stat' | 'remove' | 'exists'>; remove: Mock; present: () => boolean } {
   let present = false;
   let ctime = b.createdCtime;
   let mtime = NOW;
-  const remove = jest.fn(async () => {
+  const remove = doubles.fn(async () => {
     if (b.removeThrows) throw new Error('remove failed');
     present = false;
   });
   const adapter = {
-    write: jest.fn(async () => {
+    write: doubles.fn(async () => {
       if (b.writeThrows) throw new Error('write failed');
       present = true;
       ctime = b.createdCtime;
       mtime = NOW;
     }),
-    append: jest.fn(async (_p: string, _d: string, o?: { ctime?: number; mtime?: number }) => {
+    append: doubles.fn(async (_p: string, _d: string, o?: { ctime?: number; mtime?: number }) => {
       if (o?.ctime !== undefined) {
         if (b.ctimeAppend === 'throw') throw new Error('ctime unsupported');
         if (b.ctimeAppend === 'mirror') { mtime = o.mtime ?? mtime; ctime = mtime; return; }
@@ -49,12 +50,12 @@ function fake(b: Behavior): { adapter: Pick<DataAdapter, 'write' | 'append' | 's
       }
       if (b.mtimeAppend === 'apply' && o?.mtime !== undefined) mtime = o.mtime;
     }),
-    stat: jest.fn(async () => {
+    stat: doubles.fn(async () => {
       if (b.statNull || !present) return null;
       return { type: 'file' as const, size: 0, ctime: b.statCtimeOverride ?? ctime, mtime };
     }),
     remove,
-    exists: jest.fn(async () => present),
+    exists: doubles.fn(async () => present),
   } as unknown as Pick<DataAdapter, 'write' | 'append' | 'stat' | 'remove' | 'exists'>;
   return { adapter, remove, present: () => present };
 }

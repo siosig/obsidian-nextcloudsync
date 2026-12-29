@@ -1,5 +1,6 @@
 // Defaults and migration (pure): the master default and the bookmarks migration. Category inclusion and
 // hard exclusions are covered by ConfigSyncResolver.test and e2e CG-1..10.
+import { describe, it, expect } from '../../testkit';
 import { DEFAULT_SETTINGS } from '../../../src/types';
 import { migrateBookmarksToConfigSync } from '../../../src/util/settingsMigration';
 

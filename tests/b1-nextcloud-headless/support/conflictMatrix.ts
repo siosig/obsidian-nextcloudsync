@@ -1,12 +1,11 @@
-// Driver for the two-level conflict matrix, one test file per frontmatterStrategy so jest runs them in parallel;
+// Driver for the two-level conflict matrix, one test file per frontmatterStrategy so the test runner runs them in parallel;
 // each file gets its own isolated workspace. A note's frontmatter is resolved by `frontmatterStrategy`, its body by
 // `autoMergeFileStrategy` (always; md is special-cased), and a part a `merge` primary cannot resolve by `conflictStrategy`
 // (docs/spec.md §6.0). The sweep fixes autoMergeFileStrategy=merge and varies conflictStrategy: frontmatter title clash + tags
 // union, body line changed on both sides. M resolves (syncs last, so newer; its body line is larger); D is remote.
+import { it, expect } from '../../testkit';
 import { describeLive } from './env';
-import { setupWorkspace } from './workspace';
-import { cleanupWorkspace, IsolatedWorkspace } from './isolation';
-import { NextcloudClient } from '../../../src/network/NextcloudClient';
+import { useSuiteWorkspace } from './conflictShared';
 import { makeDevice } from './engineDevice';
 import { decodeBuf } from './helpers';
 import { ConflictStrategy, DavSyncSettings, SyncStrategy } from '../../../src/types';
@@ -25,19 +24,9 @@ const hasMarkers = (s: string): boolean => /^(?:<<<<<<<|=======|>>>>>>>)/m.test(
 
 export function defineConflictMatrix(frontmatterStrategy: SyncStrategy): void {
   describeLive(`Layer B — conflict-strategy sweep, frontmatterStrategy=${frontmatterStrategy} (feature 048)`, (getEnv) => {
-    let ws: IsolatedWorkspace;
-    let baseClient: NextcloudClient;
+    const live = useSuiteWorkspace(getEnv);
 
-    beforeAll(async () => {
-      const s = await setupWorkspace(getEnv());
-      ws = s.ws;
-      baseClient = s.client;
-    });
-    afterAll(async () => {
-      if (baseClient && ws) await cleanupWorkspace(baseClient, ws);
-    });
-
-    const remote = (path: string): Promise<string> => baseClient.downloadFile(path).then(decodeBuf);
+    const remote = (path: string): Promise<string> => live.client.downloadFile(path).then(decodeBuf);
 
     it.each(CONFLICT_STRATEGIES.map((cs, i) => ({ cs, i })))(
       `fm=${frontmatterStrategy} conflictStrategy=$cs`,
@@ -50,8 +39,8 @@ export function defineConflictMatrix(frontmatterStrategy: SyncStrategy): void {
           frontmatterStrategy,
           conflictStrategy: c.cs,
         };
-        const d = makeDevice(env, ws.remoteBase, `D-${frontmatterStrategy}-${c.i}`, over);
-        const m = makeDevice(env, ws.remoteBase, `M-${frontmatterStrategy}-${c.i}`, over);
+        const d = makeDevice(env, live.ws.remoteBase, `D-${frontmatterStrategy}-${c.i}`, over);
+        const m = makeDevice(env, live.ws.remoteBase, `M-${frontmatterStrategy}-${c.i}`, over);
 
         // Baseline in sync seeds the merge base for the note (FR-015).
         d.vault.seedLocal(path, BASE);

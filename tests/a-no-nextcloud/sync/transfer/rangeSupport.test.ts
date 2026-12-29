@@ -1,5 +1,6 @@
 // Direct tests for the range-support probe (docs/spec.md §9.4b): the decision table for the 2-byte probe request, how the
 // candidates are picked and re-stated, what is remembered per client, and reset(). The engine wiring is covered elsewhere.
+import { describe, it, expect, doubles, type Mock } from '../../../testkit';
 import { RANGE_PROBE_MAX_CANDIDATES, RangeProbeCandidate, RangeSupportProbe } from '../../../../src/sync/transfer/RangeSupport';
 import type { IWebDAVClient, RangeResponse } from '../../../../src/network/IWebDAVClient';
 import { NetworkError, RangeSupportVerdict, RemoteFileInfo } from '../../../../src/types';
@@ -25,14 +26,14 @@ function status(code: number): RangeResponse {
 
 interface Fake {
   client: IWebDAVClient;
-  statFile: jest.Mock<Promise<RemoteFileInfo | null>, [string]>;
-  getRange: jest.Mock<Promise<RangeResponse>, [string, number, number, string]>;
+  statFile: Mock<Promise<RemoteFileInfo | null>, [string]>;
+  getRange: Mock<Promise<RangeResponse>, [string, number, number, string]>;
 }
 
 // `stat` answers statFile per path (a path that is absent from the map is gone); `answer` answers every range GET.
 function fake(stat: Record<string, RemoteFileInfo | null>, answer: (path: string) => RangeResponse | Promise<RangeResponse>): Fake {
-  const statFile = jest.fn<Promise<RemoteFileInfo | null>, [string]>(async (p) => stat[p] ?? null);
-  const getRange = jest.fn<Promise<RangeResponse>, [string, number, number, string]>(async (p) => answer(p));
+  const statFile = doubles.fn<Promise<RemoteFileInfo | null>, [string]>(async (p) => stat[p] ?? null);
+  const getRange = doubles.fn<Promise<RangeResponse>, [string, number, number, string]>(async (p) => answer(p));
   return { client: { statFile, getRange } as unknown as IWebDAVClient, statFile, getRange };
 }
 
@@ -40,7 +41,7 @@ function oneFile(answer: (path: string) => RangeResponse | Promise<RangeResponse
   return fake({ 'a.bin': info('a.bin', size) }, answer);
 }
 
-function probeOf(candidates: () => ReadonlyArray<RangeProbeCandidate>, logger?: { log: jest.Mock }): RangeSupportProbe {
+function probeOf(candidates: () => ReadonlyArray<RangeProbeCandidate>, logger?: { log: Mock }): RangeSupportProbe {
   return new RangeSupportProbe({ candidates, logger });
 }
 
@@ -254,7 +255,7 @@ describe('[SPEC:RQC-5] RangeSupportProbe request and candidates', () => {
 
   it('candidates() is read at each probe, so the list may change between sync passes', async () => {
     const f = fake({ a: info('a', 10), b: info('b', 20) }, () => status(404));
-    const candidates = jest.fn<ReadonlyArray<RangeProbeCandidate>, []>();
+    const candidates = doubles.fn<ReadonlyArray<RangeProbeCandidate>, []>();
     candidates.mockReturnValueOnce([{ path: 'a', size: 10 }]).mockReturnValueOnce([{ path: 'b', size: 20 }]);
     const probe = probeOf(candidates);
     await probe.verdict(f.client, LIMIT_MB);
@@ -278,7 +279,7 @@ describe('[SPEC:RQC-5] RangeSupportProbe memory (per client, markUnsupported, re
 
   it('a remembered verdict needs no candidate and does not read candidates()', async () => {
     const f = oneFile(() => partial());
-    const candidates = jest.fn<ReadonlyArray<RangeProbeCandidate>, []>(() => A10);
+    const candidates = doubles.fn<ReadonlyArray<RangeProbeCandidate>, []>(() => A10);
     const probe = probeOf(candidates);
     await probe.verdict(f.client, LIMIT_MB);
     candidates.mockClear();
@@ -391,7 +392,7 @@ describe('[SPEC:RQC-5] RangeSupportProbe memory (per client, markUnsupported, re
 });
 
 describe('[SPEC:RQC-5] RangeSupportProbe debug log', () => {
-  function logged(logger: { log: jest.Mock }): string[] {
+  function logged(logger: { log: Mock }): string[] {
     return logger.log.mock.calls.map((c) => c[0] as string);
   }
 
@@ -402,21 +403,21 @@ describe('[SPEC:RQC-5] RangeSupportProbe debug log', () => {
     { name: 'content-range-mismatch', res: partial({ contentRange: null }), line: 'range: probe a.bin → unsupported(content-range-mismatch)' },
     { name: 'if-match-mismatch', res: status(412), line: 'range: probe a.bin → unsupported(if-match-mismatch)' },
   ])('a verdict is logged: $name', async ({ res, line }) => {
-    const logger = { log: jest.fn() };
+    const logger = { log: doubles.fn() };
     const f = oneFile(() => res);
     await probeOf(() => A10, logger).verdict(f.client, LIMIT_MB);
     expect(logged(logger)).toEqual([line]);
   });
 
   it('a candidate that moves on is logged with its status, and so is the unknown that follows', async () => {
-    const logger = { log: jest.fn() };
+    const logger = { log: doubles.fn() };
     const f = oneFile(() => status(404));
     await probeOf(() => A10, logger).verdict(f.client, LIMIT_MB);
     expect(logged(logger)).toEqual(['range: probe a.bin → next(404)', 'range: probe unknown (no candidate)']);
   });
 
   it('a 206 that moves on is logged as next(206); a 412 that moves on as next(412)', async () => {
-    const logger = { log: jest.fn() };
+    const logger = { log: doubles.fn() };
     const f = fake(
       { a: info('a', 10), b: info('b', 20) },
       (p) => (p === 'a' ? partial({ contentRange: 'bytes 0-1/11' }) : status(412)),
@@ -431,13 +432,13 @@ describe('[SPEC:RQC-5] RangeSupportProbe debug log', () => {
   });
 
   it('no candidate is logged as unknown; a skipped candidate and a remembered verdict log nothing', async () => {
-    const logger = { log: jest.fn() };
+    const logger = { log: doubles.fn() };
     const f = oneFile(() => partial());
     const probe = probeOf(() => [], logger);
     await probe.verdict(f.client, LIMIT_MB);
     expect(logged(logger)).toEqual(['range: probe unknown (no candidate)']);
 
-    const logger2 = { log: jest.fn() };
+    const logger2 = { log: doubles.fn() };
     const g = fake({ a: null, b: info('b', 20) }, () => partial({ contentRange: 'bytes 0-1/20' }));
     const probe2 = probeOf(() => [{ path: 'a', size: 10 }, { path: 'b', size: 20 }], logger2);
     await probe2.verdict(g.client, LIMIT_MB);

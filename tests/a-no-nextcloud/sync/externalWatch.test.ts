@@ -2,6 +2,7 @@
 //
 // Drives the REAL SyncEngine against a real StateDB; only the WebDAV client and LocalAdapter are doubles. The
 // doubles answer for external paths too, so a missing guard shows up as a request rather than as a local miss.
+import { describe, it, expect, beforeEach, doubles } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { StateDB } from '../../../src/data/StateDB';
 import { DEFAULT_SETTINGS, FileState, NetworkError, RemoteFileInfo } from '../../../src/types';
@@ -17,25 +18,25 @@ async function buildEngine(files: Record<string, string>) {
   await stateDB.load();
   const localAdapter = {
     ...makeLocalAdapter(files),
-    listVaultFiles: jest.fn(() => Object.keys(files)
+    listVaultFiles: doubles.fn(() => Object.keys(files)
       .filter((path) => !path.includes('file:'))
       .map((path) => ({ path, size: files[path].length, mtime: 1_000 }))),
-    ignore: jest.fn(),
-    shouldIgnore: jest.fn(() => false),
+    ignore: doubles.fn(),
+    shouldIgnore: doubles.fn(() => false),
   };
   const client = {
-    getFiles: jest.fn(async (): Promise<RemoteFileInfo[]> => []),
-    getSyncToken: jest.fn(async (): Promise<string | null> => null),
-    statFile: jest.fn(async (_p: string): Promise<RemoteFileInfo | null> => null),
-    uploadFile: jest.fn(async (..._args: unknown[]) => undefined),
-    deleteFile: jest.fn(async (..._args: unknown[]) => undefined),
-    createDirectory: jest.fn(async (_p: string) => undefined),
-    deleteCollection: jest.fn(async (_p: string) => undefined),
-    moveFile: jest.fn(async (_from: string, _to: string) => undefined),
-    recalcChecksum: jest.fn(async (_p: string): Promise<string | null> => null),
+    getFiles: doubles.fn(async (): Promise<RemoteFileInfo[]> => []),
+    getSyncToken: doubles.fn(async (): Promise<string | null> => null),
+    statFile: doubles.fn(async (_p: string): Promise<RemoteFileInfo | null> => null),
+    uploadFile: doubles.fn(async (..._args: unknown[]) => undefined),
+    deleteFile: doubles.fn(async (..._args: unknown[]) => undefined),
+    createDirectory: doubles.fn(async (_p: string) => undefined),
+    deleteCollection: doubles.fn(async (_p: string) => undefined),
+    moveFile: doubles.fn(async (_from: string, _to: string) => undefined),
+    recalcChecksum: doubles.fn(async (_p: string): Promise<string | null> => null),
   };
-  const createClient = jest.fn(async () => ({ client, features: { isNextcloud: false } }));
-  const statusBar = { setStatus: jest.fn(), setSyncComplete: jest.fn(), setProgress: jest.fn() };
+  const createClient = doubles.fn(async () => ({ client, features: { isNextcloud: false } }));
+  const statusBar = { setStatus: doubles.fn(), setSyncComplete: doubles.fn(), setProgress: doubles.fn() };
   const engine = new SyncEngine({
     app: {}, settings: { ...DEFAULT_SETTINGS, syncOnWifiOnly: false },
     localAdapter, stateDB, statusBar, webdavFactory: { createClient },

@@ -1,6 +1,7 @@
 // Engine-level tests for the size-limit skip notice (docs/spec.md §9.4a). Across the first-sync and incremental
 // paths and every sync trigger, an over-the-limit file is skipped without a per-file notice, counted once per
 // path, logged once, and reported by a single count notice that only a manual sync shows.
+import { describe, it, expect, beforeEach, afterEach, doubles } from '../../testkit';
 import { makeResumeSyncHandler } from '../../../src/util/appResume';
 import { OVERSIZE_SKIP_NOTICE_MS, oversizeSkipNoticeText } from '../../../src/sync/session/OversizeSkipNotifier';
 import {
@@ -72,10 +73,10 @@ async function runTrigger(w: OversizeWorld, trigger: Trigger): Promise<void> {
     await w.automatic();
     return;
   }
-  const syncSpy = jest.spyOn(w.engine, 'syncManual');
+  const syncSpy = doubles.spyOn(w.engine, 'syncManual');
   if (trigger === 'interval') {
     const timer: { tick?: () => void } = {};
-    const intervalSpy = jest.spyOn(globalThis, 'setInterval').mockImplementation(((cb: () => void) => {
+    const intervalSpy = doubles.spyOn(globalThis, 'setInterval').mockImplementation(((cb: () => void) => {
       timer.tick = cb;
       return 0 as never;
     }) as never);
@@ -118,7 +119,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  jest.restoreAllMocks();
+  doubles.restoreAllMocks();
 });
 
 describe('[SPEC:OSN-1][SPEC:OSN-2][SPEC:OSN-4][SPEC:OSN-6][SPEC:OSN-7] size-limit skips across sync paths and triggers', () => {
@@ -130,7 +131,7 @@ describe('[SPEC:OSN-1][SPEC:OSN-2][SPEC:OSN-4][SPEC:OSN-6][SPEC:OSN-7] size-limi
           const kinds = KINDS_OF[direction];
           const expected = n * kinds.length;
           const w = await buildOversizeWorld({ ...seedWorld(direction, n), incremental: syncPath === 'incremental' });
-          const planSpy = jest.spyOn(
+          const planSpy = doubles.spyOn(
             w.engine as unknown as { executePlan: (...a: unknown[]) => Promise<void> }, 'executePlan',
           );
 
@@ -214,10 +215,10 @@ describe('[SPEC:OSN-5] the skip count starts from zero on every sync', () => {
 describe('[SPEC:OSN-8] a sync that fails after skips', () => {
   describe.each(PATHS)('%s sync', (syncPath) => {
     it.each(SESSION_TRIGGERS)('[SPEC:OSN-8] %s sync: the count notice follows "Sync failed", or is only logged', async (trigger) => {
-      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      doubles.spyOn(console, 'error').mockImplementation(() => undefined);
       const w = await buildOversizeWorld({ local: numbered('up', 'o', 3, OVER), incremental: syncPath === 'incremental' });
       // Called after the files are processed (initial and incremental paths alike), so the three skips are already recorded.
-      jest.spyOn(w.engine as unknown as { reconcileDirectories: () => Promise<void> }, 'reconcileDirectories')
+      doubles.spyOn(w.engine as unknown as { reconcileDirectories: () => Promise<void> }, 'reconcileDirectories')
         .mockRejectedValue(new Error('boom'));
 
       await runSession(w, trigger);
@@ -267,7 +268,7 @@ describe('[SPEC:OSN-10] a manual sync that did not start shows no count notice',
 
     it('[SPEC:OSN-10] Wi-Fi only: the blocked manual sync records and shows nothing', async () => {
       const w = await buildOversizeWorld({ local: numbered('up', 'o', 3, OVER), incremental: syncPath === 'incremental' });
-      jest.spyOn(w.engine as unknown as { isBlockedByWifiOnly: () => boolean }, 'isBlockedByWifiOnly')
+      doubles.spyOn(w.engine as unknown as { isBlockedByWifiOnly: () => boolean }, 'isBlockedByWifiOnly')
         .mockReturnValue(true);
 
       await w.manual();

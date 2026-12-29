@@ -9,6 +9,7 @@
 //
 // Reading them the wrong way round resurrects a folder deleted on another device or deletes one just made.
 // (docs/plan.md §18.2)
+import { describe, it, expect } from '../../../testkit';
 import {
   classifyDirectories, shouldTripMassDeleteBreaker, breakerDenominator,
 } from '../../../../src/sync/directory/classify';

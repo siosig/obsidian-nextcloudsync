@@ -1,3 +1,4 @@
+import { describe, it, expect } from '../../../testkit';
 import { RemoteFileInfo } from '../../../../src/types';
 import { bytesEqual, checksumProvesIdentical, convergedState } from '../../../../src/sync/identity/contentIdentity';
 

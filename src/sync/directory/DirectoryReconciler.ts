@@ -42,6 +42,9 @@ export interface DirectoryDeps {
   logger?: Pick<FileLogger, 'log'>;
 }
 
+const shallowFirst = (a: string, b: string): number => a.split('/').length - b.split('/').length;
+const deepFirst = (a: string, b: string): number => b.split('/').length - a.split('/').length;
+
 export class DirectoryReconciler {
   constructor(private readonly deps: DirectoryDeps) {}
 
@@ -51,19 +54,8 @@ export class DirectoryReconciler {
     client: IWebDAVClient, summary: SyncSessionSummary,
     unindexedLocalDirs: ReadonlySet<string>, cachedDirs?: RemoteDirInfo[],
   ): Promise<void> {
-    let remoteDirInfos: RemoteDirInfo[];
-    if (cachedDirs) {
-      // Root-ETag short-circuit: the remote is unchanged since the last real scan, so the tracked set IS the
-      // remote set (docs/spec.md §8a.5); skip the Depth:infinity PROPFIND.
-      remoteDirInfos = cachedDirs;
-    } else {
-      try {
-        remoteDirInfos = await client.getDirectories('');
-      } catch (err) {
-        void this.deps.logger?.log(`dir-sync: listing failed — skip this session: ${(err as Error).message}`);
-        return; // self-heals next sync
-      }
-    }
+    const remoteDirInfos = await this.obtainRemoteDirs(client, cachedDirs);
+    if (!remoteDirInfos) return; // self-heals next sync
 
     const norm = (p: string): string => p.replace(/\/+$/, '');
     const remoteDirs = new Map(remoteDirInfos.map(d => [norm(d.path), d]));
@@ -75,8 +67,34 @@ export class DirectoryReconciler {
     plan = await this.recheckOnDisk(plan, localDirs, remoteDirs, tracked);
     const { mkcolRemote, mkdirLocal, deleteRemote, trashLocal, ensureTracked, dropTracked } = plan;
 
+    this.applyBreaker(plan, breakerDenominator(remoteDirs, localDirs, tracked), summary);
+
+    await this.createRemoteDirs(client, mkcolRemote, remoteDirs, summary);
+    await this.createLocalDirs(mkdirLocal, remoteDirs, summary);
+    await this.deleteRemoteDirs(client, deleteRemote, summary);
+    await this.trashLocalDirs(client, trashLocal, summary);
+    for (const d of ensureTracked) this.deps.stateDB.setDir(d);
+    for (const p of dropTracked) this.deps.stateDB.deleteDir(p);
+  }
+
+  // The cached list when one is supplied, otherwise a fresh listing; null when listing failed.
+  private async obtainRemoteDirs(client: IWebDAVClient, cachedDirs?: RemoteDirInfo[]): Promise<RemoteDirInfo[] | null> {
+    // Root-ETag short-circuit: the remote is unchanged since the last real scan, so the tracked set IS the
+    // remote set (docs/spec.md §8a.5); skip the Depth:infinity PROPFIND.
+    if (cachedDirs) return cachedDirs;
+    try {
+      return await client.getDirectories('');
+    } catch (err) {
+      void this.deps.logger?.log(`dir-sync: listing failed — skip this session: ${(err as Error).message}`);
+      return null;
+    }
+  }
+
+  // Empties plan.deleteRemote and plan.trashLocal in place when the destructive set exceeds the limit.
+  private applyBreaker(plan: DirectoryPlan, denominator: number, summary: SyncSessionSummary): void {
+    const { deleteRemote, trashLocal } = plan;
     // Circuit breaker: a partial listing would make many dirs look deleted.
-    if (shouldTripMassDeleteBreaker(plan, breakerDenominator(remoteDirs, localDirs, tracked), this.deps.massDeleteLimit())) {
+    if (shouldTripMassDeleteBreaker(plan, denominator, this.deps.massDeleteLimit())) {
       void this.deps.logger?.log(`dir-sync: SKIPPED ${deleteRemote.length + trashLocal.length} dir deletions — exceeds safety limit; likely a partial listing`);
       // Recorded as an error so the root-ETag convergence gate invalidates the stored etag and the next sync
       // re-scans instead of short-circuiting on stale state (docs/spec.md §8a.5).
@@ -91,36 +109,44 @@ export class DirectoryReconciler {
       deleteRemote.length = 0;
       trashLocal.length = 0;
     }
+  }
 
-    const shallowFirst = (a: string, b: string): number => a.split('/').length - b.split('/').length;
-    const deepFirst = (a: string, b: string): number => b.split('/').length - a.split('/').length;
-
+  private async createRemoteDirs(
+    client: IWebDAVClient, paths: string[], remoteDirs: ReadonlyMap<string, RemoteDirInfo>,
+    summary: SyncSessionSummary,
+  ): Promise<void> {
     // Parents before children.
-    for (const p of mkcolRemote.sort(shallowFirst)) {
+    for (const p of paths.sort(shallowFirst)) {
       if (this.deps.isCancelled()) break;
       try {
         await client.createDirectory(p);
         this.deps.stateDB.setDir({ path: p, remoteFileId: remoteDirs.get(p)?.fileId ?? null });
         this.deps.journal.recordHistory(p, 'uploaded');
       } catch (err) {
-        summary.errorCount++;
-        summary.errors.push({ path: p, message: `dir create (remote) failed: ${(err as Error).message}` });
+        this.recordDirError(summary, p, 'dir create (remote)', err);
       }
     }
+  }
+
+  private async createLocalDirs(
+    paths: string[], remoteDirs: ReadonlyMap<string, RemoteDirInfo>, summary: SyncSessionSummary,
+  ): Promise<void> {
     // Parents before children.
-    for (const p of mkdirLocal.sort(shallowFirst)) {
+    for (const p of paths.sort(shallowFirst)) {
       if (this.deps.isCancelled()) break;
       try {
         await mkdirGuarded(this.deps.app.vault, p);
         this.deps.stateDB.setDir({ path: p, remoteFileId: remoteDirs.get(p)?.fileId ?? null });
         this.deps.journal.recordHistory(p, 'downloaded');
       } catch (err) {
-        summary.errorCount++;
-        summary.errors.push({ path: p, message: `dir create (local) failed: ${(err as Error).message}` });
+        this.recordDirError(summary, p, 'dir create (local)', err);
       }
     }
+  }
+
+  private async deleteRemoteDirs(client: IWebDAVClient, paths: string[], summary: SyncSessionSummary): Promise<void> {
     // Children before parents; probe emptiness first, under an optional lock.
-    for (const p of deleteRemote.sort(deepFirst)) {
+    for (const p of paths.sort(deepFirst)) {
       if (this.deps.isCancelled()) break;
       let token: string | null = null;
       try {
@@ -134,14 +160,16 @@ export class DirectoryReconciler {
         summary.deletedCount++;
         this.deps.journal.recordHistory(p, 'deleted');
       } catch (err) {
-        summary.errorCount++;
-        summary.errors.push({ path: p, message: `dir delete (remote) failed: ${(err as Error).message}` });
+        this.recordDirError(summary, p, 'dir delete (remote)', err);
       } finally {
         await this.deps.transfer.releaseLock(client, p, token);
       }
     }
+  }
+
+  private async trashLocalDirs(client: IWebDAVClient, paths: string[], summary: SyncSessionSummary): Promise<void> {
     // Children before parents.
-    for (const p of trashLocal.sort(deepFirst)) {
+    for (const p of paths.sort(deepFirst)) {
       if (this.deps.isCancelled()) break;
       // A folder absent from the listing is a reason to look, not to delete (issue #46): one missing folder
       // is below the mass-delete breaker. remoteExists treats everything but a definitive 404 as present, and
@@ -161,12 +189,14 @@ export class DirectoryReconciler {
         this.forgetSubtree(p);
         if (outcome === 'removed') this.deps.journal.recordHistory(p, 'deleted');
       } catch (err) {
-        summary.errorCount++;
-        summary.errors.push({ path: p, message: `dir delete (local) failed: ${(err as Error).message}` });
+        this.recordDirError(summary, p, 'dir delete (local)', err);
       }
     }
-    for (const d of ensureTracked) this.deps.stateDB.setDir(d);
-    for (const p of dropTracked) this.deps.stateDB.deleteDir(p);
+  }
+
+  private recordDirError(summary: SyncSessionSummary, path: string, label: string, err: unknown): void {
+    summary.errorCount++;
+    summary.errors.push({ path, message: `${label} failed: ${(err as Error).message}` });
   }
 
   // The enumeration (vault index plus disk walk) can still miss a folder, and a missed folder would be deleted

@@ -3,6 +3,7 @@
 // remote DELETE would remove a note another device had just edited (docs/spec.md §5.7). These tests drive the
 // REAL engine.deleteSingleFile, not a reimplementation, against doubles for the WebDAV client, StateDB, and
 // the local vault.
+import { describe, it, expect, doubles } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { DEFAULT_SETTINGS, FileState, RemoteFileInfo } from '../../../src/types';
 
@@ -21,10 +22,10 @@ function makeStateDB(seed?: FileState) {
   if (seed) files.set(seed.path, seed);
   return {
     files,
-    getFile: jest.fn((p: string) => files.get(p)),
-    setFile: jest.fn((fs: FileState) => { files.set(fs.path, fs); }),
-    deleteFile: jest.fn((p: string) => { files.delete(p); }),
-    requestSave: jest.fn(),
+    getFile: doubles.fn((p: string) => files.get(p)),
+    setFile: doubles.fn((fs: FileState) => { files.set(fs.path, fs); }),
+    deleteFile: doubles.fn((p: string) => { files.delete(p); }),
+    requestSave: doubles.fn(),
   };
 }
 
@@ -33,9 +34,9 @@ function makeLocalAdapter(seedContent: Record<string, string> = {}) {
   const files: Record<string, string> = { ...seedContent };
   return {
     files,
-    stat: jest.fn(async (p: string) =>
+    stat: doubles.fn(async (p: string) =>
       (p in files ? { size: enc.encode(files[p]).length, mtime: 1_000 } : null)),
-    atomicWriteBinary: jest.fn(async (p: string, d: ArrayBuffer) => { files[p] = dec.decode(d); }),
+    atomicWriteBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { files[p] = dec.decode(d); }),
   };
 }
 
@@ -46,8 +47,8 @@ function makeEngine(
 ): SyncEngine {
   return new SyncEngine({
     app: {}, settings: DEFAULT_SETTINGS, localAdapter, stateDB,
-    statusBar: { setStatus: jest.fn() },
-    webdavFactory: { createClient: jest.fn(async () => ({ client, features: {} })) },
+    statusBar: { setStatus: doubles.fn() },
+    webdavFactory: { createClient: doubles.fn(async () => ({ client, features: {} })) },
     pluginDir: '', configDir: '.obsidian',
   } as never);
 }
@@ -56,8 +57,8 @@ describe('[SPEC:WSF-5] SyncEngine.deleteSingleFile — C-2 deletion classificati
   it('C-2 row 2: an untracked path (no base) is a no-op — statFile is never called', async () => {
     const stateDB = makeStateDB(); // no seed => untracked
     const localAdapter = makeLocalAdapter();
-    const statFile = jest.fn(async () => null);
-    const deleteFile = jest.fn(async () => undefined);
+    const statFile = doubles.fn(async () => null);
+    const deleteFile = doubles.fn(async () => undefined);
     const engine = makeEngine(stateDB, localAdapter, { statFile, deleteFile });
 
     await engine.deleteSingleFile('Notes/untracked.md');
@@ -70,8 +71,8 @@ describe('[SPEC:WSF-5] SyncEngine.deleteSingleFile — C-2 deletion classificati
   it('C-2 row 3: remote already absent (statFile -> null) — no DELETE, tracking dropped', async () => {
     const stateDB = makeStateDB(fileState('Notes/gone.md', 'h1'));
     const localAdapter = makeLocalAdapter();
-    const statFile = jest.fn(async () => null);
-    const deleteFile = jest.fn(async () => undefined);
+    const statFile = doubles.fn(async () => null);
+    const deleteFile = doubles.fn(async () => undefined);
     const engine = makeEngine(stateDB, localAdapter, { statFile, deleteFile });
 
     await engine.deleteSingleFile('Notes/gone.md');
@@ -88,8 +89,8 @@ describe('[SPEC:WSF-5] SyncEngine.deleteSingleFile — C-2 deletion classificati
     const remote: RemoteFileInfo = {
       path: 'Notes/synced.md', fileId: 'f1', checksum: 'h1', etag: 'e1', size: 3, lastModified: 1,
     };
-    const statFile = jest.fn(async () => remote);
-    const deleteFile = jest.fn(async () => undefined);
+    const statFile = doubles.fn(async () => remote);
+    const deleteFile = doubles.fn(async () => undefined);
     const engine = makeEngine(stateDB, localAdapter, { statFile, deleteFile });
 
     await engine.deleteSingleFile('Notes/synced.md');
@@ -106,9 +107,9 @@ describe('[SPEC:WSF-5] SyncEngine.deleteSingleFile — C-2 deletion classificati
       path: 'Notes/edited-elsewhere.md', fileId: 'f1', checksum: 'h2-different-from-base',
       etag: 'e2', size: enc.encode(REMOTE_BODY).length, lastModified: 5_000,
     };
-    const statFile = jest.fn(async () => remote);
-    const deleteFile = jest.fn(async () => undefined);
-    const downloadFile = jest.fn(async () => toBuf(REMOTE_BODY));
+    const statFile = doubles.fn(async () => remote);
+    const deleteFile = doubles.fn(async () => undefined);
+    const downloadFile = doubles.fn(async () => toBuf(REMOTE_BODY));
     const engine = makeEngine(stateDB, localAdapter, { statFile, deleteFile, downloadFile });
 
     await engine.deleteSingleFile('Notes/edited-elsewhere.md');
@@ -129,10 +130,10 @@ describe('[SPEC:WSF-5] SyncEngine.deleteSingleFile — C-2 deletion classificati
     const remote: RemoteFileInfo = {
       path: 'Notes/unknown.md', fileId: 'f1', checksum: null, etag: 'e3', size: 5, lastModified: 1,
     };
-    const statFile = jest.fn(async () => remote);
-    const deleteFile = jest.fn(async () => undefined);
-    const downloadFile = jest.fn(async () => toBuf('must not be fetched'));
-    const recalcChecksum = jest.fn(async () => null); // server cannot prove the copy is unchanged
+    const statFile = doubles.fn(async () => remote);
+    const deleteFile = doubles.fn(async () => undefined);
+    const downloadFile = doubles.fn(async () => toBuf('must not be fetched'));
+    const recalcChecksum = doubles.fn(async () => null); // server cannot prove the copy is unchanged
     const engine = makeEngine(stateDB, localAdapter, {
       statFile, deleteFile, downloadFile, recalcChecksum,
     });

@@ -8,6 +8,7 @@
 // (docs/plan.md §18.1).
 import { DOMParser } from '@xmldom/xmldom';
 import { requestUrl } from 'obsidian';
+import { describe, it, expect, doubles, type Mock } from '../../testkit';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { StandardWebDAVClient } from '../../../src/network/StandardWebDAVClient';
 import { DEFAULT_SETTINGS, DavSyncSettings } from '../../../src/types';
@@ -56,8 +57,8 @@ function replyWith(xml: string): void {
 // Reply per request URL: the client recurses into every folder at Depth:1, so one shared body would
 // re-list the same entries under each subfolder.
 function replyByUrl(pick: (url: string) => string): void {
-  (requestUrl as unknown as jest.Mock).mockReset();
-  (requestUrl as unknown as jest.Mock).mockImplementation((req: { url: string }) => Promise.resolve({
+  (requestUrl as unknown as Mock).mockReset();
+  (requestUrl as unknown as Mock).mockImplementation((req: { url: string }) => Promise.resolve({
     status: 207, text: pick(req.url), json: {}, arrayBuffer: new ArrayBuffer(0), headers: {},
   }));
 }
@@ -170,7 +171,7 @@ describe('the anti-ANR yield survives the extraction', () => {
       (_, i) => fileResponse(`/remote.php/dav/files/user/f${i}.md`));
     replyWith(multistatus(...many));
 
-    const setTimeoutSpy = jest.spyOn(window, 'setTimeout');
+    const setTimeoutSpy = doubles.spyOn(window, 'setTimeout');
     try {
       const files = await nextcloud().getFiles('');
       expect(files).toHaveLength(many.length);
@@ -184,7 +185,7 @@ describe('the anti-ANR yield survives the extraction', () => {
   it('does not yield for a listing that stays under the threshold', async () => {
     const few = Array.from({ length: 5 }, (_, i) => fileResponse(`/remote.php/dav/files/user/f${i}.md`));
     replyWith(multistatus(...few));
-    const setTimeoutSpy = jest.spyOn(window, 'setTimeout');
+    const setTimeoutSpy = doubles.spyOn(window, 'setTimeout');
     try {
       await nextcloud().getFiles('');
       expect(setTimeoutSpy.mock.calls.filter(([, ms]) => ms === 0)).toEqual([]);

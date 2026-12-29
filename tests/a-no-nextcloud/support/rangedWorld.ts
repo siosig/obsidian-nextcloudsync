@@ -4,7 +4,7 @@
 //
 // The fake server follows the range protocol of the contracts: a probe asks `bytes=0-1`, a block request asks one block,
 // If-Match is compared with the current ETag, and a fault or a server mode can break any answer after that.
-import { DataAdapter } from 'obsidian';
+import { doubles } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { StateDB } from '../../../src/data/StateDB';
 import { tmpPathFor } from '../../../src/data/LocalAdapter';
@@ -13,11 +13,10 @@ import type { RangeResponse } from '../../../src/network/IWebDAVClient';
 import { DEFAULT_SETTINGS, DavSyncSettings, FileState, RemoteFileInfo } from '../../../src/types';
 import { sha256 } from '../../../src/util/hash';
 import { rangeBlockBytes } from '../../../src/util/limits';
-import { Notice, TFile } from './obsidian';
+import { Notice } from './obsidian';
+import { dec, enc, fakeApp, makeStateAdapter, toBuf, vaultFileMethods } from './worldShared';
+import type { Entry } from './worldShared';
 
-const enc = new TextEncoder();
-const dec = new TextDecoder();
-const toBuf = (s: string): ArrayBuffer => enc.encode(s).buffer as ArrayBuffer;
 const byteLength = (s: string): number => enc.encode(s).length;
 
 /** 0.001 MB = 1048.576 bytes: the ceiling is floor(0.001 x 1048576) = 1048 bytes, and so are the blocks and the chunks. */
@@ -39,7 +38,7 @@ const UPLOADED_MTIME = 9_000;
 const PROBE_START = 0;
 const PROBE_END_INCLUSIVE = 1;
 
-export interface Entry { body: string; mtime: number }
+export type { Entry };
 
 /** How the fake server answers a range request. */
 export type ServerMode =
@@ -105,18 +104,6 @@ export interface RangedWorldInput {
 const stripEtag = (etag: string): string => etag.replace(/^W\//i, '').replace(/^"|"$/g, '');
 const quoteEtag = (etag: string): string => `"${etag.replace(/^"|"$/g, '')}"`;
 
-function stateAdapter(): DataAdapter {
-  const store: Record<string, string> = {};
-  return {
-    read: jest.fn(async (p: string) => store[p] ?? ''),
-    write: jest.fn(async (p: string, d: string) => { store[p] = d; }),
-    exists: jest.fn(async (p: string) => p in store),
-    remove: jest.fn(async (p: string) => { delete store[p]; }),
-    rename: jest.fn(async (f: string, t: string) => { store[t] = store[f]; delete store[f]; }),
-    stat: jest.fn(), list: jest.fn(), readBinary: jest.fn(), writeBinary: jest.fn(),
-  } as unknown as DataAdapter;
-}
-
 function concat(parts: Uint8Array[]): Uint8Array {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let at = 0;
@@ -130,7 +117,7 @@ export async function buildRangedWorld(input: RangedWorldInput = {}) {
   if (!vault.has(PROBE_PATH)) vault.set(PROBE_PATH, { body: PROBE_BODY, mtime: MTIME });
   if (!remote.has(PROBE_PATH)) remote.set(PROBE_PATH, { body: PROBE_BODY, mtime: MTIME });
 
-  const stateDB = new StateDB(stateAdapter(), PLUGIN_DIR, 'dev1');
+  const stateDB = new StateDB(makeStateAdapter(), PLUGIN_DIR, 'dev1');
   await stateDB.load();
   for (const seed of input.state ?? []) {
     const hash = await sha256(toBuf(seed.body));
@@ -173,7 +160,7 @@ export async function buildRangedWorld(input: RangedWorldInput = {}) {
 
   // Staging files of ranged downloads: tmp path -> the blocks appended so far. A committed or discarded one is gone.
   const staging = new Map<string, Uint8Array[]>();
-  const beginStaging = jest.fn(async (target: string, mtime?: number, _ctime?: number): Promise<StagingWriter> => {
+  const beginStaging = doubles.fn(async (target: string, mtime?: number, _ctime?: number): Promise<StagingWriter> => {
     const tmpPath = tmpPathFor(target);
     let started = false;
     let finished = false;
@@ -209,20 +196,12 @@ export async function buildRangedWorld(input: RangedWorldInput = {}) {
   });
 
   const localAdapter = {
-    listVaultFiles: jest.fn(() => [...vault.keys()].filter(p => !p.startsWith('.'))
+    listVaultFiles: doubles.fn(() => [...vault.keys()].filter(p => !p.startsWith('.'))
       .map(p => ({ path: p, size: sizeOf(p), mtime: vault.get(p)!.mtime }))),
-    list: jest.fn(async () => ({ files: [], folders: [] })),
-    stat: jest.fn(async (p: string) => (vault.has(p) ? { size: sizeOf(p), mtime: vault.get(p)!.mtime } : null)),
-    exists: jest.fn(async (p: string) => vault.has(p)),
-    read: jest.fn(async (p: string) => vault.get(p)?.body ?? ''),
-    readBinary: jest.fn(async (p: string) => toBuf(vault.get(p)?.body ?? '')),
-    atomicWrite: jest.fn(async (p: string, d: string, m?: number) => { store(p, d, m); }),
-    atomicWriteBinary: jest.fn(async (p: string, d: ArrayBuffer, m?: number) => { store(p, dec.decode(d), m); }),
-    writeBinary: jest.fn(async (p: string, d: ArrayBuffer) => { store(p, dec.decode(d)); }),
-    remove: jest.fn(async (p: string) => { vault.delete(p); }),
-    removeTmp: jest.fn(async (p: string) => { staging.delete(p); }),
+    ...vaultFileMethods(vault, sizeOf, store),
+    removeTmp: doubles.fn(async (p: string) => { staging.delete(p); }),
     beginStaging,
-    ignore: jest.fn(),
+    ignore: doubles.fn(),
   };
 
   const remoteInfo = async (path: string, e: Entry): Promise<RemoteFileInfo> => ({
@@ -244,7 +223,7 @@ export async function buildRangedWorld(input: RangedWorldInput = {}) {
     ...DEFAULT_SETTINGS, maxRequestSizeMB: CEILING_MB, maxFileSizeMB: 0, syncOnWifiOnly: false, ...input.settings,
   };
 
-  const getRange = jest.fn(async (path: string, start: number, endInclusive: number, etag: string): Promise<RangeResponse> => {
+  const getRange = doubles.fn(async (path: string, start: number, endInclusive: number, etag: string): Promise<RangeResponse> => {
     // The contract's caller guarantees: bytes=0-0 is never sent (sabre/dav reads it as the whole range).
     if (start < 0 || endInclusive < 1 || endInclusive < start) {
       throw new Error(`invalid range request: bytes=${start}-${endInclusive}`);
@@ -282,23 +261,23 @@ export async function buildRangedWorld(input: RangedWorldInput = {}) {
   });
 
   const client = {
-    getRootEtag: jest.fn(async (): Promise<string | null> => null),
-    getFiles: jest.fn((): Promise<RemoteFileInfo[]> => listing()),
-    getDirectories: jest.fn(async () => []),
-    getSyncToken: jest.fn(async (): Promise<string | null> => null),
-    remoteExists: jest.fn(async (p: string) => remote.has(p)),
-    statFile: jest.fn(async (p: string): Promise<RemoteFileInfo | null> => {
+    getRootEtag: doubles.fn(async (): Promise<string | null> => null),
+    getFiles: doubles.fn((): Promise<RemoteFileInfo[]> => listing()),
+    getDirectories: doubles.fn(async () => []),
+    getSyncToken: doubles.fn(async (): Promise<string | null> => null),
+    remoteExists: doubles.fn(async (p: string) => remote.has(p)),
+    statFile: doubles.fn(async (p: string): Promise<RemoteFileInfo | null> => {
       const e = remote.get(p);
       return e ? remoteInfo(p, e) : null;
     }),
-    uploadFile: jest.fn(async (
+    uploadFile: doubles.fn(async (
       p: string, data: ArrayBuffer, mtime?: number, opts?: { ifMatchEtag?: string | null },
     ): Promise<void> => {
       requests.push({ kind: 'PUT', path: p, bytes: data.byteLength, ...(opts?.ifMatchEtag ? { ifMatch: quoteEtag(opts.ifMatchEtag) } : {}) });
       remote.set(p, { body: dec.decode(data), mtime: mtime ?? UPLOADED_MTIME });
       bumpGeneration(p);
     }),
-    uploadChunked: jest.fn(async (
+    uploadChunked: doubles.fn(async (
       p: string, data: ArrayBuffer, chunkSizeBytes: number, opts?: { mtime?: number },
     ): Promise<void> => {
       for (let sent = 0; sent < data.byteLength; sent += chunkSizeBytes) {
@@ -307,11 +286,11 @@ export async function buildRangedWorld(input: RangedWorldInput = {}) {
       remote.set(p, { body: dec.decode(data), mtime: opts?.mtime ?? UPLOADED_MTIME });
       bumpGeneration(p);
     }),
-    deleteFile: jest.fn(async () => undefined),
-    createDirectory: jest.fn(async () => undefined),
-    isRemoteDirEmpty: jest.fn(async () => true),
-    recalcChecksum: jest.fn(async () => null),
-    downloadFile: jest.fn(async (p: string): Promise<ArrayBuffer> => {
+    deleteFile: doubles.fn(async () => undefined),
+    createDirectory: doubles.fn(async () => undefined),
+    isRemoteDirEmpty: doubles.fn(async () => true),
+    recalcChecksum: doubles.fn(async () => null),
+    downloadFile: doubles.fn(async (p: string): Promise<ArrayBuffer> => {
       const body = toBuf(remote.get(p)?.body ?? '');
       requests.push({ kind: 'GET', path: p, bytes: body.byteLength });
       return body;
@@ -319,29 +298,17 @@ export async function buildRangedWorld(input: RangedWorldInput = {}) {
     getRange,
   };
 
-  const app = {
-    vault: {
-      adapter: {
-        exists: jest.fn(async (p: string) => vault.has(p)),
-        remove: jest.fn(async (p: string) => { vault.delete(p); }),
-        mkdir: jest.fn(async () => undefined),
-      },
-      getAbstractFileByPath: (p: string) => (vault.has(p) ? new TFile(p) : null),
-      getAllFolders: () => [],
-      configDir: CONFIG_DIR,
-    },
-    fileManager: { trashFile: jest.fn(async (f: TFile) => { vault.delete(f.path); }) },
-  };
+  const app = fakeApp(vault, CONFIG_DIR);
 
   const logs: string[] = [];
   const logger = {
-    log: jest.fn(async (message: string) => { logs.push(message); }),
+    log: doubles.fn(async (message: string) => { logs.push(message); }),
   };
-  const statusBar = { setStatus: jest.fn(), setProgress: jest.fn(), setSyncComplete: jest.fn() };
+  const statusBar = { setStatus: doubles.fn(), setProgress: doubles.fn(), setSyncComplete: doubles.fn() };
   const features = { isNextcloud: input.isNextcloud ?? true, hasAccountDav: input.hasAccountDav ?? false };
   const engine = new SyncEngine({
     app, settings, localAdapter, stateDB, statusBar, logger,
-    webdavFactory: { createClient: jest.fn(async () => ({ client, features })) },
+    webdavFactory: { createClient: doubles.fn(async () => ({ client, features })) },
     pluginDir: PLUGIN_DIR, configDir: CONFIG_DIR,
     ...input.engineOptions,
   } as never);

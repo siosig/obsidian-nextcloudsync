@@ -7,7 +7,7 @@ import { createLimiter } from '../../util/ConcurrencyLimiter';
 import { isExternalPath } from '../../util/externalPath';
 import { LOCAL_PROBE_CONCURRENCY } from '../../util/limits';
 
-export type LocalPresence = 'present' | 'absent';
+type LocalPresence = 'present' | 'absent';
 
 /**
  * Asks the disk, not the vault index. `stat` answers null only for ENOENT; any other failure is

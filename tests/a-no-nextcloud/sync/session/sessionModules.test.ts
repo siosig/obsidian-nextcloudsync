@@ -1,6 +1,7 @@
 // Direct tests for the session modules and VersionService; no [SPEC:...] tags (URE-5 and the merge-base
 // clauses stay with the engine-level suites). Each encodes a rule that is easy to misread: how history
 // entries are grouped, which files deserve a merge base, and what "versions unsupported" means.
+import { describe, it, expect } from '../../../testkit';
 import { SyncJournal } from '../../../../src/sync/session/SyncJournal';
 import { MergeBaseRecorder } from '../../../../src/sync/session/MergeBaseRecorder';
 import { VersionService } from '../../../../src/sync/versions/VersionService';

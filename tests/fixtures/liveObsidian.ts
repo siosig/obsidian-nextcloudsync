@@ -1,6 +1,7 @@
-// E2E mock for 'obsidian': same surface as tests/__mocks__/obsidian.ts except requestUrl uses Node's fetch so the
-// tests hit a real server (Apache mod_dav here). Shared verbatim with the b-1 mock.
-import { parse as parseYamlText, stringify as stringifyYamlText } from 'yaml';
+// Live-test double for 'obsidian', shared by the b-1 and b-4 layers: same surface as
+// tests/a-no-nextcloud/support/obsidian.ts except requestUrl uses Node's fetch so the tests hit a real server.
+export { parseYaml, stringifyYaml, parseFrontMatterStringArray } from './obsidianYaml';
+export type { FrontMatterInfo } from './obsidianYaml';
 
 export class Plugin {
   app: App;
@@ -207,55 +208,3 @@ export const Platform = {
   isIosApp: false,
   isAndroidApp: false,
 };
-
-// Frontmatter/YAML doubles ported verbatim from the a-layer double (tests/a-no-nextcloud/support/obsidian.ts) so
-// merge behaviour matches. Backed by the yaml package (production uses Obsidian's).
-
-// Obsidian returns null for empty/whitespace input.
-export function parseYaml(s: string): any {
-  if (s == null) return null;
-  if (s.trim() === '') return null;
-  return parseYamlText(s);
-}
-
-// version '1.1' quotes scalars a YAML 1.1 reader would retype (yes, n, dates), matching the output the
-// merge tests were written against; parse stays 1.2 core. lineWidth 0 disables folding.
-const YAML_STRINGIFY_OPTIONS = { version: '1.1', singleQuote: true, lineWidth: 0 } as const;
-export function stringifyYaml(obj: any): string {
-  return stringifyYamlText(obj, YAML_STRINGIFY_OPTIONS);
-}
-
-export interface FrontMatterInfo {
-  exists: boolean;
-  frontmatter: string;
-  from: number;
-  to: number;
-  contentStart: number;
-}
-
-// Scalars become one-element arrays; entries are stringified, trimmed, and stripped of a leading `#`.
-// Null when the key is absent/null; duplicates preserved.
-export function parseFrontMatterStringArray(frontmatter: any, key: string | RegExp): string[] | null {
-  if (frontmatter == null || typeof frontmatter !== 'object') return null;
-  let value: any = null;
-  if (key instanceof RegExp) {
-    for (const k of Object.keys(frontmatter)) {
-      if (key.test(k)) { value = frontmatter[k]; break; }
-    }
-  } else if (Object.prototype.hasOwnProperty.call(frontmatter, key)) {
-    value = frontmatter[key];
-  }
-  if (value == null) return null;
-  const items = Array.isArray(value) ? value : [value];
-  const out: string[] = [];
-  for (const item of items) {
-    if (item == null) continue;
-    let s: string;
-    if (typeof item === 'string') s = item;
-    else if (typeof item === 'number' || typeof item === 'boolean') s = String(item);
-    else continue;
-    s = s.trim().replace(/^#/, '');
-    if (s.length > 0) out.push(s);
-  }
-  return out;
-}

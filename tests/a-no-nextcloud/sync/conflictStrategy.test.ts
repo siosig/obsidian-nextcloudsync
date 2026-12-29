@@ -1,9 +1,9 @@
 // Contract tests (CSF-*), integration-style: the REAL reconcile-text + node-diff3 run (no mocks),
 // so true end-to-end ConflictResolver behaviour is validated, not a stubbed merge.
+import { describe, it, expect } from '../../testkit';
 import { ConflictResolver, MergeConfig, ConflictContext } from '../../../src/sync/ConflictResolver';
 import { DEFAULT_SETTINGS, SyncStrategy, ConflictResolution } from '../../../src/types';
 import type { App } from 'obsidian';
-import type { LocalAdapter } from '../../../src/data/LocalAdapter';
 
 function makeConfig(
   autoMergeFileStrategy: SyncStrategy = 'merge',
@@ -14,7 +14,7 @@ function makeConfig(
 }
 
 function resolver(cfg: MergeConfig): ConflictResolver {
-  return new ConflictResolver({} as App, {} as unknown as LocalAdapter, cfg);
+  return new ConflictResolver({} as App, cfg);
 }
 
 const ctx = (over: Partial<ConflictContext> = {}): ConflictContext => ({

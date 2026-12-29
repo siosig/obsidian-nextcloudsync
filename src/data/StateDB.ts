@@ -17,7 +17,7 @@ export class StateDB {
 
   constructor(
     private readonly adapter: DataAdapter,
-    private readonly pluginDir: string,
+    pluginDir: string,
     deviceId: string,
   ) {
     this.statePath = `${pluginDir}/state-${deviceId}.json`;
@@ -193,10 +193,6 @@ export class StateDB {
 
   countConflicted(): number {
     return Object.values(this.state.files).filter(f => f.isConflicted).length;
-  }
-
-  snapshot(): SyncState {
-    return JSON.parse(JSON.stringify(this.state)) as SyncState;
   }
 
   // Keeps deviceId; cancels any pending debounced save first so it cannot resurrect the old state.

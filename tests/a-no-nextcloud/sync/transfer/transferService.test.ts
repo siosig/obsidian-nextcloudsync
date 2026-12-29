@@ -2,6 +2,7 @@
 // suites). One file crossing in each direction; the interesting parts are the guards on either side: a lock
 // held by someone else must not be treated as a failure, and a body the server contradicts must never reach
 // the disk.
+import { describe, it, expect, doubles } from '../../../testkit';
 import { TransferService, TransferDeps } from '../../../../src/sync/transfer/TransferService';
 import { SyncJournal } from '../../../../src/sync/session/SyncJournal';
 import { MergeBaseRecorder } from '../../../../src/sync/session/MergeBaseRecorder';
@@ -387,7 +388,7 @@ describe('TransferService.downloadFile', () => {
 });
 
 describe('[SPEC:CPS-19] downloadFile writes through LocalWritePort', () => {
-  const fakePort = () => ({ mtimeFor: jest.fn(() => 42), written: jest.fn() });
+  const fakePort = () => ({ mtimeFor: doubles.fn(() => 42), written: doubles.fn() });
 
   it('writes with the mtime the port chooses and reports the write once, after it', async () => {
     const body = new TextEncoder().encode('remote body').buffer;
@@ -454,7 +455,7 @@ describe('[SPEC:CT-2] downloadFile writes the earlier of the local and server cr
   });
 
   it('leaves the mtime argument as before (a data.json gets the write time as mtime, the creation time still aligns) [SPEC:CPS-19]', async () => {
-    const localWrite = { mtimeFor: jest.fn(() => 5000), written: jest.fn() };
+    const localWrite = { mtimeFor: doubles.fn(() => 5000), written: doubles.fn() };
     const { transfer, client, calls } = build({ remoteBody: bodyOf(), localContent: null }, { localWrite });
     await transfer.downloadFile(
       client, remote({ path: 'plugins/p/data.json', size: 11, lastModified: 2000, creationTime: T_NEW }), 'rid', 'etag', summary(), EXPECT_OVERWRITE,
@@ -466,7 +467,7 @@ describe('[SPEC:CT-2] downloadFile writes the earlier of the local and server cr
 
 describe('[SPEC:CT-6] downloadFile aligns the creation time after the write', () => {
   it('calls align(client, remote) once with no third argument, after setFile', async () => {
-    const align = jest.fn(async (_c: IWebDAVClient, _r: RemoteFileInfo) => { /* replaced below to log into the shared order */ });
+    const align = doubles.fn(async (_c: IWebDAVClient, _r: RemoteFileInfo) => { /* replaced below to log into the shared order */ });
     const { transfer, client, calls } = build({}, { creationTime: { align } });
     align.mockImplementation(async () => { calls.order.push('align'); });
     const r = remote({ size: 11, creationTime: 1700000000000 });
@@ -487,7 +488,7 @@ describe('[SPEC:CT-6] downloadFile aligns the creation time after the write', ()
 describe('[SPEC:CT-6] downloadFile converges the creation time when the body is identical', () => {
   it('calls align(client, remote, localStat) once after setFile and does not write the body', async () => {
     const body = new TextEncoder().encode('same').buffer;
-    const align = jest.fn(async (_c: IWebDAVClient, _r: RemoteFileInfo, _s?: unknown) => { /* logged below */ });
+    const align = doubles.fn(async (_c: IWebDAVClient, _r: RemoteFileInfo, _s?: unknown) => { /* logged below */ });
     const { transfer, client, calls } = build({ remoteBody: body, localContent: 'same', localCtime: 1700000000000 }, { creationTime: { align } });
     align.mockImplementation(async () => { calls.order.push('align'); });
     const r = remote({ size: body.byteLength, creationTime: 1690000000000 });
@@ -518,7 +519,7 @@ describe('[SPEC:ETG-5] downloadFile defers when the local file changed during th
 
   it('does not write, keeps hash and remote id, drops only the signature and queues a retry', async () => {
     const o = build({ base: BASE, remoteBody: remoteBytes() });
-    jest.spyOn(o.client, 'downloadFile').mockImplementation(async () => {
+    doubles.spyOn(o.client, 'downloadFile').mockImplementation(async () => {
       o.setLocal('edited body');
       o.setMtime(5555);
       return remoteBytes();
@@ -546,7 +547,7 @@ describe('[SPEC:ETG-6] downloadFile writes when the content is what was classifi
 
   async function download(during?: (o: ReturnType<typeof build>) => void) {
     const o = build({ remoteBody: remoteBytes() });
-    jest.spyOn(o.client, 'downloadFile').mockImplementation(async () => { during?.(o); return remoteBytes(); });
+    doubles.spyOn(o.client, 'downloadFile').mockImplementation(async () => { during?.(o); return remoteBytes(); });
     await o.transfer.downloadFile(o.client, remote({ size: REMOTE.length }), 'rid', 'etag', summary(), expectPresent(await hashOf('local body')));
     return o;
   }
@@ -590,7 +591,7 @@ describe('[SPEC:ETG-7] downloadFile with an absent expectation', () => {
 
   it('does not overwrite a file created during the GET', async () => {
     const o = build({ localContent: null, remoteBody: remoteBytes() });
-    jest.spyOn(o.client, 'downloadFile').mockImplementation(async () => { o.setLocal('created'); return remoteBytes(); });
+    doubles.spyOn(o.client, 'downloadFile').mockImplementation(async () => { o.setLocal('created'); return remoteBytes(); });
     const s = summary();
     await o.transfer.downloadFile(o.client, remote({ size: REMOTE.length }), 'rid', 'etag', s, EXPECT_ABSENT);
     expect(o.calls.wrote).toEqual([]);
@@ -608,7 +609,7 @@ describe('[SPEC:ETG-7] downloadFile with an absent expectation', () => {
 
   it('does not recreate a file deleted during the GET', async () => {
     const o = build({ remoteBody: remoteBytes() });
-    jest.spyOn(o.client, 'downloadFile').mockImplementation(async () => { o.setLocal(null); return remoteBytes(); });
+    doubles.spyOn(o.client, 'downloadFile').mockImplementation(async () => { o.setLocal(null); return remoteBytes(); });
     await o.transfer.downloadFile(o.client, remote({ size: REMOTE.length }), 'rid', 'etag', summary(), expectPresent(await hashOf('local body')));
     expect(o.calls.wrote).toEqual([]);
     expect(o.diskContent()).toBeNull();
@@ -621,7 +622,7 @@ describe('[SPEC:ETG-5] a failing re-check writes nothing', () => {
     const body = new TextEncoder().encode('remote body').buffer;
     const o = build({ remoteBody: body });
     // downloadFile calls stat only after the GET, so the first call is the re-check.
-    jest.spyOn(o.deps.localAdapter, 'stat').mockRejectedValueOnce(new Error('io'));
+    doubles.spyOn(o.deps.localAdapter, 'stat').mockRejectedValueOnce(new Error('io'));
     await expect(
       o.transfer.downloadFile(o.client, remote({ size: body.byteLength }), 'rid', 'etag', summary(), expectPresent(await hashOf('local body'))),
     ).rejects.toThrow('io');
@@ -690,14 +691,14 @@ const STREAMED_HASH = 'streamed-hash';
 function rangedWorld(o: Opts = {}, over: Partial<TransferDeps> = {}) {
   const staging = {
     tmpPath: '.note.md.tmp',
-    append: jest.fn(async (_block: ArrayBuffer): Promise<void> => undefined),
-    discard: jest.fn(async (): Promise<void> => undefined),
-    commit: jest.fn(async (_expectedSize: number): Promise<void> => undefined),
+    append: doubles.fn(async (_block: ArrayBuffer): Promise<void> => undefined),
+    discard: doubles.fn(async (): Promise<void> => undefined),
+    commit: doubles.fn(async (_expectedSize: number): Promise<void> => undefined),
   };
   const fetched: { next: FetchToStagingResult | Error } = {
     next: { kind: 'staged', staging: staging as StagingWriter, sha256: STREAMED_HASH, size: REMOTE_BODY.length },
   };
-  const fetchToStaging = jest.fn(async (..._args: unknown[]): Promise<FetchToStagingResult> => {
+  const fetchToStaging = doubles.fn(async (..._args: unknown[]): Promise<FetchToStagingResult> => {
     if (fetched.next instanceof Error) throw fetched.next;
     return fetched.next;
   });
@@ -761,8 +762,8 @@ describe('TransferService.downloadFile over the request ceiling', () => {
 
 describe('TransferService.writeRemoteRanged: written', () => {
   it('commits the staged body, then records the state like a single GET [SPEC:RQC-15]', async () => {
-    const localWrite = { mtimeFor: jest.fn((_p: string, _m?: number) => 5000), written: jest.fn() };
-    const align = jest.fn(async (_c: IWebDAVClient, _r: RemoteFileInfo) => undefined);
+    const localWrite = { mtimeFor: doubles.fn((_p: string, _m?: number) => 5000), written: doubles.fn() };
+    const align = doubles.fn(async (_c: IWebDAVClient, _r: RemoteFileInfo) => undefined);
     const w = rangedWorld({ localCtime: TIME_NEW + 5000 }, { localWrite, creationTime: { align } });
     align.mockImplementation(async () => { w.calls.order.push('align'); });
     const r = remote({ size: REMOTE_BODY.length, lastModified: 2000, creationTime: TIME_NEW });
@@ -835,7 +836,7 @@ describe('TransferService.writeRemoteRanged: written', () => {
 
 describe('TransferService.writeRemoteRanged: identical', () => {
   it('writes nothing and converges the state when the streamed SHA-256 equals the local one [SPEC:RQC-14]', async () => {
-    const align = jest.fn(async (_c: IWebDAVClient, _r: RemoteFileInfo, _s?: unknown) => undefined);
+    const align = doubles.fn(async (_c: IWebDAVClient, _r: RemoteFileInfo, _s?: unknown) => undefined);
     const w = rangedWorld({ localCtime: TIME_NEW }, { creationTime: { align } });
     align.mockImplementation(async () => { w.calls.order.push('align'); });
     const sameHash = await hashOf(LOCAL_BODY);
@@ -1027,5 +1028,35 @@ describe('TransferService.writeRemoteRanged: cleanup of an unexpected failure be
     ).rejects.toBe(failure);
     expect(w.staging.discard).toHaveBeenCalledTimes(1);
     expect(w.staging.commit).not.toHaveBeenCalled();
+  });
+});
+
+describe('TransferService.downloadFile records the outcome of each guard', () => {
+  const logged = () => {
+    const lines: string[] = [];
+    return { lines, logger: { log: async (m: string) => { lines.push(m); } } };
+  };
+
+  it('logs the refusal of an anomalous body with both sizes', async () => {
+    const { lines, logger } = logged();
+    const { transfer, client } = build({ remoteBody: new ArrayBuffer(0) }, { logger });
+    await transfer.downloadFile(client, remote({ size: 20 }), 'rid', 'etag', summary(), EXPECT_OVERWRITE);
+    expect(lines).toEqual(['download: REFUSED anomalous remote (size 20\u22600) \u2192 kept local, queued retry \u2192 note.md']);
+  });
+
+  it('converges an identical body with the local mtime, a merge base and a log line when the server gave no mtime', async () => {
+    const { lines, logger } = logged();
+    const body = new TextEncoder().encode('same').buffer;
+    const { transfer, client, calls } = build({ remoteBody: body, localContent: 'same' }, { logger });
+    await transfer.downloadFile(client, remote({ size: body.byteLength, lastModified: 0 }), 'rid', 'etag', summary(), EXPECT_OVERWRITE);
+    expect(calls.setFile[0].mtime).toBe(1234);
+    expect(calls.mergeBase).toEqual(['note.md']);
+    expect(lines).toEqual(['download: body identical to the local file \u2192 state converged, no write \u2192 note.md']);
+  });
+
+  it('records the mtime of the written file when the server gave none', async () => {
+    const { transfer, client, calls } = build();
+    await transfer.downloadFile(client, remote({ lastModified: 0 }), 'rid', 'etag', summary(), EXPECT_OVERWRITE);
+    expect(calls.setFile[0].mtime).toBe(1234);
   });
 });

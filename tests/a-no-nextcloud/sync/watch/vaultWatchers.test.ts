@@ -1,5 +1,6 @@
 // [SPEC:EXT-2][SPEC:EXT-3] The vault listeners and files outside the vault (docs/spec.md §9.3b), plus the
 // behavior they keep for vault paths.
+import { describe, it, expect, beforeEach, afterEach, doubles } from '../../../testkit';
 import { registerVaultWatchers, VaultWatchHost } from '../../../../src/sync/watch/vaultWatchers';
 import { tmpPathFor } from '../../../../src/data/LocalAdapter';
 import { TFile, TFolder } from '../../support/obsidian';
@@ -14,16 +15,16 @@ type EventName = 'modify' | 'create' | 'delete' | 'rename';
 function setup() {
   const listeners = new Map<string, (file: Entry, oldPath?: string) => void>();
   const engine = {
-    syncSingleFile: jest.fn(async (_p: string) => undefined),
-    deleteSingleFile: jest.fn(async (_p: string) => undefined),
-    renameSingleFile: jest.fn(async (_a: string, _b: string) => undefined),
-    createSingleFolder: jest.fn(async (_p: string) => undefined),
-    deleteSingleFolder: jest.fn(async (_p: string) => undefined),
-    renameSingleFolder: jest.fn(async (_a: string, _b: string) => undefined),
+    syncSingleFile: doubles.fn(async (_p: string) => undefined),
+    deleteSingleFile: doubles.fn(async (_p: string) => undefined),
+    renameSingleFile: doubles.fn(async (_a: string, _b: string) => undefined),
+    createSingleFolder: doubles.fn(async (_p: string) => undefined),
+    deleteSingleFolder: doubles.fn(async (_p: string) => undefined),
+    renameSingleFolder: doubles.fn(async (_a: string, _b: string) => undefined),
   };
   const state = { watch: true, hasEngine: true, own: new Set<string>() };
-  const noteLocalEdit = jest.fn((_p: string) => undefined);
-  const registerEvent = jest.fn();
+  const noteLocalEdit = doubles.fn((_p: string) => undefined);
+  const registerEvent = doubles.fn();
   const host = {
     app: { vault: { on: (name: string, cb: (file: Entry, oldPath?: string) => void) => { listeners.set(name, cb); return {}; } } },
     registerEvent,
@@ -41,13 +42,13 @@ function setup() {
 
 const file = (path: string): TFile => new TFile(path);
 const folder = (path: string): TFolder => new TFolder(path);
-const flush = (): void => { jest.advanceTimersByTime(WINDOW_MS * 2); };
+const flush = (): void => { doubles.advanceTimersByTime(WINDOW_MS * 2); };
 
-beforeEach(() => { jest.useFakeTimers(); });
-afterEach(() => { jest.useRealTimers(); });
+beforeEach(() => { doubles.useFakeTimers(); });
+afterEach(() => { doubles.useRealTimers(); });
 
 describe('[SPEC:EXT-2] vault listeners ignore paths outside the vault', () => {
-  // Every row spells out the old path: jest hands a `done` callback to a parameter the row leaves out.
+  // Every row spells out the old path, so that all rows share one tuple shape.
   const events: Array<[EventName, string, Entry, string | undefined]> = [
     ['modify', 'file', file(OUT), undefined],
     ['modify', 'folder', folder(OUT_DIR), undefined],
@@ -70,9 +71,9 @@ describe('[SPEC:EXT-2] vault listeners ignore paths outside the vault', () => {
   it.each(events)('%s of an external %s does not disturb a pending vault upload', (name, _kind, entry, oldPath) => {
     const h = setup();
     h.emit('modify', file('a.md'));
-    jest.advanceTimersByTime(WINDOW_MS - 500);
+    doubles.advanceTimersByTime(WINDOW_MS - 500);
     h.emit(name, entry, oldPath);
-    jest.advanceTimersByTime(500);
+    doubles.advanceTimersByTime(500);
     expect(h.calls()).toEqual([['syncSingleFile', 'a.md']]);
     expect(h.noteLocalEdit.mock.calls).toEqual([['a.md']]);
   });
@@ -108,12 +109,12 @@ describe('[SPEC:EXT-2] vault listeners keep their behavior for vault paths', () 
   it('uploads once per file, one window after the last edit', () => {
     const h = setup();
     h.emit('modify', file('a.md'));
-    jest.advanceTimersByTime(WINDOW_MS - 1);
+    doubles.advanceTimersByTime(WINDOW_MS - 1);
     h.emit('modify', file('a.md'));
     h.emit('modify', file('b.md'));
-    jest.advanceTimersByTime(WINDOW_MS - 1);
+    doubles.advanceTimersByTime(WINDOW_MS - 1);
     expect(h.calls()).toEqual([]);
-    jest.advanceTimersByTime(1);
+    doubles.advanceTimersByTime(1);
     expect(h.calls()).toEqual([['syncSingleFile', 'a.md'], ['syncSingleFile', 'b.md']]);
     expect(h.noteLocalEdit.mock.calls).toEqual([['a.md'], ['a.md'], ['b.md']]);
   });

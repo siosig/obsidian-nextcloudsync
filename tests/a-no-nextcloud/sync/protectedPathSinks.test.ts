@@ -3,6 +3,7 @@
 // disk that resolves an unmodelled spelling to a protected entry, with the scope predicate answering "in scope" (it does
 // not know the spelling), so only the last check can stop the change (docs/spec.md §9.3a).
 import { App } from 'obsidian';
+import { describe, it, expect, doubles } from '../../testkit';
 import { removeLocalPath, LocalRemovalDeps } from '../../../src/sync/deletion/localRemoval';
 import { DirectoryReconciler, DirectoryDeps } from '../../../src/sync/directory/DirectoryReconciler';
 import { SyncJournal } from '../../../src/sync/session/SyncJournal';
@@ -35,11 +36,11 @@ const vaultOver = (disk: AliasingDisk) => ({
 describe('[SPEC:EXCL-ALIAS-5] removeLocalPath asks the guard before it removes anything', () => {
   function setup() {
     const disk = vaultDisk();
-    const log = jest.fn();
+    const log = doubles.fn();
     const deps = {
-      app: { vault: vaultOver(disk), fileManager: { trashFile: jest.fn() } },
+      app: { vault: vaultOver(disk), fileManager: { trashFile: doubles.fn() } },
       stateDB: { getAllFiles: () => [], getAllDirs: () => [] },
-      markOwnEvent: jest.fn(),
+      markOwnEvent: doubles.fn(),
       logger: { log },
     } as unknown as LocalRemovalDeps;
     return { disk, deps, log };
@@ -74,7 +75,7 @@ describe('[SPEC:EXCL-ALIAS-5] removeLocalPath asks the guard before it removes a
 
   it('a failing existence check is not an "absent" path: it throws and the tracking is kept for the next sync', async () => {
     const { disk, deps } = setup();
-    jest.spyOn(disk.adapter, 'exists').mockRejectedValue(new Error('exists boom'));
+    doubles.spyOn(disk.adapter, 'exists').mockRejectedValue(new Error('exists boom'));
     await expect(removeLocalPath(deps, 'Fresh/a.md', 'any')).rejects.toThrow('exists boom');
   });
 });
@@ -116,7 +117,7 @@ describe('[SPEC:EXCL-ALIAS-5] the directory reconciliation converges when the se
     } as unknown as IWebDAVClient;
     const tracked = new Map<string, DirState>();
     const deps: DirectoryDeps = {
-      app: { vault: vaultOver(disk), fileManager: { trashFile: jest.fn() } } as unknown as App,
+      app: { vault: vaultOver(disk), fileManager: { trashFile: doubles.fn() } } as unknown as App,
       stateDB: {
         getAllDirs: () => [...tracked.values()],
         setDir: (d: DirState) => { tracked.set(d.path, d); },

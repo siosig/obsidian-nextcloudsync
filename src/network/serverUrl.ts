@@ -1,7 +1,7 @@
 // Splits the configured Server URL at its Nextcloud DAV entry point (docs/spec.md §3).
 
 /** What the Server URL says about the Nextcloud installation behind it. */
-export interface ServerUrlParts {
+interface ServerUrlParts {
   /**
    * The Server URL with the FIRST `/remote.php...` or `/public.php...` (and everything after it) removed, i.e. the
    * Nextcloud install root including any subfolder (`https://host/nextcloud`). Unchanged when neither occurs.

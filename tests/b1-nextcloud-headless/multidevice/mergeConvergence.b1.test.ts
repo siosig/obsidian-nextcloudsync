@@ -6,6 +6,7 @@
 // moved the root ETag) and, on a further no-op sync, the root-ETag short-circuit (docs/spec.md §8a.5).
 // M is configured like an iPhone (no periodic sync, watch-on-change OFF): those only govern WHEN a sync starts, so the
 // test drives M's syncs explicitly.
+import { it, expect, beforeAll, afterAll } from '../../testkit';
 import { describeLive } from '../support/env';
 import { setupWorkspace } from '../support/workspace';
 import { cleanupWorkspace, IsolatedWorkspace } from '../support/isolation';

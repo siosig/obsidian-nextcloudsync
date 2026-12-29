@@ -4,6 +4,7 @@
 //   - reinstall (state lost) re-reads remote with stable fileId (no duplication)
 //   - concurrent edits: A edits → B edits & syncs → A syncs with a stale validator
 // Each "device" is a NextcloudClient with its own deviceId sharing one remote folder.
+import { it, expect, beforeAll, afterAll } from '../../testkit';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { PreconditionFailedError } from '../../../src/types';
 import { describeLive } from '../support/env';

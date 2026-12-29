@@ -1,4 +1,5 @@
 // Engine composition (docs/spec.md §9.7): one CreationTimeAligner is shared by transfer, conflicts and resolution.
+import { describe, it, expect } from '../../../testkit';
 import { CreationTimeAligner } from '../../../../src/sync/ctime/CreationTimeAligner';
 import { buildEngine, makeLocalAdapter } from '../../support/engineHarness';
 import { spec } from '../../support/specRef';

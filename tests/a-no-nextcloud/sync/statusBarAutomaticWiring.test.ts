@@ -4,6 +4,7 @@
 // Drives the REAL SyncEngine against a real StateDB (in-memory DataAdapter); only the WebDAV client and
 // LocalAdapter are test doubles. The harness is copied from watchWifiOnlyWiring.test.ts (it is not exported there).
 import { DataAdapter } from 'obsidian';
+import { describe, it, expect, doubles, type Mock } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { StateDB } from '../../../src/data/StateDB';
 import { DEFAULT_SETTINGS, RemoteFileInfo } from '../../../src/types';
@@ -16,28 +17,28 @@ const PLUGIN_DIR = '.obsidian/plugins/nextcloud-sync';
 function makeStateAdapter(): DataAdapter {
   const store: Record<string, string> = {};
   return {
-    read: jest.fn(async (p: string) => store[p] ?? ''),
-    write: jest.fn(async (p: string, d: string) => { store[p] = d; }),
-    exists: jest.fn(async (p: string) => p in store),
-    remove: jest.fn(async (p: string) => { delete store[p]; }),
-    rename: jest.fn(async (f: string, t: string) => { store[t] = store[f]; delete store[f]; }),
-    stat: jest.fn(), list: jest.fn(), readBinary: jest.fn(), writeBinary: jest.fn(),
+    read: doubles.fn(async (p: string) => store[p] ?? ''),
+    write: doubles.fn(async (p: string, d: string) => { store[p] = d; }),
+    exists: doubles.fn(async (p: string) => p in store),
+    remove: doubles.fn(async (p: string) => { delete store[p]; }),
+    rename: doubles.fn(async (f: string, t: string) => { store[t] = store[f]; delete store[f]; }),
+    stat: doubles.fn(), list: doubles.fn(), readBinary: doubles.fn(), writeBinary: doubles.fn(),
   } as unknown as DataAdapter;
 }
 
 function makeLocalAdapter(files: Record<string, string>) {
   return {
     files,
-    listVaultFiles: jest.fn(() => [] as Array<{ path: string; size: number; mtime: number }>),
-    stat: jest.fn(async (p: string) =>
+    listVaultFiles: doubles.fn(() => [] as Array<{ path: string; size: number; mtime: number }>),
+    stat: doubles.fn(async (p: string) =>
       (p in files ? { size: enc.encode(files[p]).length, mtime: 1_000 } : null)),
-    exists: jest.fn(async (p: string) => p in files),
-    read: jest.fn(async (p: string) => files[p] ?? ''),
-    readBinary: jest.fn(async (p: string) => toBuf(files[p] ?? '')),
-    atomicWrite: jest.fn(async (p: string, d: string) => { files[p] = d; }),
-    atomicWriteBinary: jest.fn(async (p: string, d: ArrayBuffer) => { files[p] = dec.decode(d); }),
-    writeBinary: jest.fn(async (p: string, d: ArrayBuffer) => { files[p] = dec.decode(d); }),
-    remove: jest.fn(async (p: string) => { delete files[p]; }),
+    exists: doubles.fn(async (p: string) => p in files),
+    read: doubles.fn(async (p: string) => files[p] ?? ''),
+    readBinary: doubles.fn(async (p: string) => toBuf(files[p] ?? '')),
+    atomicWrite: doubles.fn(async (p: string, d: string) => { files[p] = d; }),
+    atomicWriteBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { files[p] = dec.decode(d); }),
+    writeBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { files[p] = dec.decode(d); }),
+    remove: doubles.fn(async (p: string) => { delete files[p]; }),
   };
 }
 
@@ -46,14 +47,14 @@ async function buildEngine(files: Record<string, string>) {
   await stateDB.load();
   const localAdapter = makeLocalAdapter(files);
 
-  const getFiles = jest.fn(async (): Promise<RemoteFileInfo[]> => []);
-  const getSyncToken = jest.fn(async (): Promise<string | null> => null);
-  const statFile = jest.fn(async (): Promise<RemoteFileInfo | null> => null);
-  const uploadFile = jest.fn(async () => undefined);
-  const deleteFile = jest.fn(async () => undefined);
+  const getFiles = doubles.fn(async (): Promise<RemoteFileInfo[]> => []);
+  const getSyncToken = doubles.fn(async (): Promise<string | null> => null);
+  const statFile = doubles.fn(async (): Promise<RemoteFileInfo | null> => null);
+  const uploadFile = doubles.fn(async () => undefined);
+  const deleteFile = doubles.fn(async () => undefined);
   const client = { getFiles, getSyncToken, statFile, uploadFile, deleteFile };
-  const createClient = jest.fn(async () => ({ client, features: { isNextcloud: false } }));
-  const statusBar = { setStatus: jest.fn(), setSyncComplete: jest.fn(), setProgress: jest.fn() };
+  const createClient = doubles.fn(async () => ({ client, features: { isNextcloud: false } }));
+  const statusBar = { setStatus: doubles.fn(), setSyncComplete: doubles.fn(), setProgress: doubles.fn() };
 
   const engine = new SyncEngine({
     app: {}, settings: { ...DEFAULT_SETTINGS, syncOnWifiOnly: false },
@@ -65,7 +66,7 @@ async function buildEngine(files: Record<string, string>) {
 }
 
 /** The arguments of the first `setStatus('syncing', …)` call, or undefined when there was none. */
-function firstSyncingCall(setStatus: jest.Mock): unknown[] | undefined {
+function firstSyncingCall(setStatus: Mock): unknown[] | undefined {
   return setStatus.mock.calls.find((c) => c[0] === 'syncing');
 }
 

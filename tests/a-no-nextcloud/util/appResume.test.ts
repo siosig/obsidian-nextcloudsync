@@ -3,6 +3,7 @@
 // Mobile has no periodic sync or watch mode (the OS suspends background timers), so coming back to the app
 // is the only trigger that does not depend on background execution. A trigger firing on every app switch
 // would cost data and battery for nothing, so the cooldown is tested as hard as the trigger.
+import { describe, it, expect, doubles } from '../../testkit';
 import {
   onAppResume,
   shouldSyncOnResume,
@@ -46,7 +47,7 @@ describe('[SPEC:RSY-2] shouldSyncOnResume — the cooldown decides, and it is a 
 });
 
 describe('[SPEC:RSY-3] onAppResume — subscription and, more importantly, unsubscription', () => {
-  /** Minimal stand-ins for the two globals; jest runs this suite under `node`, where neither exists. */
+  /** Minimal stand-ins for the two globals; this suite runs under Node, where neither exists. */
   function installFakeDom() {
     const docListeners = new Map<string, Array<() => void>>();
     const winListeners = new Map<string, Array<() => void>>();
@@ -83,7 +84,7 @@ describe('[SPEC:RSY-3] onAppResume — subscription and, more importantly, unsub
   it('fires on visibilitychange only when the document became visible', () => {
     const dom = installFakeDom();
     try {
-      const cb = jest.fn();
+      const cb = doubles.fn();
       onAppResume(cb);
 
       dom.doc.visibilityState = 'hidden';
@@ -104,7 +105,7 @@ describe('[SPEC:RSY-3] onAppResume — subscription and, more importantly, unsub
     // touches has been torn down.
     const dom = installFakeDom();
     try {
-      const unsubscribe = onAppResume(jest.fn());
+      const unsubscribe = onAppResume(doubles.fn());
       expect(dom.count()).toBeGreaterThan(0);
       unsubscribe();
       expect(dom.count()).toBe(0);
@@ -114,7 +115,7 @@ describe('[SPEC:RSY-3] onAppResume — subscription and, more importantly, unsub
   });
 
   it('is inert, and does not throw, where the DOM does not exist', () => {
-    // The a-layer suite runs under jest's `node` environment. Guarding here rather than at every
+    // The a-layer suite runs under plain Node. Guarding here rather than at every
     // call site is what keeps the calling code free of environment checks.
     const g = globalThis as unknown as Record<string, unknown>;
     const savedDoc = g.document;
@@ -122,7 +123,7 @@ describe('[SPEC:RSY-3] onAppResume — subscription and, more importantly, unsub
     delete g.document;
     delete g.window;
     try {
-      const cb = jest.fn();
+      const cb = doubles.fn();
       const unsubscribe = onAppResume(cb);
       expect(() => unsubscribe()).not.toThrow();
       expect(cb).not.toHaveBeenCalled();

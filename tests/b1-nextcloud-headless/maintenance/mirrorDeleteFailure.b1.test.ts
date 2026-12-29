@@ -4,6 +4,7 @@
 // such a file and retries the local deletion, also after an app restart; a file edited after the mirror is kept and
 // uploaded as a local edit; and a sync that still cannot delete the file leaves the server untouched. The matrix covers
 // sync history x failure scope x edit after the mirror x restart. Each test uses its own remote workspace.
+import { it, expect, beforeEach, afterEach } from '../../testkit';
 import { describeLive, LiveEnv } from '../support/env';
 import { setupWorkspace } from '../support/workspace';
 import { cleanupWorkspace, IsolatedWorkspace } from '../support/isolation';

@@ -2,6 +2,7 @@
 // listing from State, so its entries carry no creationTime and must trigger no creation-time work. The scope
 // fingerprint version forces one real scan after an upgrade so listings start carrying nc:creation_time.
 import { requestUrl, DataAdapter } from 'obsidian';
+import { describe, it, expect, doubles } from '../../../testkit';
 import { SyncEngine } from '../../../../src/sync/SyncEngine';
 import { StateDB } from '../../../../src/data/StateDB';
 import { DEFAULT_SETTINGS, DavSyncSettings, RemoteFileInfo } from '../../../../src/types';
@@ -20,12 +21,12 @@ const toBuf = (text: string): ArrayBuffer => enc.encode(text).buffer as ArrayBuf
 function makeStateAdapter(): DataAdapter {
   const store: Record<string, string> = {};
   return {
-    read: jest.fn(async (p: string) => store[p] ?? ''),
-    write: jest.fn(async (p: string, d: string) => { store[p] = d; }),
-    exists: jest.fn(async (p: string) => p in store),
-    remove: jest.fn(async (p: string) => { delete store[p]; }),
-    rename: jest.fn(async (from: string, to: string) => { store[to] = store[from]; delete store[from]; }),
-    stat: jest.fn(), list: jest.fn(), readBinary: jest.fn(), writeBinary: jest.fn(),
+    read: doubles.fn(async (p: string) => store[p] ?? ''),
+    write: doubles.fn(async (p: string, d: string) => { store[p] = d; }),
+    exists: doubles.fn(async (p: string) => p in store),
+    remove: doubles.fn(async (p: string) => { delete store[p]; }),
+    rename: doubles.fn(async (from: string, to: string) => { store[to] = store[from]; delete store[from]; }),
+    stat: doubles.fn(), list: doubles.fn(), readBinary: doubles.fn(), writeBinary: doubles.fn(),
   } as unknown as DataAdapter;
 }
 
@@ -44,45 +45,45 @@ async function build(storedFingerprint: (settings: DavSyncSettings) => string) {
   db.setSyncScopeFingerprint(storedFingerprint(settings));
   const sizeOf = (p: string): number => enc.encode(files[p]).length;
   const localAdapter = {
-    listVaultFiles: jest.fn(() => Object.keys(files).map((p) => ({ path: p, size: sizeOf(p), mtime: MTIME }))),
-    list: jest.fn(async () => ({ files: [], folders: [] })),
-    stat: jest.fn(async (p: string) => (p in files ? { size: sizeOf(p), mtime: MTIME } : null)),
-    exists: jest.fn(async (p: string) => p in files),
-    read: jest.fn(async (p: string) => files[p] ?? ''),
-    readBinary: jest.fn(async (p: string) => toBuf(files[p] ?? '')),
-    atomicWrite: jest.fn(async () => undefined), atomicWriteBinary: jest.fn(async () => undefined),
-    writeBinary: jest.fn(async () => undefined), remove: jest.fn(async () => undefined),
-    creationTimeSupport: jest.fn(async () => 'settable' as const),
-    setCreationTime: jest.fn(async () => 'applied' as const),
+    listVaultFiles: doubles.fn(() => Object.keys(files).map((p) => ({ path: p, size: sizeOf(p), mtime: MTIME }))),
+    list: doubles.fn(async () => ({ files: [], folders: [] })),
+    stat: doubles.fn(async (p: string) => (p in files ? { size: sizeOf(p), mtime: MTIME } : null)),
+    exists: doubles.fn(async (p: string) => p in files),
+    read: doubles.fn(async (p: string) => files[p] ?? ''),
+    readBinary: doubles.fn(async (p: string) => toBuf(files[p] ?? '')),
+    atomicWrite: doubles.fn(async () => undefined), atomicWriteBinary: doubles.fn(async () => undefined),
+    writeBinary: doubles.fn(async () => undefined), remove: doubles.fn(async () => undefined),
+    creationTimeSupport: doubles.fn(async () => 'settable' as const),
+    setCreationTime: doubles.fn(async () => 'applied' as const),
   };
   const listing: RemoteFileInfo[] = [
     { path: 'a.md', fileId: 'fid-a', checksum: hash, etag: null, size: 5, lastModified: MTIME },
   ];
   const client = {
-    getRootEtag: jest.fn(async () => ROOT),
-    getFiles: jest.fn(async () => listing),
-    getSyncToken: jest.fn(async (): Promise<string | null> => null),
-    getDirectories: jest.fn(async () => []),
-    remoteExists: jest.fn(async () => true),
-    statFile: jest.fn(async () => null),
-    downloadFile: jest.fn(async () => toBuf('')),
-    uploadFile: jest.fn(async () => undefined),
-    createDirectory: jest.fn(async () => undefined),
-    isRemoteDirEmpty: jest.fn(async () => true),
-    recalcChecksum: jest.fn(async (): Promise<string | null> => null),
-    setCreationTime: jest.fn(async () => 'applied' as const),
+    getRootEtag: doubles.fn(async () => ROOT),
+    getFiles: doubles.fn(async () => listing),
+    getSyncToken: doubles.fn(async (): Promise<string | null> => null),
+    getDirectories: doubles.fn(async () => []),
+    remoteExists: doubles.fn(async () => true),
+    statFile: doubles.fn(async () => null),
+    downloadFile: doubles.fn(async () => toBuf('')),
+    uploadFile: doubles.fn(async () => undefined),
+    createDirectory: doubles.fn(async () => undefined),
+    isRemoteDirEmpty: doubles.fn(async () => true),
+    recalcChecksum: doubles.fn(async (): Promise<string | null> => null),
+    setCreationTime: doubles.fn(async () => 'applied' as const),
   };
   const app = {
     vault: {
-      adapter: { exists: jest.fn(async (p: string) => p in files), mkdir: jest.fn(async () => undefined) },
+      adapter: { exists: doubles.fn(async (p: string) => p in files), mkdir: doubles.fn(async () => undefined) },
       getAbstractFileByPath: () => null, getAllFolders: () => [],
     },
-    fileManager: { trashFile: jest.fn(async () => undefined) },
+    fileManager: { trashFile: doubles.fn(async () => undefined) },
   };
-  const statusBar = { setStatus: jest.fn(), setSyncComplete: jest.fn(), setProgress: jest.fn() };
+  const statusBar = { setStatus: doubles.fn(), setSyncComplete: doubles.fn(), setProgress: doubles.fn() };
   const engine = new SyncEngine({
     app, settings, localAdapter, stateDB: db, statusBar,
-    webdavFactory: { createClient: jest.fn(async () => ({ client, features: { isNextcloud: true } })) },
+    webdavFactory: { createClient: doubles.fn(async () => ({ client, features: { isNextcloud: true } })) },
     pluginDir: PLUGIN_DIR, configDir: '.obsidian', pluginsAwaitingRestart: new Set<string>(),
   } as never);
   const sync = async (): Promise<void> => { await engine.syncManual({ manual: true }); await db.flush(); };

@@ -1,7 +1,7 @@
 import { App, Modal, Setting } from 'obsidian';
 import { MirrorPlan, MirrorResult } from '../sync/mirrorPlan';
 
-export interface MirrorModalHandlers {
+interface MirrorModalHandlers {
   // Planning lists the whole remote (network-heavy), so it reports coarse phase labels via onPhase to keep the dialog visibly alive.
   plan: (onPhase: (label: string) => void) => Promise<MirrorPlan>;
   apply: (plan: MirrorPlan, onProgress: (done: number, total: number) => void) => Promise<MirrorResult>;

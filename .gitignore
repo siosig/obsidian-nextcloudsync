@@ -1,30 +1,32 @@
-# --- .gitignore for the public Obsidian plugin repo ---
-
-# Dependencies
+# Dependencies (pnpm only: lockfiles of other package managers are never committed)
 node_modules/
-
-# pnpm-only project: npm / yarn lockfiles must not be mixed in (they pollute the jest tree)
 package-lock.json
 yarn.lock
 
-# Build artifacts (main.js is attached to the GitHub Release, not tracked in Git)
+# Build output (main.js is attached to the GitHub Release)
 main.js
 *.js.map
 dist/
 build/
+*.tsbuildinfo
 
-# Tests
+# Test output
 coverage/
+.test-output/
+.b3-diagnostics/
+.obsidian-cache/
+.playwright-mcp/
 
-# Environment variables / logs
+# Secrets and local configuration
 .env
 .env.*
-# Keep the committed E2E env template (placeholders only; real values stay gitignored).
 !.env.e2e.example
-*.log
-
-# secretlint local-only denylist (company/personal hostnames etc.; never kept in the public repo)
 .secretlintrc.local.json
+.mcp.json
+
+# Logs and scratch files
+*.log
+/tmp/
 
 # OS / editor
 .DS_Store
@@ -32,36 +34,12 @@ Thumbs.db
 .vscode/
 .idea/
 
-# --- Development-only files (excluded from the public plugin repository) ---
-refs/
+# Private working material, never published
 .specify/
 specs/
 report/
+refs/
+scripts/
 /docs/*
 !/docs/spec.md
 !/docs/plan.md
-scripts/
-
-# TypeScript incremental build info
-*.tsbuildinfo
-.env
-
-# Playwright MCP snapshot output
-.playwright-mcp/
-/report/
-
-# wdio-obsidian-service download cache (b-2)
-.obsidian-cache/
-/tmp/
-
-# Project-local MCP config (contains no secret, but kept out of the public repo)
-.mcp.json
-
-# b-3 (Android) diagnostic bundles pulled from the emulator on failure
-.b3-diagnostics/
-
-# local agent / editor / spec working state — never published
-/.specify/
-/.vscode/
-/specs/
-.test-output/

@@ -1,3 +1,4 @@
+import { describe, it, expect } from '../../testkit';
 import {
   CERT_TRUST_FAQ_TITLE,
   CERT_TRUST_MARKERS,

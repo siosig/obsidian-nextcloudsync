@@ -11,8 +11,6 @@ const DISMISS_PROBLEM_MS = 10000;
 // Invariant: at most one Notice is live; a new sync reclaims a still-visible completion toast.
 export class NoticeStatusBar implements IStatusBar {
   private notice: Notice | null = null;
-  private conflictCount = 0;
-  private errorCount = 0;
   private dismissTimer: number | null = null;
   // True while an automatic sync has not yet shown a toast; it stays silent unless there is news.
   private quiet = false;
@@ -32,17 +30,15 @@ export class NoticeStatusBar implements IStatusBar {
     this.notice?.setMessage(`🔄 ${processed}/${total}`);
   }
 
-  setConflictCount(count: number): void {
-    this.conflictCount = count;
+  setConflictCount(_count: number): void {
+    // No-op: the toast only shows the counts passed to setSyncComplete.
   }
 
-  setErrorCount(count: number): void {
-    this.errorCount = count;
+  setErrorCount(_count: number): void {
+    // No-op: the toast only shows the counts passed to setSyncComplete.
   }
 
   setSyncComplete(uploadedCount: number, downloadedCount: number, conflictCount: number, errorCount: number): void {
-    this.conflictCount = conflictCount;
-    this.errorCount = errorCount;
     const hasNews = uploadedCount + downloadedCount > 0 || conflictCount > 0 || errorCount > 0;
     if (this.quiet && !hasNews) {
       this.quiet = false;

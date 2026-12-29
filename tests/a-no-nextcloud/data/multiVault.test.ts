@@ -1,6 +1,7 @@
 // Multi-Vault isolation: settings and StateDB are independent per Vault. Full E2E needs a real Nextcloud server; these
 // verify the isolation logic without network calls.
 
+import { describe, it, expect } from '../../testkit';
 import { DEFAULT_SETTINGS } from '../../../src/types';
 
 describe('Multi-Vault isolation', () => {

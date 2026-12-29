@@ -1,3 +1,4 @@
+import { describe, test, expect } from '../../testkit';
 import { RESOLUTION_STRATEGIES, CompareEngine } from '../../../src/ui/compareResolution';
 import { RemoteCompareResult } from '../../../src/types';
 

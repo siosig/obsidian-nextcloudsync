@@ -1,5 +1,6 @@
 // CreationTimeAligner wiring (docs/spec.md §9.7): the plan comes from planCreationTimeAlignment; these tests
 // check which operation runs, what is recorded in State, and that align never rejects.
+import { describe, it, expect, doubles, type Mock } from '../../../testkit';
 import { CreationTimeAligner } from '../../../../src/sync/ctime/CreationTimeAligner';
 import type { FileState, RemoteFileInfo } from '../../../../src/types';
 import type { IWebDAVClient } from '../../../../src/network/IWebDAVClient';
@@ -15,15 +16,15 @@ type RemoteResult = 'applied' | 'rejected' | 'throw';
 
 interface Harness {
   aligner: CreationTimeAligner;
-  stat: jest.Mock;
-  setLocal: jest.Mock;
-  support: jest.Mock;
-  getFile: jest.Mock;
-  setFile: jest.Mock;
-  setRootEtag: jest.Mock;
-  isBeingEdited: jest.Mock;
-  log: jest.Mock;
-  setRemote: jest.Mock;
+  stat: Mock;
+  setLocal: Mock;
+  support: Mock;
+  getFile: Mock;
+  setFile: Mock;
+  setRootEtag: Mock;
+  isBeingEdited: Mock;
+  log: Mock;
+  setRemote: Mock;
   client: IWebDAVClient;
 }
 
@@ -35,21 +36,21 @@ function makeHarness(opts: {
   editing?: boolean;
   statValue?: LocalStat | null;
 } = {}): Harness {
-  const stat = jest.fn(async () =>
+  const stat = doubles.fn(async () =>
     opts.statValue === undefined ? { size: 11, mtime: 777, ctime: NEW * 1000 } : opts.statValue);
-  const setLocal = jest.fn(async () => {
+  const setLocal = doubles.fn(async () => {
     if (opts.localResult === 'throw') throw new Error('boom');
     return opts.localResult ?? 'applied';
   });
-  const support = jest.fn(async () => opts.support ?? 'settable');
+  const support = doubles.fn(async () => opts.support ?? 'settable');
   const base: FileState | undefined = opts.base === null ? undefined
     : { path: PATH, localMtime: 1, localSize: 2, ...opts.base } as FileState;
-  const getFile = jest.fn(() => base);
-  const setFile = jest.fn();
-  const setRootEtag = jest.fn();
-  const isBeingEdited = jest.fn(() => opts.editing ?? false);
-  const log = jest.fn(async () => undefined);
-  const setRemote = jest.fn(async () => {
+  const getFile = doubles.fn(() => base);
+  const setFile = doubles.fn();
+  const setRootEtag = doubles.fn();
+  const isBeingEdited = doubles.fn(() => opts.editing ?? false);
+  const log = doubles.fn(async () => undefined);
+  const setRemote = doubles.fn(async () => {
     if (opts.remoteResult === 'throw') throw new Error('net');
     return opts.remoteResult ?? 'applied';
   });

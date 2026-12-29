@@ -1,9 +1,9 @@
 // Frontmatter is resolved by `frontmatterStrategy`, INDEPENDENTLY of the body strategy. Integration-style: the REAL
 // FrontmatterMergeStrategy + reconcile/diff3 run through ConflictResolver (no merge mocks).
+import { describe, it, expect } from '../../testkit';
 import { ConflictResolver, MergeConfig, ConflictContext } from '../../../src/sync/ConflictResolver';
 import { SyncStrategy } from '../../../src/types';
 import type { App } from 'obsidian';
-import type { LocalAdapter } from '../../../src/data/LocalAdapter';
 
 function makeConfig(frontmatterStrategy: SyncStrategy, bodyStrategy: SyncStrategy): MergeConfig {
   // `md` is an Auto Merge File type, so strategyFor('*.md') === bodyStrategy (autoMergeFileStrategy).
@@ -12,7 +12,7 @@ function makeConfig(frontmatterStrategy: SyncStrategy, bodyStrategy: SyncStrateg
 }
 
 function resolver(frontmatterStrategy: SyncStrategy, bodyStrategy: SyncStrategy): ConflictResolver {
-  return new ConflictResolver({} as App, {} as unknown as LocalAdapter, makeConfig(frontmatterStrategy, bodyStrategy));
+  return new ConflictResolver({} as App, makeConfig(frontmatterStrategy, bodyStrategy));
 }
 
 const ctx = (over: Partial<ConflictContext> = {}): ConflictContext => ({

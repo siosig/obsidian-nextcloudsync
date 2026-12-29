@@ -9,7 +9,7 @@ import { ProtectedPathError, protectedPathGuardFor } from '../../data/ProtectedP
 
 export type TrashOption = 'system' | 'local' | 'none';
 export type LocalRemovalTarget = 'folder' | 'any';
-export type LocalRemovalOutcome = 'removed' | 'absent';
+type LocalRemovalOutcome = 'removed' | 'absent';
 
 export interface LocalRemovalDeps {
   app: App;

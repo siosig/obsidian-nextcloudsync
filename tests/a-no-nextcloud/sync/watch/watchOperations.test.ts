@@ -7,6 +7,7 @@
 // Notifications: watch mode runs unattended, so it stays silent for routine outcomes and speaks up when a
 // resolution discarded one side. A conflict settled deterministically shows up in NO summary counter, which
 // is the most destructive case.
+import { describe, it, expect } from '../../../testkit';
 import { WatchOperations, WatchDeps } from '../../../../src/sync/watch/WatchOperations';
 import { SyncJournal } from '../../../../src/sync/session/SyncJournal';
 import { MergeBaseRecorder } from '../../../../src/sync/session/MergeBaseRecorder';

@@ -1,3 +1,4 @@
+import { describe, it, expect } from '../../testkit';
 import { parseMergeableExtensions, formatMergeableExtensions } from '../../../src/util/mergeableExtensions';
 
 describe('parseMergeableExtensions (030 — auto-merge file types)', () => {

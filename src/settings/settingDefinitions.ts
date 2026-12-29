@@ -1,4 +1,4 @@
-import type { Setting, SettingDefinitionItem, SettingDefinitionGroup, SettingGroupItem, TFolder } from 'obsidian';
+import type { Setting, SettingDefinitionItem, SettingDefinitionGroup, SettingGroupItem } from 'obsidian';
 import type { DavSyncSettings } from '../types';
 import { CONFIG_SYNC_CATEGORIES } from '../sync/ConfigSyncResolver';
 import { SLIDER_LIMITS } from './sliderLimits';
@@ -121,7 +121,7 @@ export function buildSettingDefinitions(host: SettingDefinitionsHost): SettingDe
     conflictGroup(host),
     excludedFoldersGroup(host),
     configFolderGroup(host),
-    debugGroup(host),
+    debugGroup(),
     advancedGroup(host),
     maintenanceGroup(host),
   ];
@@ -473,7 +473,7 @@ function communityPluginRows(host: SettingDefinitionsHost): SettingGroupItem[] {
   return rows;
 }
 
-function debugGroup(host: SettingDefinitionsHost): SettingDefinitionGroup {
+function debugGroup(): SettingDefinitionGroup {
   return group('Debug', [
     {
       name: 'Enable logging (troubleshooting)',
@@ -522,8 +522,4 @@ function maintenanceGroup(host: SettingDefinitionsHost): SettingDefinitionGroup 
       action: () => { void host.openSyncStatus(); },
     },
   ]);
-}
-
-export function excludableFolderFilter(host: SettingDefinitionsHost): (folder: TFolder) => boolean {
-  return (folder: TFolder) => !(host.settings.excludedFolders ?? []).includes(folder.path);
 }

@@ -1,3 +1,4 @@
+import { describe, it, expect } from '../../testkit';
 import { hostToken, sanitizeHost } from '../../../src/util/hostToken';
 
 describe('sanitizeHost', () => {

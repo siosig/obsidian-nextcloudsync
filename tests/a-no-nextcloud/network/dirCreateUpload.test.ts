@@ -1,4 +1,5 @@
 import { requestUrl } from 'obsidian';
+import { describe, it, expect, beforeEach, type Mock } from '../../testkit';
 import { ensureRemoteDir } from '../../../src/network/remotePath';
 import { RemoteDirCache } from '../../../src/network/RemoteDirCache';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
@@ -11,7 +12,7 @@ import { DEFAULT_SETTINGS, DavSyncSettings, NetworkError, RemoteDirCreateError }
 // The fake server models: PUT/MOVE into a missing parent is 404, MKCOL under a missing parent is 409.
 // The single-flight cache itself is covered by remoteDirCache.test.ts.
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 const BASE = 'https://nc/remote.php/dav/files/alice';
 

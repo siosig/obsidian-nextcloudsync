@@ -20,7 +20,7 @@ export const FORCE_FULL_SCAN_EVERY = 20;
 
 // Mass-delete circuit breaker: floor and fraction of the tracked set (docs/spec.md §8).
 export const MASS_DELETE_MIN = 20;
-export const MASS_DELETE_FRACTION = 0.2;
+const MASS_DELETE_FRACTION = 0.2;
 
 // Exceeding this signals a partial/failed remote listing: a healthy one rarely loses a large
 // fraction of the vault at once.

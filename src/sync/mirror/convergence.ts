@@ -3,7 +3,7 @@
 // Pure set arithmetic; the caller does the writing.
 import { DirState, FileState, RemoteDirInfo, RemoteFileInfo } from '../../types';
 
-export interface StateConvergence {
+interface StateConvergence {
   // Present remotely but not downloaded, so never recorded by the transfer.
   toTrack: RemoteFileInfo[];
   // Tracked but gone from the remote; dropped together with their merge base.
@@ -28,7 +28,7 @@ export function planStateConvergence(
   };
 }
 
-export interface DirConvergence {
+interface DirConvergence {
   // Remote folders that exist locally now.
   toTrack: DirState[];
   // Tracked folders that are not in toTrack: gone from the remote, or still missing locally.

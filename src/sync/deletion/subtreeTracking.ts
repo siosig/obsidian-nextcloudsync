@@ -10,7 +10,7 @@ export interface SubtreeTrackingDeps {
   dropCleanSnapshot(path: string): void;
 }
 
-export interface SubtreePaths {
+interface SubtreePaths {
   files: string[];
   dirs: string[];
 }
@@ -32,10 +32,9 @@ export function collectSubtreePaths(
 
 // All three stores are dropped for every file: a stranded merge base or clean snapshot would later be
 // used to merge a freshly re-downloaded file against a version the user never had.
-export function dropSubtreeTracking(
-  deps: SubtreeTrackingDeps, folder: string,
+function dropTracking(
+  deps: SubtreeTrackingDeps, files: readonly string[], dirs: readonly string[],
 ): { files: number; dirs: number } {
-  const { files, dirs } = collectSubtreePaths(deps.stateDB, folder);
   for (const path of files) {
     deps.stateDB.deleteFile(path);
     deps.mergeBase.drop(path);
@@ -43,6 +42,13 @@ export function dropSubtreeTracking(
   }
   for (const path of dirs) deps.stateDB.deleteDir(path);
   return { files: files.length, dirs: dirs.length };
+}
+
+export function dropSubtreeTracking(
+  deps: SubtreeTrackingDeps, folder: string,
+): { files: number; dirs: number } {
+  const { files, dirs } = collectSubtreePaths(deps.stateDB, folder);
+  return dropTracking(deps, files, dirs);
 }
 
 /**
@@ -56,11 +62,5 @@ export function dropTrackingWhere(
   // Copied first: the store deletes entries while this loop runs.
   const files = deps.stateDB.getAllFiles().map((f) => f.path).filter(predicate);
   const dirs = deps.stateDB.getAllDirs().map((d) => d.path).filter(predicate);
-  for (const path of files) {
-    deps.stateDB.deleteFile(path);
-    deps.mergeBase.drop(path);
-    deps.dropCleanSnapshot(path);
-  }
-  for (const path of dirs) deps.stateDB.deleteDir(path);
-  return { files: files.length, dirs: dirs.length };
+  return dropTracking(deps, files, dirs);
 }

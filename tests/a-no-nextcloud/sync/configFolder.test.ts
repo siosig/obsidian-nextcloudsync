@@ -1,3 +1,4 @@
+import { describe, it, expect, beforeEach, doubles } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { LocalAdapter } from '../../../src/data/LocalAdapter';
 import { DavSyncSettings, DEFAULT_SETTINGS, ConfigSyncCategories, SyncSessionSummary, RemoteFileInfo, FileState } from '../../../src/types';
@@ -9,16 +10,16 @@ import { rootListing } from '../support/rootListing';
 
 function makeDataAdapter(overrides: Partial<DataAdapter> = {}): DataAdapter {
   return {
-    read: jest.fn(),
-    write: jest.fn(),
-    readBinary: jest.fn(async () => new ArrayBuffer(0)),
-    writeBinary: jest.fn(),
-    exists: jest.fn(async () => false),
-    remove: jest.fn(),
-    rename: jest.fn(),
-    mkdir: jest.fn(),
-    stat: jest.fn(async () => null),
-    list: jest.fn(async () => ({ files: [], folders: [] })),
+    read: doubles.fn(),
+    write: doubles.fn(),
+    readBinary: doubles.fn(async () => new ArrayBuffer(0)),
+    writeBinary: doubles.fn(),
+    exists: doubles.fn(async () => false),
+    remove: doubles.fn(),
+    rename: doubles.fn(),
+    mkdir: doubles.fn(),
+    stat: doubles.fn(async () => null),
+    list: doubles.fn(async () => ({ files: [], folders: [] })),
     ...overrides,
   } as unknown as DataAdapter;
 }
@@ -26,9 +27,9 @@ function makeDataAdapter(overrides: Partial<DataAdapter> = {}): DataAdapter {
 function makeEmptyVault(adapter: DataAdapter): Vault {
   return {
     adapter,
-    getAbstractFileByPath: jest.fn(() => null),
-    getFiles: jest.fn(() => []),
-    trash: jest.fn(),
+    getAbstractFileByPath: doubles.fn(() => null),
+    getFiles: doubles.fn(() => []),
+    trash: doubles.fn(),
   } as unknown as Vault;
 }
 
@@ -60,8 +61,8 @@ describe('SyncEngine local-scan injection (config folder)', () => {
     // Vault is empty (config-folder files are not Vault-tracked); stat provides the file's presence.
     const present = new Set<string>([`${CONFIG_DIR}/appearance.json`]);
     const rawAdapter = makeDataAdapter({
-      stat: jest.fn(async (p: string) => (present.has(p) ? { size: 3, mtime: 1 } as never : null)),
-      readBinary: jest.fn(async () => toBuf('{}')),
+      stat: doubles.fn(async (p: string) => (present.has(p) ? { size: 3, mtime: 1 } as never : null)),
+      readBinary: doubles.fn(async () => toBuf('{}')),
     });
     const vault = makeEmptyVault(rawAdapter);
     const localAdapter = new LocalAdapter(rawAdapter, vault);
@@ -81,8 +82,8 @@ describe('SyncEngine local-scan injection (config folder)', () => {
 
   it('injects nothing under the config folder when the master is OFF', async () => {
     const rawAdapter = makeDataAdapter({
-      stat: jest.fn(async () => ({ size: 3, mtime: 1 } as never)),
-      readBinary: jest.fn(async () => toBuf('{}')),
+      stat: doubles.fn(async () => ({ size: 3, mtime: 1 } as never)),
+      readBinary: doubles.fn(async () => toBuf('{}')),
     });
     const vault = makeEmptyVault(rawAdapter);
     const localAdapter = new LocalAdapter(rawAdapter, vault);
@@ -104,17 +105,17 @@ describe('SyncEngine remote-deletion scope guard (config folder hard exclusions)
   // the vault index), so a deletion goes through the adapter and follows the "Deleted files" setting.
   function buildDeletionHarness(s: DavSyncSettings, onDisk: Record<string, 'file' | 'folder'> = {}) {
     const disk = new Map(Object.entries(onDisk));
-    const stat = jest.fn(async (p: string) => {
+    const stat = doubles.fn(async (p: string) => {
       const type = disk.get(p);
       return type ? { type, size: 0, mtime: 0, ctime: 0 } : null;
     });
-    const trashSystem = jest.fn(async (p: string) => { disk.delete(p); return true; });
-    const trashLocal = jest.fn(async () => undefined);
-    const remove = jest.fn(async () => undefined);
-    const rmdir = jest.fn(async () => undefined);
-    const trashFile = jest.fn(async () => undefined);
-    const getAbstractFileByPath = jest.fn(() => null);
-    const deleteFile = jest.fn();
+    const trashSystem = doubles.fn(async (p: string) => { disk.delete(p); return true; });
+    const trashLocal = doubles.fn(async () => undefined);
+    const remove = doubles.fn(async () => undefined);
+    const rmdir = doubles.fn(async () => undefined);
+    const trashFile = doubles.fn(async () => undefined);
+    const getAbstractFileByPath = doubles.fn(() => null);
+    const deleteFile = doubles.fn();
     const app = {
       vault: { adapter: {
           // `exists` and `list` answer from the same disk as `stat` (the guard of docs/spec.md §9.3a compares them).
@@ -132,7 +133,7 @@ describe('SyncEngine remote-deletion scope guard (config folder hard exclusions)
       settings: s,
       // getAllFiles/getAllDirs/deleteDir: the deletion sink forgets a trashed folder's
       // whole subtree, so it enumerates tracking even for a plain file path.
-      stateDB: { deleteFile, getAllFiles: () => [], getAllDirs: () => [], deleteDir: jest.fn() },
+      stateDB: { deleteFile, getAllFiles: () => [], getAllDirs: () => [], deleteDir: doubles.fn() },
       configDir: CONFIG_DIR,
       localAdapter: {}, statusBar: {}, webdavFactory: {}, pluginDir: PLUGIN_DIR,
     } as never);
@@ -184,19 +185,19 @@ describe('[SPEC:CSF-12] config JSON conflict resolves via Other File / latest-mt
   const toBuf2 = (s: string): ArrayBuffer => enc2.encode(s).buffer;
 
   function harness(localMtime: number, remoteMtime: number) {
-    const setFile = jest.fn();
-    const atomicWriteBinary = jest.fn(async () => undefined);
+    const setFile = doubles.fn();
+    const atomicWriteBinary = doubles.fn(async () => undefined);
     const localAdapter = {
-      stat: jest.fn(async () => ({ size: 7, mtime: localMtime })),
-      read: jest.fn(async () => '{"a":1}'),
-      readBinary: jest.fn(async () => toBuf2('{"a":1}')),
-      atomicWrite: jest.fn(async () => undefined),
+      stat: doubles.fn(async () => ({ size: 7, mtime: localMtime })),
+      read: doubles.fn(async () => '{"a":1}'),
+      readBinary: doubles.fn(async () => toBuf2('{"a":1}')),
+      atomicWrite: doubles.fn(async () => undefined),
       atomicWriteBinary,
     };
-    const setRemoteRootEtag = jest.fn();
-    const stateDB = { setFile, getFile: jest.fn(() => undefined), setRemoteRootEtag };
-    const client = { downloadFile: jest.fn(async () => toBuf2('{"a":2}')) };
-    const upload = jest.fn(async () => 'uploaded' as const);
+    const setRemoteRootEtag = doubles.fn();
+    const stateDB = { setFile, getFile: doubles.fn(() => undefined), setRemoteRootEtag };
+    const client = { downloadFile: doubles.fn(async () => toBuf2('{"a":2}')) };
+    const upload = doubles.fn(async () => 'uploaded' as const);
     const engine = new SyncEngine({
       app: {}, settings: { ...DEFAULT_SETTINGS, deviceId: 'dev-abcd' }, localAdapter, stateDB,
       statusBar: {}, webdavFactory: {}, pluginDir: PLUGIN_DIR, configDir: CONFIG_DIR,
@@ -254,11 +255,11 @@ describe('[SPEC:CPS-2] community plugin files in the engine', () => {
   function stateAdapter(): DataAdapter {
     const store: Record<string, string> = {};
     return makeDataAdapter({
-      read: jest.fn(async (p: string) => store[p] ?? ''),
-      write: jest.fn(async (p: string, d: string) => { store[p] = d; }),
-      exists: jest.fn(async (p: string) => p in store),
-      remove: jest.fn(async (p: string) => { delete store[p]; }),
-      rename: jest.fn(async (f: string, t: string) => { store[t] = store[f]; delete store[f]; }),
+      read: doubles.fn(async (p: string) => store[p] ?? ''),
+      write: doubles.fn(async (p: string, d: string) => { store[p] = d; }),
+      exists: doubles.fn(async (p: string) => p in store),
+      remove: doubles.fn(async (p: string) => { delete store[p]; }),
+      rename: doubles.fn(async (f: string, t: string) => { store[t] = store[f]; delete store[f]; }),
     });
   }
 
@@ -288,32 +289,32 @@ describe('[SPEC:CPS-2] community plugin files in the engine', () => {
     const sizeOf = (p: string): number => enc.encode(vault[p]).length;
     const localAdapter = {
       // Obsidian's vault index omits dot paths, so the config folder is reached only through stat.
-      listVaultFiles: jest.fn(() => Object.keys(vault).filter(p => !p.startsWith('.'))
+      listVaultFiles: doubles.fn(() => Object.keys(vault).filter(p => !p.startsWith('.'))
         .map(p => ({ path: p, size: sizeOf(p), mtime: BASE_MTIME }))),
-      list: jest.fn(async () => ({ files: [], folders: [] })),
-      stat: jest.fn(async (p: string) => (p in vault ? { size: sizeOf(p), mtime: BASE_MTIME } : null)),
-      exists: jest.fn(async (p: string) => p in vault),
-      read: jest.fn(async (p: string) => vault[p] ?? ''),
-      readBinary: jest.fn(async (p: string) => toBuf(vault[p] ?? '')),
-      atomicWrite: jest.fn(async (p: string, d: string) => { vault[p] = d; }),
-      atomicWriteBinary: jest.fn(async (p: string, d: ArrayBuffer) => { vault[p] = dec.decode(d); }),
-      writeBinary: jest.fn(async (p: string, d: ArrayBuffer) => { vault[p] = dec.decode(d); }),
-      remove: jest.fn(async (p: string) => { delete vault[p]; }),
-      ignore: jest.fn(),
+      list: doubles.fn(async () => ({ files: [], folders: [] })),
+      stat: doubles.fn(async (p: string) => (p in vault ? { size: sizeOf(p), mtime: BASE_MTIME } : null)),
+      exists: doubles.fn(async (p: string) => p in vault),
+      read: doubles.fn(async (p: string) => vault[p] ?? ''),
+      readBinary: doubles.fn(async (p: string) => toBuf(vault[p] ?? '')),
+      atomicWrite: doubles.fn(async (p: string, d: string) => { vault[p] = d; }),
+      atomicWriteBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { vault[p] = dec.decode(d); }),
+      writeBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { vault[p] = dec.decode(d); }),
+      remove: doubles.fn(async (p: string) => { delete vault[p]; }),
+      ignore: doubles.fn(),
     };
     const client = {
-      getRootEtag: jest.fn(async (): Promise<string | null> => null),
-      getFiles: jest.fn(async () => listing),
-      getDirectories: jest.fn(async () => []),
-      getSyncToken: jest.fn(async (): Promise<string | null> => null),
-      remoteExists: jest.fn(async (p: string) => listing.some(f => f.path === p)),
-      statFile: jest.fn(async () => null),
-      uploadFile: jest.fn(async () => undefined),
-      deleteFile: jest.fn(async () => undefined),
-      createDirectory: jest.fn(async () => undefined),
-      isRemoteDirEmpty: jest.fn(async () => true),
-      recalcChecksum: jest.fn(async () => null),
-      downloadFile: jest.fn(async (p: string) => toBuf(remoteBodies.get(p) ?? '')),
+      getRootEtag: doubles.fn(async (): Promise<string | null> => null),
+      getFiles: doubles.fn(async () => listing),
+      getDirectories: doubles.fn(async () => []),
+      getSyncToken: doubles.fn(async (): Promise<string | null> => null),
+      remoteExists: doubles.fn(async (p: string) => listing.some(f => f.path === p)),
+      statFile: doubles.fn(async () => null),
+      uploadFile: doubles.fn(async () => undefined),
+      deleteFile: doubles.fn(async () => undefined),
+      createDirectory: doubles.fn(async () => undefined),
+      isRemoteDirEmpty: doubles.fn(async () => true),
+      recalcChecksum: doubles.fn(async () => null),
+      downloadFile: doubles.fn(async (p: string) => toBuf(remoteBodies.get(p) ?? '')),
     };
     const remoteBodies = new Map<string, string>();
     // Paths handed to adapter.trashSystem, i.e. removals of paths the vault index does not know.
@@ -321,26 +322,26 @@ describe('[SPEC:CPS-2] community plugin files in the engine', () => {
     const app = {
       vault: {
         adapter: {
-          exists: jest.fn(async (p: string) => p in vault),
-          stat: jest.fn(async (p: string) => (
+          exists: doubles.fn(async (p: string) => p in vault),
+          stat: doubles.fn(async (p: string) => (
             p in vault ? { type: 'file' as const, size: sizeOf(p), mtime: BASE_MTIME, ctime: BASE_MTIME } : null
           )),
-          trashSystem: jest.fn(async (p: string) => { trashedOnDisk.push(p); delete vault[p]; return true; }),
-          trashLocal: jest.fn(async (p: string) => { delete vault[p]; }),
-          remove: jest.fn(async (p: string) => { delete vault[p]; }),
-          rmdir: jest.fn(async () => undefined),
-          mkdir: jest.fn(async () => undefined),
+          trashSystem: doubles.fn(async (p: string) => { trashedOnDisk.push(p); delete vault[p]; return true; }),
+          trashLocal: doubles.fn(async (p: string) => { delete vault[p]; }),
+          remove: doubles.fn(async (p: string) => { delete vault[p]; }),
+          rmdir: doubles.fn(async () => undefined),
+          mkdir: doubles.fn(async () => undefined),
         },
         // Like the real vault index, a root dot path (`.obsidian/...`) is not known to it.
         getAbstractFileByPath: (p: string) => (p in vault && !p.startsWith('.') ? new TFile(p) : null),
         getAllFolders: () => [],
       },
-      fileManager: { trashFile: jest.fn(async (f: TFile) => { delete vault[f.path]; }) },
+      fileManager: { trashFile: doubles.fn(async (f: TFile) => { delete vault[f.path]; }) },
     };
     const engine = new SyncEngine({
       app, settings: { ...DEFAULT_SETTINGS, syncOnWifiOnly: false, syncConfigFolder: true, syncedCommunityPlugins: list },
-      localAdapter, stateDB, statusBar: { setStatus: jest.fn(), setSyncComplete: jest.fn(), setProgress: jest.fn() },
-      webdavFactory: { createClient: jest.fn(async () => ({ client, features: { isNextcloud: true } })) },
+      localAdapter, stateDB, statusBar: { setStatus: doubles.fn(), setSyncComplete: doubles.fn(), setProgress: doubles.fn() },
+      webdavFactory: { createClient: doubles.fn(async () => ({ client, features: { isNextcloud: true } })) },
       pluginDir: PLUGIN_DIR, configDir: CONFIG_DIR,
     } as never);
     const sync = async (): Promise<void> => { await engine.syncManual({ manual: true }); await stateDB.flush(); };

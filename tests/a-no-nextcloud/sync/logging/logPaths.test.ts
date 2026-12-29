@@ -1,3 +1,4 @@
+import { describe, it, expect } from '../../../testkit';
 import { joinLogPath, debugLogPath, isActiveOwnLog } from '../../../../src/util/logPaths';
 
 describe('logPaths — the single per-device log file uses the .txt extension', () => {

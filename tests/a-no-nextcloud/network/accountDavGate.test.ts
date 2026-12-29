@@ -1,12 +1,13 @@
 import { requestUrl } from 'obsidian';
 import { DOMParser } from '@xmldom/xmldom';
+import { describe, it, expect, beforeEach, type Mock } from '../../testkit';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { DEFAULT_SETTINGS, FeatureUnsupportedError } from '../../../src/types';
 
 // Parsing the versions PROPFIND needs a DOMParser, which the a-layer node environment lacks.
 (globalThis as unknown as { DOMParser: unknown }).DOMParser = DOMParser;
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 const VERSION = { versionId: '1', href: '', lastModified: 0, size: 0 };
 

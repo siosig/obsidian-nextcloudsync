@@ -1,12 +1,11 @@
-// Abnormal (conflict) matrix, defined once per pair (D<->M / D<->N / M<->N) so jest runs the pairs in parallel files.
+// Abnormal (conflict) matrix, defined once per pair (D<->M / D<->N / M<->N) so the test runner runs the pairs in parallel files.
 // Sweeps the degeneracy-reduced strategy space: txt body conflict x conflictStrategy, md frontmatter clash x
 // frontmatterStrategy (body identical), and delete-vs-modify (convergence, winner left to the strategy).
 // Cluster-only: describeCluster() skips the suite visibly when the N-actor env is absent, so `pnpm test:b1` stays green;
 // run the matrix via `bash tests/docker/run.sh b1`.
+import { it, expect } from '../../testkit';
 import { describeCluster } from './env';
-import { setupWorkspace } from './workspace';
-import { cleanupWorkspace, IsolatedWorkspace } from './isolation';
-import { NextcloudClient } from '../../../src/network/NextcloudClient';
+import { useSuiteWorkspace } from './conflictShared';
 import { makeThreeActors, runDivergentEdit, PairCfg } from './threeActor';
 import { ConflictStrategy, DavSyncSettings, SyncStrategy } from '../../../src/types';
 
@@ -18,20 +17,10 @@ const hasTag = (s: string, tag: string): boolean => new RegExp(`^\\s*-\\s*${tag}
 
 export function defineThreeActorConflict(cfg: PairCfg): void {
   describeCluster(`Layer B — 3-actor conflict, pair=${cfg.key} (feature 051)`, (getEnv) => {
-    let ws: IsolatedWorkspace;
-    let baseClient: NextcloudClient;
-
-    beforeAll(async () => {
-      const s = await setupWorkspace(getEnv());
-      ws = s.ws;
-      baseClient = s.client;
-    });
-    afterAll(async () => {
-      if (baseClient && ws) await cleanupWorkspace(baseClient, ws);
-    });
+    const live = useSuiteWorkspace(getEnv);
 
     const actors = (suffix: string, over: Partial<DavSyncSettings>) =>
-      makeThreeActors(getEnv(), ws.remoteBase, `${cfg.key}-${suffix}`, over);
+      makeThreeActors(getEnv(), live.ws.remoteBase, `${cfg.key}-${suffix}`, over);
 
     const CS: ConflictStrategy[] = ['conflict-markers', 'local-win', 'remote-win'];
     it.each(CS)(`txt body conflict, conflictStrategy=%s`, async (cs) => {

@@ -1,8 +1,9 @@
 import { requestUrl, Platform } from 'obsidian';
+import { describe, it, expect, beforeEach, afterEach, type Mock } from '../../testkit';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { DEFAULT_SETTINGS, DavSyncSettings, PreconditionFailedError, NetworkError } from '../../../src/types';
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 const settings: DavSyncSettings = {
   ...DEFAULT_SETTINGS,

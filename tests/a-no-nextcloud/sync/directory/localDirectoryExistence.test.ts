@@ -4,6 +4,7 @@
 //
 // Each test builds a small world (remote / index / disk / tracked) and runs one reconcileDirectories pass.
 // The third argument is the set of folders the local scan found outside the index, i.e. `disk`.
+import { describe, it, expect } from '../../../testkit';
 import { DirectoryReconciler, DirectoryDeps } from '../../../../src/sync/directory/DirectoryReconciler';
 import { SyncJournal } from '../../../../src/sync/session/SyncJournal';
 import { TransferService } from '../../../../src/sync/transfer/TransferService';

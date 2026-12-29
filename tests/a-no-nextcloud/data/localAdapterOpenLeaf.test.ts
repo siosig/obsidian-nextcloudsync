@@ -3,6 +3,7 @@
 // tests/b2-nextcloud-ui/scenarios/activeLeafSurvivesSync.b2.test.ts. When the target is open in a leaf, LocalAdapter
 // must update it in place via Vault.modify/modifyBinary; otherwise (or with no Workspace injected) the tmp-write ->
 // remove -> rename atomicity must run completely unchanged.
+import { describe, it, expect, doubles, type Mock } from '../../testkit';
 import { LocalAdapter } from '../../../src/data/LocalAdapter';
 import { DataAdapter, FileView, TFile, Vault, Workspace } from 'obsidian';
 
@@ -14,16 +15,16 @@ function makeTFile(path: string): TFile {
 function makeAdapter() {
   const files = new Map<string, string | ArrayBuffer>();
   const adapter = {
-    mkdir: jest.fn(async () => undefined),
-    write: jest.fn(async (p: string, d: string) => { files.set(p, d); }),
-    writeBinary: jest.fn(async (p: string, d: ArrayBuffer) => { files.set(p, d); }),
-    exists: jest.fn(async (p: string) => files.has(p)),
-    remove: jest.fn(async (p: string) => { files.delete(p); }),
-    rename: jest.fn(async (from: string, to: string) => {
+    mkdir: doubles.fn(async () => undefined),
+    write: doubles.fn(async (p: string, d: string) => { files.set(p, d); }),
+    writeBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { files.set(p, d); }),
+    exists: doubles.fn(async (p: string) => files.has(p)),
+    remove: doubles.fn(async (p: string) => { files.delete(p); }),
+    rename: doubles.fn(async (from: string, to: string) => {
       files.set(to, files.get(from)!);
       files.delete(from);
     }),
-    stat: jest.fn(async (p: string) => {
+    stat: doubles.fn(async (p: string) => {
       const v = files.get(p);
       if (v === undefined) return null;
       return { size: typeof v === 'string' ? v.length : v.byteLength, mtime: 0 };
@@ -44,16 +45,16 @@ function makeWorkspace(openPath: string | null, file: TFile | null): Workspace {
   } as unknown as Workspace;
 }
 
-function makeVault(file: TFile): { vault: Vault; modify: jest.Mock; modifyBinary: jest.Mock } {
-  const modify = jest.fn(async () => undefined);
-  const modifyBinary = jest.fn(async () => undefined);
+function makeVault(file: TFile): { vault: Vault; modify: Mock; modifyBinary: Mock } {
+  const modify = doubles.fn(async () => undefined);
+  const modifyBinary = doubles.fn(async () => undefined);
   const vault = {
     adapter: undefined as unknown as DataAdapter,
     getAbstractFileByPath: () => file,
     // Deferred leaves carry no FileView, so the open-file lookup resolves the path through the Vault.
     getFileByPath: (p: string) => (p === file.path ? file : null),
     getFiles: () => [file],
-    trash: jest.fn(),
+    trash: doubles.fn(),
     modify,
     modifyBinary,
   } as unknown as Vault;

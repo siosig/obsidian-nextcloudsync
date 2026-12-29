@@ -1,6 +1,7 @@
 // Direct tests for the system-exclusion rules; no [SPEC:...] tags (see localUnchanged.test.ts).
 // isSystemExcluded also guards every server-driven deletion before a raw filesystem remove, so the
 // precedence between its rules is pinned directly.
+import { describe, it, expect, doubles } from '../../../testkit';
 import { isSystemExcluded, SystemExclusionContext } from '../../../../src/sync/policy';
 import { DIR_BREAKER_REPORT_FILENAME, FILE_BREAKER_REPORT_FILENAME } from '../../../../src/ui/breakerReport';
 
@@ -89,7 +90,7 @@ describe('isSystemExcluded — the config folder', () => {
   });
 
   it('never consults the config resolver for ordinary vault files', () => {
-    const isConfigPathIncluded = jest.fn(() => false);
+    const isConfigPathIncluded = doubles.fn(() => false);
     expect(isSystemExcluded('notes/a.md', ctx({ ...underConfig, isConfigPathIncluded }))).toBe(false);
     expect(isConfigPathIncluded).not.toHaveBeenCalled();
   });

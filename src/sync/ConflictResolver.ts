@@ -1,11 +1,7 @@
 import { App } from 'obsidian';
 import { ConflictResolution, ConflictStrategy, MergeContext, SyncStrategy } from '../types';
-import { LocalAdapter } from '../data/LocalAdapter';
 import { MergeEngine } from './merge/MergeEngine';
 import { isAutoMergeFileType, isMarkdown } from '../util/mergeableExtensions';
-
-const CONFLICT_TAG = '#conflict';
-const CONFLICT_MARKER_RE = /^<<<<<<< /m;
 
 // Match only this plugin's own marker lines: a user may legitimately write a bare `<<<<<<< HEAD`, which
 // must not trip the re-entrancy guard.
@@ -55,7 +51,6 @@ export class ConflictResolver {
 
   constructor(
     private readonly app: App,
-    private readonly localAdapter: LocalAdapter,
     private readonly config: MergeConfig,
   ) {
     this.mergeEngine = new MergeEngine();
@@ -161,45 +156,5 @@ export class ConflictResolver {
     if (localMetric === undefined || remoteMetric === undefined) return { action: 'safe-hold' };
     if (localMetric === remoteMetric) return { action: 'no-op' };
     return localMetric > remoteMetric ? { action: 'prefer-local' } : { action: 'prefer-remote' };
-  }
-
-  // Pure counterpart of decide(): `clean` is true only when no markers or unresolved state remain.
-  computeResolution(
-    path: string, base: string, local: string, remote: string, ctx?: ConflictContext,
-  ): { content: string; clean: boolean; conflictRegions: number } {
-    const decision = this.decide(path, base, local, remote, ctx);
-    switch (decision.action) {
-      case 'write':
-        return { content: decision.content, clean: decision.clean, conflictRegions: decision.clean ? 0 : -1 };
-      case 'prefer-local':
-        return { content: local, clean: true, conflictRegions: 0 };
-      case 'prefer-remote':
-        return { content: remote, clean: true, conflictRegions: 0 };
-      case 'no-op':
-        return { content: local, clean: true, conflictRegions: 0 };
-      case 'safe-hold':
-      default:
-        return { content: local, clean: false, conflictRegions: -1 };
-    }
-  }
-
-  // Only the `write` action touches disk here; the others need network I/O in SyncEngine.handleConflict.
-  async resolve(
-    path: string, base: string, local: string, remote: string, ctx?: ConflictContext,
-  ): Promise<boolean> {
-    const decision = this.decide(path, base, local, remote, ctx);
-    if (decision.action === 'write') {
-      await this.localAdapter.atomicWrite(path, decision.content);
-      return decision.clean;
-    }
-    return false;
-  }
-
-  hasConflictMarkers(content: string): boolean {
-    return CONFLICT_MARKER_RE.test(content);
-  }
-
-  stripConflictTag(content: string): string {
-    return content.replace(new RegExp(`\\n?${CONFLICT_TAG}\\n?`, 'g'), '\n').trim() + '\n';
   }
 }

@@ -1,24 +1,26 @@
-import { MergeEngine, hasNestedConflictMarkers } from '../../../src/sync/merge/MergeEngine';
 import { MergeContext } from '../../../src/types';
+import { describe, it, expect, doubles } from '../../testkit';
 
 // Mock reconcile-text and node-diff3 for unit tests.
 // IMPORTANT: the real reconcile() returns a TextWithCursors object ({ text, cursors }), not a string —
 // the mock must mirror that shape so the strategy's `.text` extraction is exercised.
-jest.mock('reconcile-text', () => ({
+doubles.module(require, 'reconcile-text', {
   reconcile: (base: string, local: string, remote: string) => {
     // Simplistic: concatenate unique lines
     const text = local === remote ? local : local + remote;
     return { text, cursors: [] };
   },
-}));
+});
 
-jest.mock('node-diff3', () => ({
-  // Diff3Strategy uses diff3Merge, which returns a chunk array ({ok}|{conflict}).
+doubles.module(require, 'node-diff3', {
+  // MergeEngine uses diff3Merge, which returns a chunk array ({ok}|{conflict}).
   diff3Merge: (a: string[], _o: string[], b: string[], _opts: unknown) => {
     const hasConflict = JSON.stringify(a) !== JSON.stringify(b);
     return hasConflict ? [{ conflict: { a, b } }] : [{ ok: a }];
   },
-}));
+});
+const { MergeEngine, hasNestedConflictMarkers } =
+  require('../../../src/sync/merge/MergeEngine') as typeof import('../../../src/sync/merge/MergeEngine');
 
 function frontmatterBlock(content: string): string {
   const m = content.match(/^---\n[\s\S]*?\n---/);
@@ -55,7 +57,7 @@ describe('MergeEngine', () => {
   it('triggers content-loss circuit breaker', () => {
     const engine = new MergeEngine();
     // Mock returns very short string
-    jest.mock('reconcile-text', () => ({ reconcile: () => 'x' }));
+    doubles.module(require, 'reconcile-text', { reconcile: () => 'x' });
     const local = 'A'.repeat(200);
     const remote = 'B'.repeat(200);
     // When merged < 50% of max(local, remote) = 200, circuit breaks

@@ -1,6 +1,7 @@
 // The plugin list is read once, when a sync session begins. A change made while the session runs applies from the
 // next sync. (docs/spec.md §7)
 import { DataAdapter } from 'obsidian';
+import { describe, it, expect, beforeEach, doubles } from '../../../testkit';
 import { SyncEngine } from '../../../../src/sync/SyncEngine';
 import { StateDB } from '../../../../src/data/StateDB';
 import { DEFAULT_SETTINGS, DavSyncSettings, RemoteFileInfo } from '../../../../src/types';
@@ -21,12 +22,12 @@ const bodyOf = (file: string): string =>
 function stateAdapter(): DataAdapter {
   const store: Record<string, string> = {};
   return {
-    read: jest.fn(async (p: string) => store[p] ?? ''),
-    write: jest.fn(async (p: string, d: string) => { store[p] = d; }),
-    exists: jest.fn(async (p: string) => p in store),
-    remove: jest.fn(async (p: string) => { delete store[p]; }),
-    rename: jest.fn(async (f: string, t: string) => { store[t] = store[f]; delete store[f]; }),
-    stat: jest.fn(), list: jest.fn(), readBinary: jest.fn(), writeBinary: jest.fn(),
+    read: doubles.fn(async (p: string) => store[p] ?? ''),
+    write: doubles.fn(async (p: string, d: string) => { store[p] = d; }),
+    exists: doubles.fn(async (p: string) => p in store),
+    remove: doubles.fn(async (p: string) => { delete store[p]; }),
+    rename: doubles.fn(async (f: string, t: string) => { store[t] = store[f]; delete store[f]; }),
+    stat: doubles.fn(), list: doubles.fn(), readBinary: doubles.fn(), writeBinary: doubles.fn(),
   } as unknown as DataAdapter;
 }
 
@@ -59,49 +60,49 @@ async function buildEngine(onGetFiles: (settings: DavSyncSettings) => void) {
   };
   const sizeOf = (p: string): number => enc.encode(vault[p]).length;
   const localAdapter = {
-    listVaultFiles: jest.fn(() => Object.keys(vault).filter(p => !p.startsWith('.'))
+    listVaultFiles: doubles.fn(() => Object.keys(vault).filter(p => !p.startsWith('.'))
       .map(p => ({ path: p, size: sizeOf(p), mtime: BASE_MTIME }))),
-    list: jest.fn(async () => ({ files: [], folders: [] })),
-    stat: jest.fn(async (p: string) => (p in vault ? { size: sizeOf(p), mtime: BASE_MTIME } : null)),
-    exists: jest.fn(async (p: string) => p in vault),
-    read: jest.fn(async (p: string) => vault[p] ?? ''),
-    readBinary: jest.fn(async (p: string) => toBuf(vault[p] ?? '')),
-    atomicWrite: jest.fn(async (p: string, d: string) => { vault[p] = d; }),
-    atomicWriteBinary: jest.fn(async (p: string, d: ArrayBuffer) => { vault[p] = dec.decode(d); }),
-    writeBinary: jest.fn(async (p: string, d: ArrayBuffer) => { vault[p] = dec.decode(d); }),
-    remove: jest.fn(async (p: string) => { delete vault[p]; }),
-    ignore: jest.fn(),
+    list: doubles.fn(async () => ({ files: [], folders: [] })),
+    stat: doubles.fn(async (p: string) => (p in vault ? { size: sizeOf(p), mtime: BASE_MTIME } : null)),
+    exists: doubles.fn(async (p: string) => p in vault),
+    read: doubles.fn(async (p: string) => vault[p] ?? ''),
+    readBinary: doubles.fn(async (p: string) => toBuf(vault[p] ?? '')),
+    atomicWrite: doubles.fn(async (p: string, d: string) => { vault[p] = d; }),
+    atomicWriteBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { vault[p] = dec.decode(d); }),
+    writeBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { vault[p] = dec.decode(d); }),
+    remove: doubles.fn(async (p: string) => { delete vault[p]; }),
+    ignore: doubles.fn(),
   };
   const client = {
-    getRootEtag: jest.fn(async (): Promise<string | null> => null),
-    getFiles: jest.fn(async () => { onGetFiles(settings); return listing; }),
-    getDirectories: jest.fn(async () => []),
-    getSyncToken: jest.fn(async (): Promise<string | null> => null),
-    remoteExists: jest.fn(async (p: string) => listing.some(f => f.path === p)),
-    statFile: jest.fn(async () => null),
-    uploadFile: jest.fn(async () => undefined),
-    deleteFile: jest.fn(async () => undefined),
-    createDirectory: jest.fn(async () => undefined),
-    isRemoteDirEmpty: jest.fn(async () => true),
-    recalcChecksum: jest.fn(async () => null),
-    downloadFile: jest.fn(async (p: string) => toBuf(bodies.get(p) ?? '')),
+    getRootEtag: doubles.fn(async (): Promise<string | null> => null),
+    getFiles: doubles.fn(async () => { onGetFiles(settings); return listing; }),
+    getDirectories: doubles.fn(async () => []),
+    getSyncToken: doubles.fn(async (): Promise<string | null> => null),
+    remoteExists: doubles.fn(async (p: string) => listing.some(f => f.path === p)),
+    statFile: doubles.fn(async () => null),
+    uploadFile: doubles.fn(async () => undefined),
+    deleteFile: doubles.fn(async () => undefined),
+    createDirectory: doubles.fn(async () => undefined),
+    isRemoteDirEmpty: doubles.fn(async () => true),
+    recalcChecksum: doubles.fn(async () => null),
+    downloadFile: doubles.fn(async (p: string) => toBuf(bodies.get(p) ?? '')),
   };
   const app = {
     vault: {
       adapter: {
-        exists: jest.fn(async (p: string) => p in vault),
-        remove: jest.fn(async (p: string) => { delete vault[p]; }),
-        mkdir: jest.fn(async () => undefined),
+        exists: doubles.fn(async (p: string) => p in vault),
+        remove: doubles.fn(async (p: string) => { delete vault[p]; }),
+        mkdir: doubles.fn(async () => undefined),
       },
       getAbstractFileByPath: (p: string) => (p in vault ? new TFile(p) : null),
       getAllFolders: () => [],
     },
-    fileManager: { trashFile: jest.fn(async (f: TFile) => { delete vault[f.path]; }) },
+    fileManager: { trashFile: doubles.fn(async (f: TFile) => { delete vault[f.path]; }) },
   };
   const engine = new SyncEngine({
     app, settings, localAdapter, stateDB,
-    statusBar: { setStatus: jest.fn(), setSyncComplete: jest.fn(), setProgress: jest.fn() },
-    webdavFactory: { createClient: jest.fn(async () => ({ client, features: { isNextcloud: true } })) },
+    statusBar: { setStatus: doubles.fn(), setSyncComplete: doubles.fn(), setProgress: doubles.fn() },
+    webdavFactory: { createClient: doubles.fn(async () => ({ client, features: { isNextcloud: true } })) },
     pluginDir: PLUGIN_DIR, configDir: CONFIG_DIR,
   } as never);
   const sync = async (): Promise<void> => { await engine.syncManual({ manual: true }); await stateDB.flush(); };

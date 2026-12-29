@@ -3,6 +3,7 @@
 // the user's "Deleted files" setting and never outside sync scope (docs/spec.md §8).
 import { Notice, App } from 'obsidian';
 import { FileState, RemoteFileInfo, SyncSessionSummary, NetworkError } from '../../types';
+import { remoteIdOf } from '../remoteIdentity';
 import { StateDB } from '../../data/StateDB';
 import { IWebDAVClient } from '../../network/IWebDAVClient';
 import { SyncJournal } from '../session/SyncJournal';
@@ -15,7 +16,7 @@ import { dropSubtreeTracking } from './subtreeTracking';
 import { removeLocalPath } from './localRemoval';
 
 // What a local deletion did; a caller that must report failures (the mirror) reads it, an ordinary sync ignores it.
-export type RemoteDeletionOutcome =
+type RemoteDeletionOutcome =
   | { status: 'deleted' }
   | { status: 'absent' }
   | { status: 'ignored' }
@@ -101,8 +102,7 @@ export class DeletionService {
     }
 
     void this.deps.logger?.log(`delete-remote: absent from the listing but present on the server — proving before delete → ${path}`);
-    const remoteId = remote.checksum ?? remote.etag ?? String(remote.size);
-    const idType: FileState['idType'] = remote.checksum ? 'sha256' : (remote.etag ? 'etag' : 'size');
+    const { remoteId, idType } = remoteIdOf(remote);
     // A server copy over the request ceiling is guarded: a version that stopped the app twice is kept untouched
     // (no DELETE, no restore, tracking and local state unchanged) and reported through the journal.
     const entry = crashEntryFor(path, remote, null, this.deps.maxRequestSizeMB());

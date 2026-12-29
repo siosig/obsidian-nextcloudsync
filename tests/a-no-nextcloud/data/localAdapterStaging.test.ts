@@ -1,6 +1,7 @@
 // LocalAdapter.beginStaging: a ranged download appends its blocks to the hidden temp file (tmpPathFor) and replaces the
 // target only after the size check, so the whole body never sits in memory (docs/spec.md §9.4b). The replacement always
 // goes temp -> remove -> rename, even while the target is open in a leaf (docs/spec.md §9.5 exception for over-limit files).
+import { describe, it, expect, doubles, type Mock } from '../../testkit';
 import { LocalAdapter, isSyncTmpPath, tmpPathFor } from '../../../src/data/LocalAdapter';
 import type { CreationTimeSupport } from '../../../src/data/creationTimeProbe';
 import { DataAdapter, FileView, TFile, Vault, Workspace } from 'obsidian';
@@ -28,22 +29,22 @@ function makeStagingAdapter() {
     return out;
   };
   const adapter = {
-    mkdir: jest.fn(async (p: string) => { log.push(`mkdir:${p}`); }),
-    writeBinary: jest.fn(async (p: string, d: ArrayBuffer, o?: WriteOpts) => {
+    mkdir: doubles.fn(async (p: string) => { log.push(`mkdir:${p}`); }),
+    writeBinary: doubles.fn(async (p: string, d: ArrayBuffer, o?: WriteOpts) => {
       files.set(p, new Uint8Array(d.slice(0)));
       times.set(p, { ...o });
     }),
-    appendBinary: jest.fn(async (p: string, d: ArrayBuffer, o?: WriteOpts) => {
+    appendBinary: doubles.fn(async (p: string, d: ArrayBuffer, o?: WriteOpts) => {
       files.set(p, concat(files.get(p), d));
       times.set(p, { ...times.get(p), ...o });
     }),
-    exists: jest.fn(async (p: string) => files.has(p)),
-    remove: jest.fn(async (p: string) => {
+    exists: doubles.fn(async (p: string) => files.has(p)),
+    remove: doubles.fn(async (p: string) => {
       log.push(`remove:${p}`);
       files.delete(p);
       times.delete(p);
     }),
-    rename: jest.fn(async (from: string, to: string) => {
+    rename: doubles.fn(async (from: string, to: string) => {
       log.push(`rename:${from}>${to}`);
       if (files.has(to)) throw new Error(`EEXIST: ${to}`);
       files.set(to, files.get(from)!);
@@ -51,7 +52,7 @@ function makeStagingAdapter() {
       files.delete(from);
       times.delete(from);
     }),
-    stat: jest.fn(async (p: string) => {
+    stat: doubles.fn(async (p: string) => {
       log.push(`stat:${p}`);
       const v = files.get(p);
       if (v === undefined) return null;
@@ -62,7 +63,7 @@ function makeStagingAdapter() {
   return { adapter, files, times, log };
 }
 
-const mock = (fn: unknown): jest.Mock => fn as jest.Mock;
+const mock = (fn: unknown): Mock => fn as Mock;
 
 describe('[SPEC:RQC-6] LocalAdapter.beginStaging appends blocks to the hidden temp file and swaps it in after the size check', () => {
   it('creates nothing until the first append, and exposes tmpPathFor(target) as the temp path', async () => {
@@ -205,7 +206,7 @@ describe('[SPEC:RQC-6] LocalAdapter.beginStaging appends blocks to the hidden te
 
     it('never throws: a failing remove is logged with console.warn', async () => {
       const { adapter } = makeStagingAdapter();
-      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const warn = doubles.spyOn(console, 'warn').mockImplementation(() => undefined);
       try {
         const local = new LocalAdapter(adapter);
         const staging = await local.beginStaging(TARGET);
@@ -293,8 +294,8 @@ describe('[SPEC:RQC-6] LocalAdapter.beginStaging appends blocks to the hidden te
 
     it('re-applies the creation time after the swap when the stored value is off (file-time tunneling)', async () => {
       const { adapter, files } = makeStagingAdapter();
-      const append = jest.fn(async () => undefined);
-      (adapter as unknown as { append: jest.Mock }).append = append;
+      const append = doubles.fn(async () => undefined);
+      (adapter as unknown as { append: Mock }).append = append;
       mock(adapter.stat).mockImplementation(async (p: string) => {
         const v = files.get(p);
         return v === undefined ? null : { type: 'file', size: v.byteLength, mtime: MTIME, ctime: CTIME + 60_000 };
@@ -313,7 +314,7 @@ describe('[SPEC:RQC-6] LocalAdapter.beginStaging appends blocks to the hidden te
     it('re-arms the ignore of the temp path on every append, and ignores the temp path and the target on commit', async () => {
       const { adapter } = makeStagingAdapter();
       const local = new LocalAdapter(adapter);
-      const ignore = jest.spyOn(local, 'ignore');
+      const ignore = doubles.spyOn(local, 'ignore');
       const staging = await local.beginStaging(TARGET);
 
       await staging.append(bytes(1));
@@ -447,14 +448,14 @@ function makeDeferredWorkspace(openPath: string): Workspace {
 }
 
 function makeVault(file: TFile) {
-  const modify = jest.fn(async () => undefined);
-  const modifyBinary = jest.fn(async () => undefined);
+  const modify = doubles.fn(async () => undefined);
+  const modifyBinary = doubles.fn(async () => undefined);
   const vault = {
     adapter: undefined as unknown as DataAdapter,
     getAbstractFileByPath: () => file,
     getFileByPath: (p: string) => (p === file.path ? file : null),
     getFiles: () => [file],
-    trash: jest.fn(),
+    trash: doubles.fn(),
     modify,
     modifyBinary,
   } as unknown as Vault;

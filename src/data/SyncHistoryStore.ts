@@ -69,10 +69,6 @@ export class SyncHistoryStore {
     return this.entries.filter(e => e.at >= cutoff).sort((a, b) => b.at - a.at);
   }
 
-  since(startedAt: number): SyncHistoryEntry[] {
-    return this.entries.filter(e => e.at >= startedAt).sort((a, b) => a.at - b.at);
-  }
-
   private prune(now: number = Date.now()): void {
     const cutoff = now - this.windowMs;
     let kept = this.entries.filter(e => e.at >= cutoff);

@@ -1,6 +1,8 @@
 // Live-server connection values for the b1 suite, read only from process.env (injected by
 // `bash tests/docker/run.sh b1`). No env file is read.
 
+import { describe, it } from '../../testkit';
+
 export interface LiveEnv {
   /** WebDAV files endpoint (.../remote.php/dav/files/<user>[/...]). */
   serverUrl: string;

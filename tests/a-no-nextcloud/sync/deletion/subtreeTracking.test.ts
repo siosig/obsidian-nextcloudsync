@@ -2,6 +2,7 @@
 // a leftover file row reads as "synced, now gone locally" and the next sync would propagate it as a server deletion.
 // Two properties: (a) ALL THREE stores are dropped for every path, never a subset; (b) the prefix match
 // requires a real separator, so a sibling named `F2` is untouched. (docs/spec.md §8)
+import { describe, it, expect } from '../../../testkit';
 import {
   collectSubtreePaths, dropSubtreeTracking, dropTrackingWhere, SubtreeTrackingDeps,
 } from '../../../../src/sync/deletion/subtreeTracking';

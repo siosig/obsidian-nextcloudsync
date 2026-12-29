@@ -35,7 +35,9 @@ finish() {
 trap finish EXIT
 
 copy_source() {
+  # A tracked file deleted but not yet committed is still listed by git; it must not stop the copy.
   git -c safe.directory='*' -C /src ls-files -z -co --exclude-standard \
+    | while IFS= read -r -d '' f; do if [ -e "/src/$f" ] || [ -L "/src/$f" ]; then printf '%s\0' "$f"; fi; done \
     | tar -C /src --null -T - -cf - | tar -C /work -xf -
   # specs/ is gitignored but one a-layer test reads a mockup under it.
   tar -C /src -cf - specs | tar -C /work -xf -
@@ -85,8 +87,8 @@ run_b4() {
 run_b1() {
   cd /work
   local rc=0
-  pnpm exec jest --config jest.b1.config.js --maxWorkers="$B1_MAX_WORKERS" --testPathIgnorePatterns '/perf/' || rc=1
-  pnpm exec jest --config jest.b1.config.js --runInBand --testPathPatterns '/perf/' || rc=1
+  pnpm test:b1 --concurrency "$B1_MAX_WORKERS" --skip /perf/ || rc=1
+  pnpm test:b1 --concurrency 1 --only /perf/ || rc=1
   return "$rc"
 }
 

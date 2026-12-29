@@ -1,3 +1,4 @@
+import { describe, it, expect } from '../../testkit';
 import { MergeEngine } from '../../../src/sync/merge/MergeEngine';
 import { MergeResult } from '../../../src/types';
 

@@ -6,6 +6,7 @@
 //   record of a path once, never throws, and never notifies.
 // - OversizeSkipNotifier.sessionFinished turns the three tallies into up to three notices at the end of a
 //   manual sync (size limit, then request-size ceiling, then crash guard) and only logs after an automatic one.
+import { describe, it, expect, beforeEach, doubles, type Mock } from '../../../testkit';
 import { Notice } from '../../support/obsidian';
 import { makeSummary } from '../../support/engineHarness';
 import { SyncJournal, SyncJournalDeps } from '../../../../src/sync/session/SyncJournal';
@@ -34,11 +35,11 @@ function crash(path: string, direction: CrashEntry['direction'], version = 'r="e
 function journalWithLogger() {
   const entries: LogEntry[] = [];
   const logger = {
-    log: jest.fn(async (m: string, level?: string) => { entries.push({ m, level }); }),
+    log: doubles.fn(async (m: string, level?: string) => { entries.push({ m, level }); }),
   };
-  const notify = jest.fn();
+  const notify = doubles.fn();
   // A subtype of SyncJournalDeps: the journal has no notify dependency, so a call would be a contract break.
-  const deps: SyncJournalDeps & { notify: jest.Mock } = { logger, notify };
+  const deps: SyncJournalDeps & { notify: Mock } = { logger, notify };
   const journal = new SyncJournal(deps);
   return { journal, entries, logger, notify };
 }
@@ -207,7 +208,7 @@ describe('[SPEC:RQC-12] SyncJournal.recordCeilingSkip', () => {
 
     it('[SPEC:RQC-12] does not throw when logger.log throws synchronously, and still records the path', () => {
       const logger = {
-        log: jest.fn((): Promise<void> => { throw new Error('logger exploded'); }),
+        log: doubles.fn((): Promise<void> => { throw new Error('logger exploded'); }),
       };
       const journal = new SyncJournal({ logger });
       const summary = journal.newSummary();
@@ -220,7 +221,7 @@ describe('[SPEC:RQC-12] SyncJournal.recordCeilingSkip', () => {
 
     it('[SPEC:RQC-12] does not throw when logger.log rejects, and still records the path', async () => {
       const logger = {
-        log: jest.fn((): Promise<void> => Promise.reject(new Error('disk full'))),
+        log: doubles.fn((): Promise<void> => Promise.reject(new Error('disk full'))),
       };
       const journal = new SyncJournal({ logger });
       const summary = journal.newSummary();
@@ -235,7 +236,7 @@ describe('[SPEC:RQC-12] SyncJournal.recordCeilingSkip', () => {
 
     it('[SPEC:RQC-12] keeps counting later paths after a logger failure', () => {
       const logger = {
-        log: jest.fn((): Promise<void> => { throw new Error('logger exploded'); }),
+        log: doubles.fn((): Promise<void> => { throw new Error('logger exploded'); }),
       };
       const journal = new SyncJournal({ logger });
       const summary = journal.newSummary();
@@ -391,7 +392,7 @@ describe('[SPEC:CGD-6] SyncJournal.recordQuarantineSkip', () => {
 
     it('[SPEC:CGD-6] does not throw when logger.log throws synchronously, and still records the path', () => {
       const logger = {
-        log: jest.fn((): Promise<void> => { throw new Error('logger exploded'); }),
+        log: doubles.fn((): Promise<void> => { throw new Error('logger exploded'); }),
       };
       const journal = new SyncJournal({ logger });
       const summary = journal.newSummary();
@@ -404,7 +405,7 @@ describe('[SPEC:CGD-6] SyncJournal.recordQuarantineSkip', () => {
 
     it('[SPEC:CGD-6] does not throw when logger.log rejects, and still records the path', async () => {
       const logger = {
-        log: jest.fn((): Promise<void> => Promise.reject(new Error('disk full'))),
+        log: doubles.fn((): Promise<void> => Promise.reject(new Error('disk full'))),
       };
       const journal = new SyncJournal({ logger });
       const summary = journal.newSummary();
@@ -419,7 +420,7 @@ describe('[SPEC:CGD-6] SyncJournal.recordQuarantineSkip', () => {
 
     it('[SPEC:CGD-6] keeps counting later paths after a logger failure', () => {
       const logger = {
-        log: jest.fn((): Promise<void> => { throw new Error('logger exploded'); }),
+        log: doubles.fn((): Promise<void> => { throw new Error('logger exploded'); }),
       };
       const journal = new SyncJournal({ logger });
       const summary = journal.newSummary();
@@ -494,7 +495,7 @@ interface Limits { sizeMB: number; requestMB: number }
 // The one place a notifier is built, so the deps shape is written once.
 function buildNotifier(
   limits: Limits,
-  notify: jest.Mock<void, [string, number]>,
+  notify: Mock<void, [string, number]>,
   logger?: OversizeSkipNotifierDeps['logger'],
   readRequestMB: () => number = () => limits.requestMB,
 ): OversizeSkipNotifier {
@@ -508,14 +509,14 @@ function buildNotifier(
 
 function setupNotifier(init: Partial<Limits> = {}) {
   const limits: Limits = { sizeMB: init.sizeMB ?? 20, requestMB: init.requestMB ?? 100 };
-  const notify = jest.fn<void, [string, number]>();
+  const notify = doubles.fn<void, [string, number]>();
   const entries: LogEntry[] = [];
-  const logger = { log: jest.fn(async (m: string, level?: string) => { entries.push({ m, level }); }) };
+  const logger = { log: doubles.fn(async (m: string, level?: string) => { entries.push({ m, level }); }) };
   const notifier = buildNotifier(limits, notify, logger);
   return { limits, notify, entries, logger, notifier };
 }
 
-// A rejected log promise nobody handles is reported by jest only once the microtask queue has drained; a
+// A rejected log promise nobody handles is reported by the test runner only once the microtask queue has drained; a
 // macrotask turn makes sure it has.
 const flush = (): Promise<void> => new Promise<void>((resolve) => setImmediate(resolve));
 
@@ -949,8 +950,8 @@ describe('[SPEC:RQC-11][SPEC:RQC-12][SPEC:CGD-6] OversizeSkipNotifier.sessionFin
     const ALL_THREE: Tallies = { oversize: ['o.bin'], ceiling: ['a.bin'], quarantined: ['q.bin'] };
 
     it('[SPEC:RQC-12][SPEC:CGD-6] does not let a logger that throws synchronously escape, and still notifies each kind', () => {
-      const notify = jest.fn<void, [string, number]>();
-      const log = jest.fn((): Promise<void> => { throw new Error('log boom'); });
+      const notify = doubles.fn<void, [string, number]>();
+      const log = doubles.fn((): Promise<void> => { throw new Error('log boom'); });
       const notifier = buildNotifier({ sizeMB: 20, requestMB: 100 }, notify, { log });
 
       for (const trigger of TRIGGERS) {
@@ -962,8 +963,8 @@ describe('[SPEC:RQC-11][SPEC:RQC-12][SPEC:CGD-6] OversizeSkipNotifier.sessionFin
     });
 
     it('[SPEC:RQC-12][SPEC:CGD-6] does not let a logger that rejects escape', async () => {
-      const notify = jest.fn<void, [string, number]>();
-      const log = jest.fn(async (): Promise<void> => { throw new Error('log reject'); });
+      const notify = doubles.fn<void, [string, number]>();
+      const log = doubles.fn(async (): Promise<void> => { throw new Error('log reject'); });
       const notifier = buildNotifier({ sizeMB: 20, requestMB: 100 }, notify, { log });
 
       for (const trigger of TRIGGERS) {
@@ -976,8 +977,8 @@ describe('[SPEC:RQC-11][SPEC:RQC-12][SPEC:CGD-6] OversizeSkipNotifier.sessionFin
     });
 
     it('[SPEC:RQC-12][SPEC:CGD-6] survives notices that throw together with a logger that throws', async () => {
-      const notify = jest.fn<void, [string, number]>(() => { throw new Error('boom'); });
-      const log = jest.fn((): Promise<void> => { throw new Error('log boom'); });
+      const notify = doubles.fn<void, [string, number]>(() => { throw new Error('boom'); });
+      const log = doubles.fn((): Promise<void> => { throw new Error('log boom'); });
       const notifier = buildNotifier({ sizeMB: 20, requestMB: 100 }, notify, { log });
 
       expect(() => notifier.sessionFinished(summaryOf(ALL_THREE), 'manual')).not.toThrow();
@@ -987,7 +988,7 @@ describe('[SPEC:RQC-11][SPEC:RQC-12][SPEC:CGD-6] OversizeSkipNotifier.sessionFin
     });
 
     it('[SPEC:RQC-11][SPEC:CGD-6] works without a logger', () => {
-      const notify = jest.fn<void, [string, number]>();
+      const notify = doubles.fn<void, [string, number]>();
       const notifier = buildNotifier({ sizeMB: 20, requestMB: 100 }, notify);
 
       expect(() => notifier.sessionFinished(summaryOf({ ceiling: ['a.bin'], quarantined: ['q.bin'] }), 'manual')).not.toThrow();
@@ -1001,7 +1002,7 @@ describe('[SPEC:RQC-11][SPEC:RQC-12][SPEC:CGD-6] OversizeSkipNotifier.sessionFin
     });
 
     it('[SPEC:RQC-12] does not throw when reading the request size limit throws', () => {
-      const notify = jest.fn<void, [string, number]>();
+      const notify = doubles.fn<void, [string, number]>();
       const notifier = buildNotifier({ sizeMB: 20, requestMB: 100 }, notify, undefined, () => { throw new Error('settings unavailable'); });
 
       for (const trigger of TRIGGERS) {

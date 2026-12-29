@@ -7,6 +7,7 @@
 // The vault holds two over-the-limit files and one file within the limit that the full sync sees, plus the
 // watched `w/big.bin`, which is over the limit and hidden from the full sync's scan: it stands for a file created
 // after the full sync listed the vault.
+import { describe, it, expect, beforeEach, afterEach, doubles } from '../../testkit';
 import { oversizeSkipNoticeText } from '../../../src/sync/session/OversizeSkipNotifier';
 import {
   LIMIT_MB, OVER, UNDER, buildOversizeWorld, notices, perFileSizeNotices, sessionLogLines, skipLogLines, skipNotices,
@@ -66,7 +67,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  jest.restoreAllMocks();
+  doubles.restoreAllMocks();
 });
 
 describe('[SPEC:OSN-6] a watch sync skips an oversized file silently', () => {

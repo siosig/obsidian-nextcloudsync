@@ -1,4 +1,5 @@
 // Public link share: the plugin connects through a password-protected share (legacy and token URL forms) as Nextcloud.
+import { describe, it, expect, beforeAll, afterAll } from '../../testkit';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { WebDAVFactory } from '../../../src/network/WebDAVFactory';
 import { describeLive } from '../support/env';

@@ -1,3 +1,4 @@
+import { describe, it, expect } from '../../testkit';
 import { applyMobileFirstRunDefaults } from '../../../src/util/settingsMigration';
 import { DEFAULT_SETTINGS, DavSyncSettings } from '../../../src/types';
 

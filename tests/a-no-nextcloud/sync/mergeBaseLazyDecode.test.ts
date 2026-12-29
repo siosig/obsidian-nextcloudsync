@@ -1,6 +1,7 @@
 // Merge-base recording must not decode files that never get a base (MB-15) and must keep recording
 // the same content for the ones that do (MB-16). Section B: MergeBaseRecorder.recordBytes in isolation.
 // Later sections (engine-level, per call site) are appended below by follow-up tasks.
+import { describe, it, expect, beforeEach, afterEach, doubles, type Mock } from '../../testkit';
 import { MergeBaseRecorder } from '../../../src/sync/session/MergeBaseRecorder';
 import { EXPECT_OVERWRITE, type LocalExpectation } from '../../../src/sync/transfer/localExpectation';
 import { buildEngine, makeSummary, remoteOf, toBuf } from '../support/engineHarness';
@@ -11,10 +12,10 @@ import type { RemoteFileInfo, SyncSessionSummary } from '../../../src/types';
 // Shared helpers
 // ---------------------------------------------------------------------------------------------
 
-let decodeSpy: jest.SpyInstance;
+let decodeSpy: Mock;
 
 beforeEach(() => {
-  decodeSpy = jest.spyOn(TextDecoder.prototype, 'decode');
+  decodeSpy = doubles.spyOn(TextDecoder.prototype, 'decode');
 });
 
 afterEach(() => {
@@ -26,13 +27,13 @@ const bytes = (s: string): ArrayBuffer => new TextEncoder().encode(s).buffer as 
 function makeRecorder(opts: { types: () => readonly string[]; withStore?: boolean }): {
   rec: MergeBaseRecorder;
   map: Map<string, string>;
-  set: jest.Mock;
-  requestSave: jest.Mock;
+  set: Mock;
+  requestSave: Mock;
 } {
   const map = new Map<string, string>();
-  const set = jest.fn((p: string, c: string) => { map.set(p, c); });
-  const del = jest.fn((p: string) => { map.delete(p); });
-  const requestSave = jest.fn();
+  const set = doubles.fn((p: string, c: string) => { map.set(p, c); });
+  const del = doubles.fn((p: string) => { map.delete(p); });
+  const requestSave = doubles.fn();
   const rec = new MergeBaseRecorder({
     ...(opts.withStore === false ? {} : { baseStore: { set, delete: del, requestSave } }),
     autoMergeFileTypes: opts.types,
@@ -143,16 +144,16 @@ describe(spec('MB-16') + ' recordBytes keeps recording the same base for text fi
 
 function makeBytesAdapter(files: Map<string, ArrayBuffer>) {
   return {
-    stat: jest.fn(async (p: string) => { const b = files.get(p); return b ? { size: b.byteLength, mtime: 1_000 } : null; }),
-    exists: jest.fn(async (p: string) => files.has(p)),
-    readBinary: jest.fn(async (p: string) => files.get(p) ?? new ArrayBuffer(0)),
-    atomicWriteBinary: jest.fn(async (p: string, d: ArrayBuffer) => { files.set(p, d); }),
-    writeBinary: jest.fn(async (p: string, d: ArrayBuffer) => { files.set(p, d); }),
-    remove: jest.fn(async (p: string) => { files.delete(p); }),
-    creationTimeSupport: jest.fn(async () => 'untrusted' as const),
-    setCreationTime: jest.fn(async () => 'ineffective' as const),
+    stat: doubles.fn(async (p: string) => { const b = files.get(p); return b ? { size: b.byteLength, mtime: 1_000 } : null; }),
+    exists: doubles.fn(async (p: string) => files.has(p)),
+    readBinary: doubles.fn(async (p: string) => files.get(p) ?? new ArrayBuffer(0)),
+    atomicWriteBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { files.set(p, d); }),
+    writeBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { files.set(p, d); }),
+    remove: doubles.fn(async (p: string) => { files.delete(p); }),
+    creationTimeSupport: doubles.fn(async () => 'untrusted' as const),
+    setCreationTime: doubles.fn(async () => 'ineffective' as const),
     listVaultFiles: () => [...files.entries()].map(([path, b]) => ({ path, size: b.byteLength, mtime: 1_000 })),
-    list: jest.fn(async () => ({ files: [], folders: [] })),
+    list: doubles.fn(async () => ({ files: [], folders: [] })),
   };
 }
 
@@ -183,10 +184,10 @@ async function runScenario(scenario: Scenario, path: string, throwOnDecode: bool
   if (scenario !== 'S3') files.set(path, toBuf(scenario === 'S5' ? body : body));
   const remoteBytes = toBuf(scenario === 'S5' ? otherBody : body);
   const adapter = makeBytesAdapter(files);
-  const upload = jest.fn(async () => 'uploaded' as const);
-  const client = { downloadFile: jest.fn(async () => remoteBytes), statFile: jest.fn(async () => null) };
+  const upload = doubles.fn(async () => 'uploaded' as const);
+  const client = { downloadFile: doubles.fn(async () => remoteBytes), statFile: doubles.fn(async () => null) };
   const { engine, stateDB, baseStore } = await buildEngine(adapter as never, client, {}, { upload });
-  (engine as unknown as { opts: { statusBar: unknown } }).opts.statusBar = { setProgress: jest.fn() };
+  (engine as unknown as { opts: { statusBar: unknown } }).opts.statusBar = { setProgress: doubles.fn() };
   const e = engine as unknown as EngineInternals;
   const summary = makeSummary();
   const remote = remoteOf(path, scenario === 'S5' ? otherBody : body);

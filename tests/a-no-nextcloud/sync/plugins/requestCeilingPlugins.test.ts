@@ -1,3 +1,4 @@
+import { describe, it, expect, doubles } from '../../../testkit';
 import { PluginSyncCoordinator } from '../../../../src/sync/plugins/PluginSyncCoordinator';
 import type { PluginSyncCoordinatorOptions } from '../../../../src/sync/plugins/PluginSyncCoordinator';
 import { collectCommunityPluginCandidates } from '../../../../src/sync/plugins/candidates';
@@ -53,35 +54,35 @@ function makeEnv(init: EnvInit = {}) {
   const remote = new Map(Object.entries(init.remote ?? {}));
   const logs: string[] = [];
   const localAdapter = {
-    read: jest.fn(async (path: string): Promise<string> => {
+    read: doubles.fn(async (path: string): Promise<string> => {
       const file = local.get(path);
       if (!file) throw new Error(`ENOENT: ${path}`);
       return file.content;
     }),
-    readBinary: jest.fn(async (path: string): Promise<ArrayBuffer> => {
+    readBinary: doubles.fn(async (path: string): Promise<ArrayBuffer> => {
       const file = local.get(path);
       if (!file) throw new Error(`ENOENT: ${path}`);
       return toBuffer(file.content);
     }),
-    stat: jest.fn(async (path: string) => {
+    stat: doubles.fn(async (path: string) => {
       const file = local.get(path);
       return file ? { size: file.size ?? file.content.length, mtime: file.mtime } : null;
     }),
-    exists: jest.fn(async (path: string): Promise<boolean> => local.has(path)),
+    exists: doubles.fn(async (path: string): Promise<boolean> => local.has(path)),
   };
   const stateDB = {
-    getFile: jest.fn(() => undefined),
-    getAllFiles: jest.fn(() => []),
-    getAllDirs: jest.fn(() => []),
+    getFile: doubles.fn(() => undefined),
+    getAllFiles: doubles.fn(() => []),
+    getAllDirs: doubles.fn(() => []),
   };
-  const downloadFile = jest.fn(async (remotePath: string): Promise<ArrayBuffer> => {
+  const downloadFile = doubles.fn(async (remotePath: string): Promise<ArrayBuffer> => {
     for (const [path, file] of remote) {
       if (remotePath.endsWith(path)) return toBuffer(file.content);
     }
     throw new Error(`404: ${remotePath}`);
   });
   const client = { downloadFile } as unknown as IWebDAVClient;
-  const notify = jest.fn();
+  const notify = doubles.fn();
   const remoteFiles: RemoteFileInfo[] = [...remote].map(([path, file]) => ({
     path, fileId: `fid-${path}`, checksum: null, etag: `etag-${path}`,
     size: file.size ?? file.content.length, lastModified: file.mtime,
@@ -101,7 +102,7 @@ function makeEnv(init: EnvInit = {}) {
     isMobile: () => init.isMobile ?? false,
     now: () => 1_000_000,
     notify,
-    logger: { log: jest.fn(async (m: string) => { logs.push(m); }) },
+    logger: { log: doubles.fn(async (m: string) => { logs.push(m); }) },
   } satisfies CoordOpts);
   return { coordinator, client, downloadFile, notify, remoteFiles, logs };
 }
@@ -255,9 +256,9 @@ describe('[SPEC:RQC-22] community-plugin manifest over the request size limit', 
 
     function fakeLocal(manifests: Record<string, object> = {}) {
       return {
-        list: jest.fn(async (_path: string) => ({ files: [], folders: Object.keys(manifests).map((id) => `${CFG}/plugins/${id}`) })),
-        exists: jest.fn(async (path: string) => idOf(path) in manifests),
-        read: jest.fn(async (path: string) => JSON.stringify(manifests[idOf(path)])),
+        list: doubles.fn(async (_path: string) => ({ files: [], folders: Object.keys(manifests).map((id) => `${CFG}/plugins/${id}`) })),
+        exists: doubles.fn(async (path: string) => idOf(path) in manifests),
+        read: doubles.fn(async (path: string) => JSON.stringify(manifests[idOf(path)])),
       };
     }
 
@@ -266,13 +267,13 @@ describe('[SPEC:RQC-22] community-plugin manifest over the request size limit', 
 
     function fakeClient(plugins: Record<string, RemotePlugin>) {
       return {
-        getDirectories: jest.fn(async () => Object.keys(plugins).map((id) => dir(`${CFG}/plugins/${id}`))),
-        statFile: jest.fn(async (path: string): Promise<RemoteFileInfo | null> => {
+        getDirectories: doubles.fn(async () => Object.keys(plugins).map((id) => dir(`${CFG}/plugins/${id}`))),
+        statFile: doubles.fn(async (path: string): Promise<RemoteFileInfo | null> => {
           const { size } = plugins[idOf(path)];
           if (size instanceof Error) throw size;
           return size === null ? null : statInfo(path, size);
         }),
-        downloadFile: jest.fn(async (path: string): Promise<ArrayBuffer> => {
+        downloadFile: doubles.fn(async (path: string): Promise<ArrayBuffer> => {
           const { manifest } = plugins[idOf(path)];
           if (manifest === undefined) throw new Error('404');
           return enc(manifest);
@@ -382,9 +383,9 @@ describe('[SPEC:RQC-22] community-plugin manifest over the request size limit', 
         return value;
       };
       const client = {
-        getDirectories: jest.fn(async () => ids.map((id) => dir(`${CFG}/plugins/${id}`))),
-        statFile: jest.fn((path: string) => tick<RemoteFileInfo | null>(statInfo(path, 100))),
-        downloadFile: jest.fn(() => tick(enc({ name: 'N', version: '1.0.0' }))),
+        getDirectories: doubles.fn(async () => ids.map((id) => dir(`${CFG}/plugins/${id}`))),
+        statFile: doubles.fn((path: string) => tick<RemoteFileInfo | null>(statInfo(path, 100))),
+        downloadFile: doubles.fn(() => tick(enc({ name: 'N', version: '1.0.0' }))),
       };
       const result = await collectCommunityPluginCandidates(deps(fakeLocal(), client));
 

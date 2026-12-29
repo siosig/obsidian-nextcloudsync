@@ -1,17 +1,21 @@
-import { ConflictResolver, MergeConfig, ConflictContext, isLikelyBinary, hasCompleteMarkerSet, hasOrphanMarker } from '../../../src/sync/ConflictResolver';
 import { SyncStrategy } from '../../../src/types';
-import { App, DataAdapter } from 'obsidian';
+import type { App } from 'obsidian';
+import { describe, it, expect, doubles } from '../../testkit';
+import type { MergeConfig, ConflictContext } from '../../../src/sync/ConflictResolver';
 
 // reconcile-text returns a {text} object; a clean merge here is local+remote (CRDT-style union).
-jest.mock('reconcile-text', () => ({
+doubles.module(require, 'reconcile-text', {
   reconcile: (_b: string, l: string, r: string) => ({ text: l === r ? l : l + r }),
-}));
+});
 // node-diff3's diff3Merge: any difference between the two sides is a conflict region.
-jest.mock('node-diff3', () => ({
+doubles.module(require, 'node-diff3', {
   diff3Merge: (a: string[], _o: string[], b: string[]) => (
     JSON.stringify(a) !== JSON.stringify(b) ? [{ conflict: { a, b } }] : [{ ok: a }]
   ),
-}));
+});
+const { ConflictResolver, isLikelyBinary, hasCompleteMarkerSet, hasOrphanMarker } =
+  require('../../../src/sync/ConflictResolver') as typeof import('../../../src/sync/ConflictResolver');
+type ConflictResolver = import('../../../src/sync/ConflictResolver').ConflictResolver;
 
 // Build binary-looking content at runtime (a NUL byte is the binary signal isLikelyBinary checks),
 // keeping the source file pure ASCII.
@@ -24,20 +28,6 @@ function makeApp(): App {
   return { vault: { adapter: {} } } as unknown as App;
 }
 
-function makeAdapter(store: Record<string, string> = {}): DataAdapter {
-  return {
-    read: jest.fn(async (p: string) => store[p] ?? ''),
-    write: jest.fn(async (p: string, d: string) => { store[p] = d; }),
-    readBinary: jest.fn(),
-    writeBinary: jest.fn(),
-    exists: jest.fn(async (p: string) => p in store),
-    remove: jest.fn(async (p: string) => { delete store[p]; }),
-    rename: jest.fn(async (from: string, to: string) => { store[to] = store[from]; delete store[from]; }),
-    stat: jest.fn(),
-    list: jest.fn(),
-  } as unknown as DataAdapter;
-}
-
 // ConflictResolver takes a per-type strategy config; the test builds it directly so every classification / strategy
 // branch stays independently exercised.
 function makeConfig(
@@ -48,10 +38,8 @@ function makeConfig(
   return { autoMergeFileTypes, autoMergeFileStrategy, otherFileStrategy, deviceId: 'test-dev-abcd', frontmatterStrategy: 'merge', conflictStrategy: 'conflict-markers' };
 }
 
-function makeResolver(config: MergeConfig, store: Record<string, string> = {}): ConflictResolver {
-  const { LocalAdapter } = jest.requireActual('../../../src/data/LocalAdapter') as typeof import('../../../src/data/LocalAdapter');
-  const adapter = new LocalAdapter(makeAdapter(store));
-  return new ConflictResolver(makeApp(), adapter, config);
+function makeResolver(config: MergeConfig): ConflictResolver {
+  return new ConflictResolver(makeApp(), config);
 }
 
 const ctx = (over: Partial<ConflictContext> = {}): ConflictContext => ({
@@ -67,21 +55,6 @@ describe('isLikelyBinary', () => {
     expect(isLikelyBinary('plain text\nwith lines')).toBe(false);
     expect(isLikelyBinary(`has${NUL}nul`)).toBe(true);
     expect(isLikelyBinary(`bad${REPL}decode`)).toBe(true);
-  });
-});
-
-describe('ConflictResolver helpers', () => {
-  it('hasConflictMarkers detects <<<<<<< marker', () => {
-    const resolver = makeResolver(makeConfig());
-    expect(resolver.hasConflictMarkers('<<<<<<< LOCAL\nfoo\n=======\nbar\n>>>>>>> REMOTE\n')).toBe(true);
-    expect(resolver.hasConflictMarkers('Normal content')).toBe(false);
-  });
-
-  it('stripConflictTag removes #conflict tag', () => {
-    const resolver = makeResolver(makeConfig());
-    const result = resolver.stripConflictTag('Content\n#conflict\n');
-    expect(result).not.toContain('#conflict');
-    expect(result.trim()).toBe('Content');
   });
 });
 
@@ -212,51 +185,5 @@ describe('ConflictResolver.decide — deterministic strategies', () => {
   it('CSF-9 tie (equal size / equal mtime) -> no-op', () => {
     expect(makeResolver(makeConfig('biggest-size')).decide('n.txt', '', '', '', ctx({ localSize: 50, remoteSize: 50 }))).toEqual({ action: 'no-op' });
     expect(makeResolver(makeConfig('latest-mtime')).decide('n.txt', '', '', '', ctx({ localMtime: 7, remoteMtime: 7 }))).toEqual({ action: 'no-op' });
-  });
-});
-
-describe('ConflictResolver.computeResolution (pure resolved-content compute)', () => {
-  it('safe-hold -> keeps local unchanged, clean=false', () => {
-    const r = makeResolver(makeConfig('merge', 'latest-mtime', ['png']));
-    const res = r.computeResolution('image.png', '', binLocal, binRemote);
-    expect(res.content).toBe(binLocal);
-    expect(res.clean).toBe(false);
-  });
-  it('prefer-local -> after = local, clean=true', () => {
-    const r = makeResolver(makeConfig('merge', 'local-win')); // image.png = Other File → local-win
-    const res = r.computeResolution('image.png', '', 'localX', 'remoteY');
-    expect(res.content).toBe('localX');
-    expect(res.clean).toBe(true);
-  });
-  it('prefer-remote -> after = remote, clean=true', () => {
-    const r = makeResolver(makeConfig('merge', 'remote-win')); // image.png = Other File → remote-win
-    const res = r.computeResolution('image.png', '', 'localX', 'remoteY');
-    expect(res.content).toBe('remoteY');
-    expect(res.clean).toBe(true);
-  });
-  it('no-op (tie) -> keeps local, clean=true', () => {
-    const r = makeResolver(makeConfig('latest-mtime'));
-    const res = r.computeResolution('image.png', '', 'localX', 'remoteY', ctx({ localMtime: 5, remoteMtime: 5 }));
-    expect(res.content).toBe('localX');
-    expect(res.clean).toBe(true);
-  });
-});
-
-describe('ConflictResolver.resolve (local-side write)', () => {
-  it('writes merged content to disk for a clean merge', async () => {
-    const store: Record<string, string> = {};
-    const r = makeResolver(makeConfig('merge'), store);
-    // Non-conflicting disjoint edits on a shared base → a clean merged write (see CSF-2 note above).
-    const resolved = await r.resolve('notes.md', '', 'A\n', 'B\n');
-    expect(resolved).toBe(true);
-    expect(store['notes.md']).toBeDefined();
-  });
-
-  it('does NOT write anything for safe-hold (non-text under merge)', async () => {
-    const store: Record<string, string> = {};
-    const r = makeResolver(makeConfig('merge', 'latest-mtime', ['png']), store);
-    const resolved = await r.resolve('image.png', '', binLocal, binRemote);
-    expect(resolved).toBe(false);
-    expect(Object.keys(store)).toHaveLength(0);
   });
 });

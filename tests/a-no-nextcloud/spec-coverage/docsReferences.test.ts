@@ -3,7 +3,8 @@
 // feature-number history markers.
 import { readdirSync, readFileSync, statSync } from 'fs';
 import { join, resolve } from 'path';
-import ts = require('typescript');
+import { describe, it, expect } from '../../testkit';
+import ts from 'typescript';
 
 const ROOT = resolve(__dirname, '..', '..', '..');
 const SOURCE_DIRS = ['src', 'tests'];

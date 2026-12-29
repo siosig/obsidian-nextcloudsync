@@ -47,7 +47,7 @@ export async function localStillAsDecided(
   }
 }
 
-export interface DeferDeps {
+interface DeferDeps {
   stateDB: Pick<StateDB, 'getFile' | 'setFile'>;
   queueRetry(path: string): void;
   logger?: Pick<FileLogger, 'log'>;

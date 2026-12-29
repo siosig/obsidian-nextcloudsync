@@ -7,6 +7,7 @@ import type {
   SettingDefinitionItem,
   SettingGroupItem,
 } from 'obsidian';
+import { describe, it, expect, afterEach, doubles } from '../../testkit';
 import { Platform } from '../support/obsidian';
 import { NextcloudSyncSettingTab } from '../../../src/settings/SettingTab';
 import { ROW_SET_CONTROL_KEYS } from '../../../src/settings/settingDefinitions';
@@ -17,12 +18,12 @@ type ControlRow = Extract<SettingGroupItem, { control: SettingControl }>;
 function makeTab(settings: DavSyncSettings) {
   const plugin = {
     settings,
-    saveSettings: jest.fn(async (): Promise<void> => {}),
-    applyAutoSyncInterval: jest.fn<void, []>(),
+    saveSettings: doubles.fn(async (): Promise<void> => {}),
+    applyAutoSyncInterval: doubles.fn<void, []>(),
   };
   const app = { vault: { configDir: '.obsidian', getName: () => 'TestVault' } } as unknown as App;
   const tab = new NextcloudSyncSettingTab(app, plugin as never);
-  const update = jest.fn<void, []>();
+  const update = doubles.fn<void, []>();
   tab.update = update;
   return { tab, plugin, update };
 }
@@ -200,7 +201,7 @@ describe('[SPEC:DSD-10] setControlValue rebuilds the tab after the save, and onl
 
   it('propagates a failed save without rebuilding', async () => {
     const { tab, plugin, update } = makeTab(structuredClone(DEFAULT_SETTINGS));
-    plugin.saveSettings = jest.fn(async (): Promise<void> => {
+    plugin.saveSettings = doubles.fn(async (): Promise<void> => {
       throw new Error('save failed');
     });
     await expect(tab.setControlValue('syncConfigFolder', true)).rejects.toThrow('save failed');

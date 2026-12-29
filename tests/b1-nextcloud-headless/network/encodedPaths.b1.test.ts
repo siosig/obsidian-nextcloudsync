@@ -4,6 +4,7 @@
 // 0.7.33 sent a raw space and got 404). Upload+download alone would not catch it (both use the same encoder), so each
 // case also asserts the name the server reports via PROPFIND (decoded by the independent hrefToRelative) and that NO
 // entry carries a literal `%`.
+import { it, expect, beforeAll, afterAll } from '../../testkit';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { describeLive } from '../support/env';
 import { cleanupWorkspace, IsolatedWorkspace } from '../support/isolation';

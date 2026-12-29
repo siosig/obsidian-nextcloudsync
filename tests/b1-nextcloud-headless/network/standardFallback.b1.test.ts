@@ -1,4 +1,5 @@
 // Layer A — standard WebDAV fallback (ST-1): StandardWebDAVClient must reject Nextcloud-only features with FeatureUnsupportedError.
+import { it, expect, beforeAll } from '../../testkit';
 import { StandardWebDAVClient } from '../../../src/network/StandardWebDAVClient';
 import { FeatureUnsupportedError, FileVersion } from '../../../src/types';
 import { describeLive } from '../support/env';

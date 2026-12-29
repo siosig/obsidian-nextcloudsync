@@ -48,7 +48,7 @@ For the full version history of every release, see the **[changelog](CHANGELOG.m
 | Large files | Skipped or fail on a single `PUT` | **Chunked upload** — split, resumable, checksum-verified |
 | Concurrent edits | Hope nobody else writes | **Optimistic concurrency** — every update carries an `If-Match` precondition, so a remote changed by another device is turned into a conflict (no lost update) without locking round trips |
 | Recovery from mistakes | None (your copy is all you have) | **Server version history** — browse and restore any past revision from inside Obsidian |
-| Server unavailable | Cryptic errors / partial writes | **Maintenance-mode detection** (`/status.php`) and parsed Nextcloud error messages |
+| Server unavailable | Cryptic errors / partial writes | **Maintenance-mode detection** (`/status.php`); other failures show the HTTP status and method |
 | Capability awareness | None | **Capabilities probing** (`/ocs/.../capabilities`) — features light up only when the server supports them (Progressive Enhancement) |
 
 If you point it at a WebDAV server that is not detected as Nextcloud, it disables the Nextcloud-only features and falls back to standard recursive WebDAV sync. A server that answers Nextcloud's probes, such as ownCloud, is treated as Nextcloud and does not fall back. Neither case is supported: the plugin is tested against Nextcloud, and testing it against every server that speaks WebDAV is not realistic, so it may not work there.

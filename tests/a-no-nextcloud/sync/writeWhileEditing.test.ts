@@ -7,6 +7,7 @@
 // The deferral covers the whole decision, not just the write: skipping only the write would leave the state
 // DB claiming a body the file does not have.
 import { DataAdapter } from 'obsidian';
+import { describe, it, expect, doubles } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { StateDB } from '../../../src/data/StateDB';
 import { DEFAULT_SETTINGS, FileState, RemoteFileInfo, SyncSessionSummary } from '../../../src/types';
@@ -16,11 +17,11 @@ const PLUGIN_DIR = '.obsidian/plugins/obsidian-nextcloudsync';
 function makeStateAdapter(): DataAdapter {
   const store: Record<string, string> = {};
   return {
-    read: jest.fn(async (p: string) => store[p] ?? ''),
-    write: jest.fn(async (p: string, d: string) => { store[p] = d; }),
-    readBinary: jest.fn(), writeBinary: jest.fn(),
-    exists: jest.fn(async (p: string) => p in store),
-    remove: jest.fn(), rename: jest.fn(), stat: jest.fn(), list: jest.fn(),
+    read: doubles.fn(async (p: string) => store[p] ?? ''),
+    write: doubles.fn(async (p: string, d: string) => { store[p] = d; }),
+    readBinary: doubles.fn(), writeBinary: doubles.fn(),
+    exists: doubles.fn(async (p: string) => p in store),
+    remove: doubles.fn(), rename: doubles.fn(), stat: doubles.fn(), list: doubles.fn(),
   } as unknown as DataAdapter;
 }
 

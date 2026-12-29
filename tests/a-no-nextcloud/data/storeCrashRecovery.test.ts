@@ -2,6 +2,7 @@
 // kill) between the two leaves `path` absent while the good data still sits at `tmp`. load() must recover from the
 // surviving tmp file instead of treating it as "first run = empty state".
 import { DataAdapter } from 'obsidian';
+import { describe, it, expect, doubles } from '../../testkit';
 import { StateDB } from '../../../src/data/StateDB';
 import { CleanSideStore } from '../../../src/data/CleanSideStore';
 import { MergeBaseStore } from '../../../src/data/MergeBaseStore';
@@ -12,11 +13,11 @@ function makeAdapter(seed: Record<string, string> = {}): DataAdapter & { files: 
   const files = { ...seed };
   return {
     files,
-    read: jest.fn(async (p: string) => { if (!(p in files)) throw new Error('ENOENT'); return files[p]; }),
-    write: jest.fn(async (p: string, d: string) => { files[p] = d; }),
-    exists: jest.fn(async (p: string) => p in files),
-    remove: jest.fn(async (p: string) => { delete files[p]; }),
-    rename: jest.fn(async (from: string, to: string) => { files[to] = files[from]; delete files[from]; }),
+    read: doubles.fn(async (p: string) => { if (!(p in files)) throw new Error('ENOENT'); return files[p]; }),
+    write: doubles.fn(async (p: string, d: string) => { files[p] = d; }),
+    exists: doubles.fn(async (p: string) => p in files),
+    remove: doubles.fn(async (p: string) => { delete files[p]; }),
+    rename: doubles.fn(async (from: string, to: string) => { files[to] = files[from]; delete files[from]; }),
   } as unknown as DataAdapter & { files: Record<string, string> };
 }
 

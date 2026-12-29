@@ -3,6 +3,7 @@
 // write, even when `target + legacy-suffix` would have exceeded 255 (the Android FILE_NOTCREATED bug).
 // Only a final name that itself exceeds 255 bytes is unwritable; that case yields a friendly error.
 import { DataAdapter } from 'obsidian';
+import { describe, it, expect, doubles } from '../../testkit';
 import { LocalAdapter, isSyncTmpPath, tmpPathFor } from '../../../src/data/LocalAdapter';
 
 const NAME_MAX = 255;
@@ -23,13 +24,13 @@ function fakeFsAdapter(rec: Recorder, statOverride?: () => Promise<{ size: numbe
     }
   };
   return {
-    write: jest.fn(async (p: string, c: string) => { enforce(p); rec.writes.push(p); sizes.set(p, c.length); }),
-    writeBinary: jest.fn(async (p: string, d: ArrayBuffer) => { enforce(p); rec.writes.push(p); sizes.set(p, d.byteLength); }),
-    exists: jest.fn(async (p: string) => sizes.has(p)),
-    remove: jest.fn(async (p: string) => { sizes.delete(p); }),
-    rename: jest.fn(async (f: string, t: string) => { enforce(t); rec.renames.push([f, t]); sizes.set(t, sizes.get(f)!); sizes.delete(f); }),
-    stat: jest.fn(statOverride ?? (async (p: string) => (sizes.has(p) ? { size: sizes.get(p)!, mtime: 0 } : null))),
-    mkdir: jest.fn(), read: jest.fn(), readBinary: jest.fn(), list: jest.fn(),
+    write: doubles.fn(async (p: string, c: string) => { enforce(p); rec.writes.push(p); sizes.set(p, c.length); }),
+    writeBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { enforce(p); rec.writes.push(p); sizes.set(p, d.byteLength); }),
+    exists: doubles.fn(async (p: string) => sizes.has(p)),
+    remove: doubles.fn(async (p: string) => { sizes.delete(p); }),
+    rename: doubles.fn(async (f: string, t: string) => { enforce(t); rec.renames.push([f, t]); sizes.set(t, sizes.get(f)!); sizes.delete(f); }),
+    stat: doubles.fn(statOverride ?? (async (p: string) => (sizes.has(p) ? { size: sizes.get(p)!, mtime: 0 } : null))),
+    mkdir: doubles.fn(), read: doubles.fn(), readBinary: doubles.fn(), list: doubles.fn(),
   } as unknown as DataAdapter;
 }
 

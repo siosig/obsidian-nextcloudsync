@@ -1,6 +1,7 @@
 // Layer B — full SyncEngine through a public link share (legacy and token URL forms): the Depth: infinity listing
 // with the root-ETag short-circuit (SD-8) and no re-download of a file the engine just uploaded (SD-10).
 import { Platform } from 'obsidian';
+import { describe, it, expect, afterEach, beforeAll, afterAll, doubles } from '../../testkit';
 import { describeLive, LiveEnv } from '../support/env';
 import { setupWorkspace, ensureParentDirs } from '../support/workspace';
 import { cleanupWorkspace, IsolatedWorkspace } from '../support/isolation';
@@ -107,7 +108,7 @@ describeLive('Layer B — public share engine sync', (getEnv) => {
       device.vault.seedLocal('fresh.md', `fresh ${form}\n`);
       await device.sync();
 
-      const spy = jest.spyOn(device.client, 'downloadFile');
+      const spy = doubles.spyOn(device.client, 'downloadFile');
       await device.sync();
       expect(spy).not.toHaveBeenCalled();
     }, 120_000);

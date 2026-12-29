@@ -1,10 +1,11 @@
+import { describe, it, expect, doubles, type Mock } from '../../testkit';
 import { applyPluginSelection } from '../../../src/ui/pluginSelection';
 import type { PluginSelectionConfirmStep } from '../../../src/ui/pluginSelection';
 
 describe('[SPEC:CPS-10] applyPluginSelection', () => {
   const ownId = 'own';
-  const confirmWith = (...answers: boolean[]): jest.Mock<Promise<boolean>, [PluginSelectionConfirmStep]> => {
-    const fn = jest.fn<Promise<boolean>, [PluginSelectionConfirmStep]>();
+  const confirmWith = (...answers: boolean[]): Mock<Promise<boolean>, [PluginSelectionConfirmStep]> => {
+    const fn = doubles.fn<Promise<boolean>, [PluginSelectionConfirmStep]>();
     for (const answer of answers) fn.mockResolvedValueOnce(answer);
     return fn;
   };

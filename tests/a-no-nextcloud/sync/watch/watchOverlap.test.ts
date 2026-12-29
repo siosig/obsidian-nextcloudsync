@@ -6,6 +6,7 @@
 // record base, so a second call for the same path can start between the first's upload and its base record.
 // These tests drive that interleaving deliberately; each asserts the wanted behaviour, so a green run means
 // the race is closed.
+import { describe, it, expect } from '../../../testkit';
 import { WatchOperations, WatchDeps } from '../../../../src/sync/watch/WatchOperations';
 import { SyncJournal } from '../../../../src/sync/session/SyncJournal';
 import { MergeBaseRecorder } from '../../../../src/sync/session/MergeBaseRecorder';

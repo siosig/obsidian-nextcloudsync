@@ -1,3 +1,4 @@
+import { describe, it, expect, doubles } from '../../testkit';
 import { ensureParentFolder } from '../../../src/util/ensureParentFolder';
 
 // Models Obsidian's constraint: write into a missing folder throws (ENOENT); folders only come from mkdir.
@@ -5,8 +6,8 @@ function realisticAdapter() {
   const folders = new Set<string>(['']); // vault root always exists
   return {
     folders,
-    exists: jest.fn(async (p: string) => folders.has(p)),
-    mkdir: jest.fn(async (p: string) => { folders.add(p); }),
+    exists: doubles.fn(async (p: string) => folders.has(p)),
+    mkdir: doubles.fn(async (p: string) => { folders.add(p); }),
   };
 }
 

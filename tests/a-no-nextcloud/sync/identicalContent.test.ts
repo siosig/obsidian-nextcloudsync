@@ -2,6 +2,7 @@
 // (none, stale on both sides, stale on one side), when the server checksum or the fetched body proves that the
 // local and remote bodies are equal, the engine records a converged state and neither uploads, downloads
 // into the vault, nor writes locally. These tests drive the REAL SyncEngine.processRemoteFile.
+import { describe, it, expect, doubles, type Mock } from '../../testkit';
 import { FileState, RemoteFileInfo } from '../../../src/types';
 import { sha256 } from '../../../src/util/hash';
 import {
@@ -23,7 +24,7 @@ type Local = ReturnType<typeof makeLocalAdapter>;
 const writeCalls = (l: Local): number =>
   l.atomicWrite.mock.calls.length + l.atomicWriteBinary.mock.calls.length + l.writeBinary.mock.calls.length;
 
-const callCounts = (l: Local, download: jest.Mock, upload: jest.Mock): number[] => [
+const callCounts = (l: Local, download: Mock, upload: Mock): number[] => [
   download.mock.calls.length, upload.mock.calls.length, l.atomicWrite.mock.calls.length,
   l.atomicWriteBinary.mock.calls.length, l.writeBinary.mock.calls.length,
   l.readBinary.mock.calls.length,
@@ -31,8 +32,8 @@ const callCounts = (l: Local, download: jest.Mock, upload: jest.Mock): number[] 
 
 async function setup(files: Record<string, string>, remoteBody: string = BODY) {
   const local = makeLocalAdapter(files);
-  const download = jest.fn(async (_p: string) => toBuf(remoteBody));
-  const upload = jest.fn(async (..._a: unknown[]) => 'uploaded' as const);
+  const download = doubles.fn(async (_p: string) => toBuf(remoteBody));
+  const upload = doubles.fn(async (..._a: unknown[]) => 'uploaded' as const);
   const { engine, stateDB } = await buildEngine(local, { downloadFile: download }, {}, { upload });
   seedUnrelated(stateDB);
   return { local, download, upload, engine, stateDB };
@@ -206,7 +207,7 @@ describe('[SPEC:ICN-6] a converged pair is not counted as a conflict, a transfer
     const H = await sha256(toBuf(BODY));
     const { engine, stateDB } = await setup({ [PATH]: BODY });
     stateDB.setFile(staleBase(PATH));
-    const recordHistory = jest.spyOn(
+    const recordHistory = doubles.spyOn(
       (engine as unknown as { journal: { recordHistory: (...a: unknown[]) => unknown } }).journal,
       'recordHistory',
     );

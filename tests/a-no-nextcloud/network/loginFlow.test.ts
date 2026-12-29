@@ -1,8 +1,9 @@
 import { requestUrl } from 'obsidian';
+import { describe, it, expect, beforeEach, doubles, type Mock } from '../../testkit';
 import { LoginFlowV2 } from '../../../src/auth/LoginFlowV2';
 import { LoginFlowError } from '../../../src/types';
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 function res(status: number, json: unknown = {}) {
   return Promise.resolve({ status, text: '', json, arrayBuffer: new ArrayBuffer(0), headers: {} });
@@ -97,7 +98,7 @@ describe('LoginFlowV2', () => {
     });
 
     it('unsubscribes from the resume signal once the flow finishes', async () => {
-      const unsubscribe = jest.fn();
+      const unsubscribe = doubles.fn();
       mockRequestUrl.mockReturnValueOnce(res(200, { server: 'https://nc', loginName: 'd', appPassword: 'p' }));
       await LoginFlowV2.poll({ pollToken: 't', pollEndpoint: 'e', loginUrl: 'l' }, noSleep, {
         now: fakeClock(1000), onResume: () => unsubscribe,

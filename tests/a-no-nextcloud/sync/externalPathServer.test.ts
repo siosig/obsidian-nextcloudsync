@@ -3,7 +3,8 @@
 // for it as well, and every test asserts that no disk or server call is ever made with it. The first half drives the
 // real engine; the second half feeds multistatus bodies to both real clients.
 import { DataAdapter, requestUrl } from 'obsidian';
-// The mock classes take a path argument, which the real typings do not; jest maps 'obsidian' to the same module.
+// The mock classes take a path argument, which the real typings do not; the test setup maps 'obsidian' to the same module.
+import { describe, it, expect, beforeEach, afterAll, doubles, type Mock } from '../../testkit';
 import { Notice, TFile, TFolder } from '../support/obsidian';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { StateDB } from '../../../src/data/StateDB';
@@ -45,13 +46,13 @@ function withAncestors(path: string): string[] {
 function makeStateAdapter(): DataAdapter {
   const store: Record<string, string> = {};
   return {
-    read: jest.fn(async (p: string) => store[p] ?? ''),
-    write: jest.fn(async (p: string, d: string) => { store[p] = d; }),
-    readBinary: jest.fn(), writeBinary: jest.fn(),
-    exists: jest.fn(async (p: string) => p in store),
-    remove: jest.fn(async (p: string) => { delete store[p]; }),
-    rename: jest.fn(async (from: string, to: string) => { store[to] = store[from]; delete store[from]; }),
-    stat: jest.fn(), list: jest.fn(),
+    read: doubles.fn(async (p: string) => store[p] ?? ''),
+    write: doubles.fn(async (p: string, d: string) => { store[p] = d; }),
+    readBinary: doubles.fn(), writeBinary: doubles.fn(),
+    exists: doubles.fn(async (p: string) => p in store),
+    remove: doubles.fn(async (p: string) => { delete store[p]; }),
+    rename: doubles.fn(async (from: string, to: string) => { store[to] = store[from]; delete store[from]; }),
+    stat: doubles.fn(), list: doubles.fn(),
   } as unknown as DataAdapter;
 }
 
@@ -168,36 +169,36 @@ async function build(init: Setup = {}) {
   }
 
   const adapter = {
-    stat: jest.fn(async (p: string) => {
+    stat: doubles.fn(async (p: string) => {
       const kind = disk.kindOf(p);
       return kind ? { type: kind, ctime: MTIME, mtime: MTIME, size: kind === 'file' ? disk.sizeOf(p) : 0 } : null;
     }),
-    list: jest.fn(async (p: string) => disk.list(p)),
-    exists: jest.fn(async (p: string) => disk.kindOf(p) !== undefined),
-    mkdir: jest.fn(async (p: string) => { disk.addFolder(p); }),
-    read: jest.fn(async (p: string) => disk.textOf(p)),
-    readBinary: jest.fn(async (p: string) => toBuf(disk.textOf(p))),
-    write: jest.fn(async (p: string, data: string) => { disk.addFile(p, data); }),
-    writeBinary: jest.fn(async (p: string, data: ArrayBuffer) => { disk.addFile(p, dec.decode(data)); }),
-    remove: jest.fn(async (p: string) => { disk.removeNode(p); }),
-    rmdir: jest.fn(async (p: string) => { disk.removeNode(p); }),
-    trashSystem: jest.fn(async (p: string) => { disk.removeNode(p); return true; }),
-    trashLocal: jest.fn(async (p: string) => { disk.removeNode(p); }),
+    list: doubles.fn(async (p: string) => disk.list(p)),
+    exists: doubles.fn(async (p: string) => disk.kindOf(p) !== undefined),
+    mkdir: doubles.fn(async (p: string) => { disk.addFolder(p); }),
+    read: doubles.fn(async (p: string) => disk.textOf(p)),
+    readBinary: doubles.fn(async (p: string) => toBuf(disk.textOf(p))),
+    write: doubles.fn(async (p: string, data: string) => { disk.addFile(p, data); }),
+    writeBinary: doubles.fn(async (p: string, data: ArrayBuffer) => { disk.addFile(p, dec.decode(data)); }),
+    remove: doubles.fn(async (p: string) => { disk.removeNode(p); }),
+    rmdir: doubles.fn(async (p: string) => { disk.removeNode(p); }),
+    trashSystem: doubles.fn(async (p: string) => { disk.removeNode(p); return true; }),
+    trashLocal: doubles.fn(async (p: string) => { disk.removeNode(p); }),
   };
   const localAdapter = {
-    listVaultFiles: jest.fn(() => [...disk.nodes]
+    listVaultFiles: doubles.fn(() => [...disk.nodes]
       .filter(([, kind]) => kind === 'file')
       .map(([p]) => ({ path: p, size: disk.sizeOf(p), mtime: MTIME }))),
-    list: jest.fn(async (p: string) => disk.list(p)),
-    stat: jest.fn(async (p: string) => (disk.kindOf(p) ? { size: disk.sizeOf(p), mtime: MTIME } : null)),
-    exists: jest.fn(async (p: string) => disk.kindOf(p) !== undefined),
-    read: jest.fn(async (p: string) => disk.textOf(p)),
-    readBinary: jest.fn(async (p: string) => toBuf(disk.textOf(p))),
-    atomicWrite: jest.fn(async (p: string, content: string) => { disk.addFile(p, content); }),
-    atomicWriteBinary: jest.fn(async (p: string, data: ArrayBuffer) => { disk.addFile(p, dec.decode(data)); }),
-    writeBinary: jest.fn(async (p: string, data: ArrayBuffer) => { disk.addFile(p, dec.decode(data)); }),
-    remove: jest.fn(async (p: string) => { disk.removeNode(p); }),
-    ignore: jest.fn(),
+    list: doubles.fn(async (p: string) => disk.list(p)),
+    stat: doubles.fn(async (p: string) => (disk.kindOf(p) ? { size: disk.sizeOf(p), mtime: MTIME } : null)),
+    exists: doubles.fn(async (p: string) => disk.kindOf(p) !== undefined),
+    read: doubles.fn(async (p: string) => disk.textOf(p)),
+    readBinary: doubles.fn(async (p: string) => toBuf(disk.textOf(p))),
+    atomicWrite: doubles.fn(async (p: string, content: string) => { disk.addFile(p, content); }),
+    atomicWriteBinary: doubles.fn(async (p: string, data: ArrayBuffer) => { disk.addFile(p, dec.decode(data)); }),
+    writeBinary: doubles.fn(async (p: string, data: ArrayBuffer) => { disk.addFile(p, dec.decode(data)); }),
+    remove: doubles.fn(async (p: string) => { disk.removeNode(p); }),
+    ignore: doubles.fn(),
   };
 
   const remoteInfo = async (path: string, content: string): Promise<RemoteFileInfo> => ({
@@ -205,32 +206,32 @@ async function build(init: Setup = {}) {
     size: enc.encode(content).length, lastModified: MTIME,
   });
   const client = {
-    getRootEtag: jest.fn(async () => ROOT),
-    getFiles: jest.fn(async (_path?: string): Promise<RemoteFileInfo[]> =>
+    getRootEtag: doubles.fn(async () => ROOT),
+    getFiles: doubles.fn(async (_path?: string): Promise<RemoteFileInfo[]> =>
       Promise.all([...remote.files].map(([path, content]) => remoteInfo(path, content)))),
-    getSyncToken: jest.fn(async (): Promise<string | null> => null),
-    getChanges: jest.fn(async (_token?: string): Promise<SyncChanges> =>
+    getSyncToken: doubles.fn(async (): Promise<string | null> => null),
+    getChanges: doubles.fn(async (_token?: string): Promise<SyncChanges> =>
       ({ modified: [], deleted: [], newSyncToken: 'tok-next' })),
-    getDirectories: jest.fn(async (_path?: string): Promise<RemoteDirInfo[]> => [...remote.folders].map((path) => ({
+    getDirectories: doubles.fn(async (_path?: string): Promise<RemoteDirInfo[]> => [...remote.folders].map((path) => ({
       path, fileId: `did-${path}`, etag: null, lastModified: MTIME,
     }))),
-    remoteExists: jest.fn(async (p: string) => remote.folders.has(p) || remote.files.has(p)),
-    statFile: jest.fn(async (p: string): Promise<RemoteFileInfo | null> => {
+    remoteExists: doubles.fn(async (p: string) => remote.folders.has(p) || remote.files.has(p)),
+    statFile: doubles.fn(async (p: string): Promise<RemoteFileInfo | null> => {
       const content = remote.files.get(p);
       return content === undefined ? null : remoteInfo(p, content);
     }),
-    downloadFile: jest.fn(async (p: string) => toBuf(remote.files.get(p) ?? '')),
-    uploadFile: jest.fn(async (_p?: string) => undefined),
-    deleteFile: jest.fn(async (p: string): Promise<void> => { remote.files.delete(p); }),
-    moveFile: jest.fn(async (_from?: string, _to?: string) => undefined),
-    createDirectory: jest.fn(async (p: string): Promise<void> => { remote.addFolder(p); }),
-    deleteCollection: jest.fn(async (p: string): Promise<void> => { remote.removeCollection(p); }),
-    isRemoteDirEmpty: jest.fn(async (p: string) => remote.isEmpty(p)),
-    recalcChecksum: jest.fn(async (_p?: string): Promise<string | null> => null),
+    downloadFile: doubles.fn(async (p: string) => toBuf(remote.files.get(p) ?? '')),
+    uploadFile: doubles.fn(async (_p?: string) => undefined),
+    deleteFile: doubles.fn(async (p: string): Promise<void> => { remote.files.delete(p); }),
+    moveFile: doubles.fn(async (_from?: string, _to?: string) => undefined),
+    createDirectory: doubles.fn(async (p: string): Promise<void> => { remote.addFolder(p); }),
+    deleteCollection: doubles.fn(async (p: string): Promise<void> => { remote.removeCollection(p); }),
+    isRemoteDirEmpty: doubles.fn(async (p: string) => remote.isEmpty(p)),
+    recalcChecksum: doubles.fn(async (_p?: string): Promise<string | null> => null),
   };
 
   const settings: DavSyncSettings = { ...DEFAULT_SETTINGS, syncOnWifiOnly: false };
-  const trashFile = jest.fn(async (entry: { path: string }) => { disk.removeNode(entry.path); });
+  const trashFile = doubles.fn(async (entry: { path: string }) => { disk.removeNode(entry.path); });
   const app = {
     vault: {
       adapter,
@@ -250,11 +251,11 @@ async function build(init: Setup = {}) {
     },
     fileManager: { trashFile },
   };
-  const statusBar = { setStatus: jest.fn(), setSyncComplete: jest.fn(), setProgress: jest.fn() };
-  const historyStore = { record: jest.fn(), save: jest.fn(async () => undefined), recent: jest.fn(() => []) };
+  const statusBar = { setStatus: doubles.fn(), setSyncComplete: doubles.fn(), setProgress: doubles.fn() };
+  const historyStore = { record: doubles.fn(), save: doubles.fn(async () => undefined), recent: doubles.fn(() => []) };
   const engine = new SyncEngine({
     app, settings, localAdapter, stateDB: db, statusBar, historyStore,
-    webdavFactory: { createClient: jest.fn(async () => ({ client, features: { isNextcloud: true } })) },
+    webdavFactory: { createClient: doubles.fn(async () => ({ client, features: { isNextcloud: true } })) },
     pluginDir: PLUGIN_DIR, configDir: '.obsidian', pluginsAwaitingRestart: new Set<string>(),
   } as never);
 
@@ -479,7 +480,7 @@ describe('[SPEC:EXT-5] server entries outside the vault through the whole engine
 // ---------------------------------------------------------------------------------------------------------------
 // The two clients: PROPFIND and REPORT bodies that name entries outside the vault.
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 const clientSettings: DavSyncSettings = {
   ...DEFAULT_SETTINGS,

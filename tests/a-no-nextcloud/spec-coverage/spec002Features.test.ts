@@ -2,6 +2,7 @@
 // behavior are covered elsewhere (LoginFlowV2.test, NextcloudClient.*.test, e2e). Chunked upload / file
 // locking / chunk threshold are fixed values in src/util/fixedSyncConfig.ts, not user-editable settings;
 // their defaults are asserted here.
+import { describe, it, expect } from '../../testkit';
 import { DEFAULT_SETTINGS } from '../../../src/types';
 import { FIXED, chunkThresholdMB } from '../../../src/util/fixedSyncConfig';
 

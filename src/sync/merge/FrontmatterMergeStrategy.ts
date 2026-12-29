@@ -2,7 +2,7 @@ import { parseYaml, stringifyYaml, parseFrontMatterStringArray } from 'obsidian'
 import { MergeContext } from '../../types';
 import { readFrontMatterInfo } from '../../util/frontMatterInfo';
 
-export interface FrontmatterMergeResult {
+interface FrontmatterMergeResult {
   // false = no structural merge (a side is unparseable, or neither has frontmatter). The caller then
   // picks one whole side; the frontmatter is never text-diffed.
   success: boolean;

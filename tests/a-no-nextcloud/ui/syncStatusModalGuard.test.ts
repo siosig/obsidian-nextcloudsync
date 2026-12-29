@@ -1,7 +1,8 @@
 // The force-resolve "Apply" (per-file) and "Apply to all" (bulk) buttons must be guarded against
 // double-execution by an INSTANCE FIELD that survives `render()`, not by the transient DOM `disabled`
-// attribute of a button re-created every render. jest runs under `node` (no `document`), so the extracted
+// attribute of a button re-created every render. The tests run under Node (no `document`), so the extracted
 // `KeyedBusyGate` is exercised directly, wired the way SyncStatusModal's click handlers use it.
+import { describe, test, expect } from '../../testkit';
 import { KeyedBusyGate } from '../../../src/ui/SyncStatusModal';
 
 describe('SyncStatusModal force-resolve guard ([SPEC:G6-1])', () => {

@@ -3,10 +3,11 @@
 // NetworkError. Any failure of that lookup (non-207, owner unreadable) MUST fall back to exactly the original
 // NetworkError('HTTP 423 (<method>)'): the lookup must never replace or hide the 423 (docs/spec.md §6.5a).
 import { requestUrl } from 'obsidian';
+import { describe, it, expect, beforeEach, beforeAll, afterAll, type Mock } from '../../testkit';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { DEFAULT_SETTINGS, DavSyncSettings, NetworkError, ServerLockedError } from '../../../src/types';
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 function res(status: number, over: Partial<{ text: string; json: unknown; arrayBuffer: ArrayBuffer; headers: Record<string, string> }> = {}) {
   return Promise.resolve({ status, text: '', json: {}, arrayBuffer: new ArrayBuffer(0), headers: {}, ...over });

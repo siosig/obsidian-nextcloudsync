@@ -18,7 +18,7 @@ export interface CreationTimePort {
   align(client: IWebDAVClient, remote: RemoteFileInfo, localStat?: LocalStat | null): Promise<void>;
 }
 
-export interface CreationTimeAlignerDeps {
+interface CreationTimeAlignerDeps {
   localAdapter: Pick<LocalAdapter, 'stat' | 'setCreationTime' | 'creationTimeSupport'>;
   stateDB: Pick<StateDB, 'getFile' | 'setFile' | 'setRemoteRootEtag'>;
   isBeingEdited(path: string): boolean;

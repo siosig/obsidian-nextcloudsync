@@ -12,7 +12,8 @@ updated (waiver) if the implementation is intentionally the canonical one.
 | `b2-nextcloud-ui/` | b-2 | ✓ | ✓ (wdio, desktop Electron) | `bash tests/docker/run.sh b2` | ✗ |
 | `b3-android-ui/` | b-3 | ✓ | ✓ (wdio + Appium, Android) | `bash tests/docker/run.sh b3` | ✗ |
 | `b4-plain-webdav/` | b-4 | **✗ (deliberately NOT Nextcloud)** | ✗ | `bash tests/docker/run.sh b4` | ✗ |
-| `fixtures/` | shared | — | — | — | — |
+| `fixtures/` | shared data and the `obsidian` stand-in of b-1 / b-4 | — | — | — | — |
+| `testkit/` | test API and runner (on `node:test`) | — | — | — | — |
 
 ## Running the suite (Docker only)
 
@@ -117,19 +118,13 @@ Layers:
   and a per-run CA can no longer be placed in it by a file mount. Not parallelisable.
 - **b-4** — a live **plain WebDAV** server (Apache httpd + `mod_dav` in a container). This is the
   one layer that is deliberately *not* Nextcloud, and that is its entire reason to exist: b-1/b-2/b-3
-  all point at Nextcloud, so the plugin's documented degradation for non-Nextcloud servers was never
-  exercised by anything but mocks — which is how a dispatch bug survived long enough for a user to
-  report it (feature 073). Apache refuses `PROPFIND Depth: infinity` by default, so it also exercises
+  all point at Nextcloud, so only this layer exercises the plugin's documented degradation for
+  non-Nextcloud servers against a real server. Apache refuses `PROPFIND Depth: infinity` by default, so it also exercises
   the `Depth: 1` recursion that `StandardWebDAVClient` was written for. It never reads `NEXTCLOUD_*` —
   letting those leak in would quietly turn this back into another Nextcloud test.
 
-The b-1 worker count is fixed at 8 in `tests/docker/runner/bin/suite-entry.sh`, chosen from 4, 8 and 12
-workers (three runs each); 8 is within 10% of the fastest. The only failures in those runs were MD-3
-(a stale `If-Match` validator must be refused with 412), which turned out to be unrelated to the
-worker count: Nextcloud's local storage keeps a file's cached etag when an overwrite lands in the
-same `storage_mtime` second, and the test uploaded without an mtime, so about one run in four the
-"stale" etag was still current. MD-3 now sends distinct mtimes, as the sync engine always does, and
-asserts that the etag really changed before the conditional upload.
+The b-1 files run in 8 worker processes, then the files under `b1-nextcloud-headless/perf/` run one at a
+time (`tests/docker/runner/bin/suite-entry.sh`).
 
 **Reusing a recorded pass**: the identity of the working tree is a hash over every tracked or
 untracked-but-not-ignored file, by path and content. Committing or merging the same files does not change it;
@@ -149,18 +144,93 @@ another run holds the lock) the hook falls back to `pnpm test`, which records no
 `bash tests/docker/run.sh --changed all` must exit 0 (exit 3 aborts it too);
 a stable release runs no tests, because it promotes code whose every layer already passed at the beta.
 
-**Measured cycle times** (this suite's own host, 16 vCPU, warm caches unless noted):
+**Measured cycle times** (16 vCPU host unless noted, warm caches unless noted):
 
 | Layer | Wall time |
 |---|---|
-| a | about 23 s |
-| b-4 | about 8 s |
-| b-1 | about 8 min (8 jest workers; measured 4 / 8 / 12 workers: about 9.5 / 8 / 7.3 min) |
+| a | about 48 s (8 vCPU host) |
+| b-4 | about 9 s (8 vCPU host) |
+| b-1 | about 21 min (1,276 s on an 8 vCPU host; 8 workers, then `perf/` one at a time) |
 | b-2 | about 1 min 20 s |
 | b-3 | about 3 min 20 s |
 | first-ever image build (no cache) | runner about 78 s, Nextcloud about 13 s |
 
 File naming: `*.test.ts` (a), `*.b1.test.ts` (b-1), `*.b2.test.ts` (b-2), `*.b3.test.ts` (b-3), `*.b4.test.ts` (b-4).
+
+## Writing tests (a, b-1, b-4)
+
+These three layers run on `tests/testkit/`, a small test API and runner on top of `node:test`. b-2 and b-3 run
+under WebdriverIO with Mocha and do not use it.
+
+```ts
+import { describe, it, expect, doubles, beforeEach, afterEach, type Mock } from '../../testkit';
+```
+
+The import path depends on the depth of the test file. `testkit/index.ts` also exports `test` (same as `it`),
+`beforeAll` and `afterAll`. Both `describe` and `it` have `.each`. The available matchers are the ones declared in
+`testkit/expect.ts`; an undeclared one is a type error.
+
+- **Doubles**: `doubles.fn()`, `doubles.spyOn()`. They are not cleared between tests; call
+  `doubles.clearAllMocks()` / `doubles.restoreAllMocks()` in a hook when a test depends on that.
+- **Replacing a module**: call `doubles.module(require, '<id>', exports)` first, then load the module under test
+  with `require` (not `import`, which would load before the replacement). Each test file runs in its own process,
+  so a replacement does not leak into other files.
+
+  ```ts
+  doubles.module(require, 'reconcile-text', { reconcile: () => ({ text: 'x' }) });
+  const { MergeEngine } = require('../../../src/sync/merge/MergeEngine') as typeof import('../../../src/sync/merge/MergeEngine');
+  ```
+
+- **`obsidian`**: the setup file of the layer resolves it to a stand-in (`a-no-nextcloud/support/obsidian.ts`;
+  `fixtures/liveObsidian.ts` for b-1 and b-4) with `doubles.alias`.
+- **Fake time**: `doubles.useFakeTimers()` fakes `setTimeout`, `setInterval`, `setImmediate` and `Date`;
+  `advanceTimersByTime(ms)` or `await advanceTimersByTimeAsync(ms)` moves the clock. Restore it with
+  `doubles.useRealTimers()`.
+- **Setup files**: global preparation that every file of a layer needs goes in the layer's setup file
+  (`a-no-nextcloud/support/setup.ts`, `b1-nextcloud-headless/setup.ts`, `b4-plain-webdav/setup.ts`), as named in
+  `testkit/layers.mts`.
+- **Timeouts**: 5 s per test and hook in layer a, 60 s in b-1 and b-4. A longer one is the last argument of `it`
+  or of the hook.
+- **Skipping**: `it.skip(name)` registers a test that never runs; write the reason next to it. `describe.skip`
+  reports every test inside as skipped and runs none of its hooks. There is no `.only`; use `--only` (below).
+  In b-1, wrap a suite in `describeLive` or `describeCluster` (`b1-nextcloud-headless/support/env.ts`).
+- **What fails a run** besides a failed assertion: a test file without any test, an empty table given to `.each`,
+  `process.exit` in a test, a test process still alive 30 s after its tests ended (an open interval or socket), and
+  a path filter that matches no file.
+- **Conditional uploads in b-1**: send a distinct mtime with each upload. Nextcloud keeps a file's cached etag
+  when an overwrite lands in the same `storage_mtime` second, so a "stale" etag can still be current.
+
+Shared helpers to reuse before writing a new one:
+
+| File | Provides |
+|---|---|
+| `fixtures/index.ts` | sample file contents (markdown and large files) |
+| `fixtures/frontMatterInfo.ts` | front matter corpus shared by layer a and b-2 |
+| `a-no-nextcloud/support/worldShared.ts` | text codecs, a `StateDB` adapter fake, a Map-backed local adapter and `app` |
+| `b1-nextcloud-headless/support/conflictShared.ts` | `useSuiteWorkspace`: creates and removes an isolated server workspace for a suite |
+
+`pnpm typecheck` checks `src/` and then, with `tsconfig.test.json`, `src/` together with `testkit/`, `fixtures/`
+and the tests of a, b-1 and b-4.
+
+### Running a layer or a single file
+
+With Node 26 (the version of the runner image) and `pnpm install` done, layer a runs without Docker:
+
+```
+pnpm test                                    # = node tests/testkit/run.mts a
+node tests/testkit/run.mts a --only sync/    # files whose path contains the substring
+```
+
+`run.mts` takes one layer (`a`, `b1` or `b4`) and these options. b-1 and b-4 need their servers, so run them
+through `run.sh`.
+
+| Option | Effect |
+|---|---|
+| `--only <substring>` | run only the files whose path contains it |
+| `--skip <substring>` | leave out the files whose path contains it |
+| `--concurrency <n>` | number of test processes (default: the value in `testkit/layers.mts`) |
+| `--list <file>` | write the names of the tests, and whether each was skipped, as JSON |
+| `--glob <pattern>` | run these files instead of the layer's glob |
 
 ## Dedup rule (one behaviour, one class)
 
@@ -211,16 +281,12 @@ known spec-vs-implementation deviations visible:
 - **F1** server returns 415 for sync-collection → incremental sync unusable (TK-*)
 - **F3** missing-file LOCK behaviour is server-specific, so LK-5 cannot be asserted reliably
 
-(F4 — Diff3Strategy misreading node-diff3 → frontmatter conflict strategy inert — was
-fixed in 0.7.1 (993de3c) and is no longer a waiver; CF-12 is now verified at layer a.)
-
 ## Adjudicating a failure
 
 1. Find the clause id in the failing test name.
 2. If the code violates the clause → fix the code (spec wins).
 3. If the clause is permanently out of step with intended behaviour → add a
    `waiver` in `clauses.ts` and open a follow-up to update the spec / fix `src`.
-   (`src/` is not changed by the test-reorg work itself.)
 
 ## Reading a b-3 run where session creation fails for every test
 

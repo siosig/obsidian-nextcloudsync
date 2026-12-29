@@ -1,10 +1,12 @@
-import { ReconcileTextStrategy } from '../../../src/sync/merge/ReconcileTextStrategy';
+import { describe, it, expect, doubles } from '../../testkit';
 
 // reconcile-text's reconcile() returns a TextWithCursors object ({ text, cursors }); the strategy must use `.text`,
 // not stringify the object ("[object Object]").
-jest.mock('reconcile-text', () => ({
+doubles.module(require, 'reconcile-text', {
   reconcile: (_b: string, local: string, _r: string) => ({ text: `MERGED:${local}`, cursors: [] }),
-}));
+});
+const { ReconcileTextStrategy } =
+  require('../../../src/sync/merge/ReconcileTextStrategy') as typeof import('../../../src/sync/merge/ReconcileTextStrategy');
 
 describe('ReconcileTextStrategy', () => {
   it('extracts the merged string from the reconcile() result object (.text)', () => {

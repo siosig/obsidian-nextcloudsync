@@ -34,7 +34,7 @@ export function deserializeFilter(saved: unknown): StatusFilterState {
   return { checked: new Set<SyncFileOp>(saved.filter((s): s is SyncFileOp => valid.has(s as SyncFileOp))) };
 }
 
-export interface SyncRunGroup {
+interface SyncRunGroup {
   runStartedAt: number;
   entries: SyncHistoryEntry[];
 }

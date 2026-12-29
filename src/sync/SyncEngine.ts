@@ -27,7 +27,6 @@ import type { CleanSideStore } from '../data/CleanSideStore';
 import type { CleanSideMetrics } from '../ui/compareResolution';
 import {
   parentDir as parentDirOf,
-  isTextEligible,
   isLocallyUnchanged as isLocallyUnchangedPure,
   isSystemExcluded as isSystemExcludedPure,
   isNestedDotPath,
@@ -120,6 +119,11 @@ interface SyncEngineOptions {
   // without it the engine keeps an in-memory guard that starts empty.
   crashGuard?: CrashGuard;
 }
+
+type LocalStats = Map<string, { size: number; mtime: number }>;
+// cachedDirs is non-null when the root-ETag short-circuit rebuilt the directory list from State; directory
+// reconciliation reuses it to skip getDirectories('') (docs/spec.md §8a.5).
+type RemoteChanges = { remoteFiles: RemoteFileInfo[]; isFullScan: boolean; cachedDirs: RemoteDirInfo[] | null };
 
 export class SyncEngine {
   private autoSyncHandle: number | null = null;
@@ -683,21 +687,6 @@ export class SyncEngine {
     this.mergeBase.recordBytes(path, body);
   }
 
-  private dropMergeBase(path: string): void {
-    this.mergeBase.drop(path);
-  }
-
-  private captureCleanSides(
-    path: string, local: string, remote: string,
-    localMtime: number, localSize: number, remoteInfo: RemoteFileInfo,
-  ): void {
-    this.resolution.captureCleanSides(path, local, remote, localMtime, localSize, remoteInfo);
-  }
-
-  private dropCleanSnapshot(path: string): void {
-    this.resolution.dropCleanSnapshot(path);
-  }
-
   private sweepResolvedSnapshots(): void {
     this.resolution.sweepResolvedSnapshots();
   }
@@ -824,14 +813,6 @@ export class SyncEngine {
     return this.resolution.pullRemoteToLocal(client, path);
   }
 
-  private textEligible(path: string): boolean {
-    return isTextEligible(path, this.opts.settings.autoMergeFileTypes);
-  }
-
-  private fetchRemoteInfo(path: string): Promise<RemoteFileInfo | null> {
-    return this.resolution.fetchRemoteInfo(this.client!, path);
-  }
-
   // Deliberately does not connect: the conflict paths run inside an already-connected sync.
   private currentConnection(): { client: IWebDAVClient; uploadStrategy: IUploadStrategy } {
     return { client: this.client!, uploadStrategy: this.uploadStrategy! };
@@ -922,62 +903,18 @@ export class SyncEngine {
 
   private async incrementalSync(summary: SyncSessionSummary): Promise<void> {
     const client = this.client!;
-    let remoteFiles: RemoteFileInfo[];
-    // True when remoteFiles is the COMPLETE listing (absence implies remote deletion); false on the token path's partial diff.
-    let isFullScan = false;
-    // Non-null when the root-ETag short-circuit rebuilt the directory list from State; reuse it to skip getDirectories('') (docs/spec.md §8a.5).
-    let fullScanCachedDirs: RemoteDirInfo[] | null = null;
+    let changes: RemoteChanges;
 
-    const existingToken = this.opts.stateDB.getSyncToken();
     // A missing vault folder can surface from any listing call below, including the token-expired fallback, hence one guard
     // around both. Nextcloud answers the token REPORT with 415 (docs/spec.md §18), so that branch is unreachable there.
     try {
-      if (existingToken) {
-        try {
-          const changes = await client.getChanges(existingToken);
-          this.opts.stateDB.setSyncToken(changes.newSyncToken);
-          remoteFiles = changes.modified;
-          void this.opts.logger?.log(`sync: incremental via token (modified=${changes.modified.length}, remote-deleted=${changes.deleted.length})`);
-
-          // Apply remote renames (fileId-based) before deletions so a rename is not seen as delete + new upload.
-          const rt = this.getOrCreateRenameTracker();
-          const remoteRenames = rt.detectRemoteRenames(remoteFiles);
-          for (const [oldPath, newPath] of remoteRenames) {
-            await rt.applyRemoteRename(oldPath, newPath);
-          }
-
-          for (const deletedPath of changes.deleted) {
-            await this.processRemoteDeletion(deletedPath, summary);
-          }
-        } catch (err) {
-          if (err instanceof SyncTokenExpiredError) {
-            // Fall back to a full scan (the root-ETag short-circuit may rebuild the listing from State).
-            const listing = await this.obtainFullScanListing(client);
-            remoteFiles = listing.remoteFiles;
-            fullScanCachedDirs = listing.cachedDirs;
-            isFullScan = true;
-            const token = await client.getSyncToken();
-            this.opts.stateDB.setSyncToken(token);
-            void this.opts.logger?.log(`sync: sync-token expired → FULL SCAN (remote=${remoteFiles.length}, shortCircuit=${listing.cachedDirs != null}, nextToken=${token ? 'obtained' : 'NULL'}). Remote deletions detected by absence (full-scan reconciliation)`);
-          } else {
-            throw err;
-          }
-        }
-      } else {
-        // No prior token (the common Nextcloud case: sync-collection REPORT is unsupported, docs/spec.md §18), so every sync lands here.
-        const listing = await this.obtainFullScanListing(client);
-        remoteFiles = listing.remoteFiles;
-        fullScanCachedDirs = listing.cachedDirs;
-        isFullScan = true;
-        const token = await client.getSyncToken();
-        this.opts.stateDB.setSyncToken(token);
-        void this.opts.logger?.log(`sync: FULL SCAN, no prior token (remote=${remoteFiles.length}, shortCircuit=${listing.cachedDirs != null}, nextToken=${token ? 'obtained' : 'NULL'}). Remote deletions detected by absence (full-scan reconciliation)`);
-      }
+      changes = await this.fetchRemoteChanges(client, summary);
     } catch (err) {
       if (!(err instanceof RemoteRootMissingError)) throw err;
       await this.reseedFromLocal(summary);
       return;
     }
+    const { remoteFiles, isFullScan, cachedDirs } = changes;
 
     summary.retriedFiles = this.retryQueue.splice(0);
 
@@ -1002,7 +939,7 @@ export class SyncEngine {
     await this.processLocalModifications(remoteFiles, summary, isFullScan, unindexedLocalDirs);
 
     // Only a COMPLETE listing can show directory absence; the token path's partial diff cannot.
-    if (isFullScan) await this.reconcileDirectories(summary, unindexedLocalDirs, fullScanCachedDirs ?? undefined);
+    if (isFullScan) await this.reconcileDirectories(summary, unindexedLocalDirs, cachedDirs ?? undefined);
 
     // Drop captured clean sides for paths that converged, keeping snapshots bounded to currently-conflicted files.
     this.sweepResolvedSnapshots();
@@ -1012,13 +949,56 @@ export class SyncEngine {
     // Invalidating the ETag forces a real full scan next time; convergence re-arms it (docs/spec.md §8a.5).
     // A file skipped over the size limit, over the request ceiling, or left out by the crash guard (docs/spec.md §9.4a, §9.4b, §9.4c)
     // counts as unresolved too: State lacks it or is stale for it, and the remote is unchanged.
-    if (
+    if (this.hasUnresolved(summary)) {
+      this.opts.stateDB.setRemoteRootEtag(null);
+    }
+  }
+
+  private async fetchRemoteChanges(client: IWebDAVClient, summary: SyncSessionSummary): Promise<RemoteChanges> {
+    const existingToken = this.opts.stateDB.getSyncToken();
+    // No prior token (the common Nextcloud case: sync-collection REPORT is unsupported, docs/spec.md §18), so every sync lands here.
+    if (!existingToken) return this.runFullScan(client, 'sync: FULL SCAN, no prior token');
+
+    try {
+      const changes = await client.getChanges(existingToken);
+      this.opts.stateDB.setSyncToken(changes.newSyncToken);
+      const remoteFiles = changes.modified;
+      void this.opts.logger?.log(`sync: incremental via token (modified=${changes.modified.length}, remote-deleted=${changes.deleted.length})`);
+
+      // Apply remote renames (fileId-based) before deletions so a rename is not seen as delete + new upload.
+      const rt = this.getOrCreateRenameTracker();
+      const remoteRenames = rt.detectRemoteRenames(remoteFiles);
+      for (const [oldPath, newPath] of remoteRenames) {
+        await rt.applyRemoteRename(oldPath, newPath);
+      }
+
+      for (const deletedPath of changes.deleted) {
+        await this.processRemoteDeletion(deletedPath, summary);
+      }
+      // remoteFiles is a partial diff on this path, so absence implies nothing.
+      return { remoteFiles, isFullScan: false, cachedDirs: null };
+    } catch (err) {
+      if (!(err instanceof SyncTokenExpiredError)) throw err;
+      // Fall back to a full scan (the root-ETag short-circuit may rebuild the listing from State).
+      return this.runFullScan(client, 'sync: sync-token expired → FULL SCAN');
+    }
+  }
+
+  // The listing is COMPLETE, so absence implies remote deletion.
+  private async runFullScan(client: IWebDAVClient, logPrefix: string): Promise<RemoteChanges & { isFullScan: true }> {
+    const listing = await this.obtainFullScanListing(client);
+    const token = await client.getSyncToken();
+    this.opts.stateDB.setSyncToken(token);
+    void this.opts.logger?.log(`${logPrefix} (remote=${listing.remoteFiles.length}, shortCircuit=${listing.cachedDirs != null}, nextToken=${token ? 'obtained' : 'NULL'}). Remote deletions detected by absence (full-scan reconciliation)`);
+    return { remoteFiles: listing.remoteFiles, isFullScan: true, cachedDirs: listing.cachedDirs };
+  }
+
+  private hasUnresolved(summary: SyncSessionSummary): boolean {
+    return (
       summary.conflictedCount > 0 || summary.errorCount > 0 || this.retryQueue.length > 0
       || summary.oversizeSkippedPaths.size > 0 || summary.ceilingSkippedPaths.size > 0
       || summary.quarantinedPaths.size > 0
-    ) {
-      this.opts.stateDB.setRemoteRootEtag(null);
-    }
+    );
   }
 
   private async processFileWithRetry(remote: RemoteFileInfo, summary: SyncSessionSummary): Promise<void> {
@@ -1109,26 +1089,7 @@ export class SyncEngine {
     remoteId: string, idType: FileState['idType'],
   ): Promise<void> {
     const remoteChanged = !base || base.remoteId !== remoteId;
-    let localChanged = false;
-    let localHash = base?.localHash ?? '';
-
-    if (localStat && base) {
-      // Skip reading/hashing while the post-write stat signature still matches; unlike on-disk mtime, it is valid on mobile
-      // (docs/plan.md §4).
-      if (!this.isLocallyUnchanged(base, localStat)) {
-        const buf = await this.opts.localAdapter.readBinary(remote.path);
-        localHash = await sha256(buf);
-        localChanged = localHash !== base.localHash;
-      }
-    } else if (localStat) {
-      // The file exists on both sides with no baseline: treating that as "local unchanged" would download over a local edit
-      // (issue #23). Hash it and treat it as changed unless provably equal, so the both-changed arm resolves it as a conflict.
-      const buf = await this.opts.localAdapter.readBinary(remote.path);
-      localHash = await sha256(buf);
-      localChanged = true;
-    } else {
-      localChanged = false;
-    }
+    const { localHash, localChanged } = await this.detectLocalChange(remote.path, base, localStat);
 
     const plugin = { localPresent: localStat !== null, localHash, localChanged, remoteId, idType };
     if (await this.applyPluginFileAction(remote, base, plugin, summary)) return;
@@ -1150,20 +1111,7 @@ export class SyncEngine {
     }
 
     if (!remoteChanged && !localChanged) {
-      // A converged baseline records the same size on both sides. A mismatch despite matching ids means the baseline is
-      // inconsistent (typical without a content checksum, idType 'etag'), so reconcile via conflict resolution instead of skipping.
-      if (base && localStat && localStat.size !== base.size) {
-        void this.opts.logger?.log(
-          `sync: divergent baseline detected (idType=${idType}, localSize=${localStat.size}, baseSize=${base.size}) → reconciling ${remote.path}`,
-        );
-        await this.handleConflict(remote.path, base, remote, remoteId, idType, summary);
-        return;
-      }
-      // Converged: clear a stale conflict flag so the conflict count does not stay stuck.
-      if (base?.isConflicted) {
-        this.opts.stateDB.setFile({ ...base, isConflicted: false });
-      }
-      await this.creationTime.align(this.client!, remote, localStat);
+      await this.settleUnchanged(remote, base, localStat, remoteId, idType, summary);
       return;
     }
 
@@ -1176,6 +1124,54 @@ export class SyncEngine {
       if (this.deferIfBeingEdited(remote.path, 'conflict')) return;
       await this.handleConflict(remote.path, base, remote, remoteId, idType, summary);
     }
+  }
+
+  private async detectLocalChange(
+    path: string, base: FileState | undefined, localStat: LocalStat | null,
+  ): Promise<{ localHash: string; localChanged: boolean }> {
+    let localChanged = false;
+    let localHash = base?.localHash ?? '';
+
+    if (localStat && base) {
+      // Skip reading/hashing while the post-write stat signature still matches; unlike on-disk mtime, it is valid on mobile
+      // (docs/plan.md §4).
+      if (!this.isLocallyUnchanged(base, localStat)) {
+        const buf = await this.opts.localAdapter.readBinary(path);
+        localHash = await sha256(buf);
+        localChanged = localHash !== base.localHash;
+      }
+    } else if (localStat) {
+      // The file exists on both sides with no baseline: treating that as "local unchanged" would download over a local edit
+      // (issue #23). Hash it and treat it as changed unless provably equal, so the both-changed arm resolves it as a conflict.
+      const buf = await this.opts.localAdapter.readBinary(path);
+      localHash = await sha256(buf);
+      localChanged = true;
+    } else {
+      localChanged = false;
+    }
+
+    return { localHash, localChanged };
+  }
+
+  // Neither side changed since the baseline.
+  private async settleUnchanged(
+    remote: RemoteFileInfo, base: FileState | undefined, localStat: LocalStat | null,
+    remoteId: string, idType: FileState['idType'], summary: SyncSessionSummary,
+  ): Promise<void> {
+    // A converged baseline records the same size on both sides. A mismatch despite matching ids means the baseline is
+    // inconsistent (typical without a content checksum, idType 'etag'), so reconcile via conflict resolution instead of skipping.
+    if (base && localStat && localStat.size !== base.size) {
+      void this.opts.logger?.log(
+        `sync: divergent baseline detected (idType=${idType}, localSize=${localStat.size}, baseSize=${base.size}) → reconciling ${remote.path}`,
+      );
+      await this.handleConflict(remote.path, base, remote, remoteId, idType, summary);
+      return;
+    }
+    // Converged: clear a stale conflict flag so the conflict count does not stay stuck.
+    if (base?.isConflicted) {
+      this.opts.stateDB.setFile({ ...base, isConflicted: false });
+    }
+    await this.creationTime.align(this.client!, remote, localStat);
   }
 
   // If-Match 412: the remote changed between PROPFIND and PUT, so treat it as a conflict instead of overwriting (docs/spec.md §6.5).
@@ -1276,10 +1272,6 @@ export class SyncEngine {
     return this.transfer.acquireLock(this.client!, path);
   }
 
-  private releaseLock(path: string, token: string | null): Promise<void> {
-    return this.transfer.releaseLock(this.client!, path, token);
-  }
-
   private downloadFile(
     remote: RemoteFileInfo, remoteId: string,
     idType: FileState['idType'], summary: SyncSessionSummary,
@@ -1336,6 +1328,21 @@ export class SyncEngine {
   ): Promise<void> {
     const remotePathSet = new Set(remoteFiles.map(f => f.path));
 
+    const localStats = await this.collectUploadSources(unindexedDirsOut);
+    await this.uploadLocalChanges(localStats, remotePathSet, summary);
+    const newLocalFiles = await this.hashNewLocalFiles(localStats, summary);
+
+    const missingPaths = this.opts.stateDB.getAllFiles()
+      .map(f => f.path)
+      .filter(p => !this.isSystemExcluded(p) && !localStats.has(p) && !remotePathSet.has(p));
+
+    const localRenames = await this.propagateLocalRenames(missingPaths, newLocalFiles, summary);
+    await this.propagateLocalDeletions(missingPaths, localRenames, summary);
+
+    if (isFullScan) await this.reconcileAbsentRemoteFiles(localStats, remotePathSet, summary);
+  }
+
+  private async collectUploadSources(unindexedDirsOut?: Set<string>): Promise<LocalStats> {
     const localStats = new Map<string, { size: number; mtime: number }>();
     await this.collectLocalStats('', localStats, unindexedDirsOut);
     // The config folder is not scanned recursively, so inject the enabled config-sync category files.
@@ -1344,6 +1351,12 @@ export class SyncEngine {
       if (st) localStats.set(p, { size: st.size, mtime: st.mtime });
     }
 
+    return localStats;
+  }
+
+  private async uploadLocalChanges(
+    localStats: LocalStats, remotePathSet: ReadonlySet<string>, summary: SyncSessionSummary,
+  ): Promise<void> {
     // Cheap synchronous pre-filter, then bounded-parallel upload; the content-hash check stays in the worker because it needs a read.
     const uploadCandidates = [...localStats.entries()].filter(([path, st]) => {
       if (remotePathSet.has(path) || this.pluginSkips(path, 'local-only')) return false;
@@ -1388,8 +1401,11 @@ export class SyncEngine {
       },
       true,
     );
+  }
 
-    const rt = this.getOrCreateRenameTracker();
+  private async hashNewLocalFiles(
+    localStats: LocalStats, summary: SyncSessionSummary,
+  ): Promise<Map<string, { hash: string; size: number }>> {
     // New (unsynced) local files, for hash-based rename detection.
     // A version the crash guard left out is not read and takes no part in rename detection (docs/spec.md §9.4c).
     type NewLocalFile = { hash: string; size: number };
@@ -1408,10 +1424,14 @@ export class SyncEngine {
       }
     }
 
-    const missingPaths = this.opts.stateDB.getAllFiles()
-      .map(f => f.path)
-      .filter(p => !this.isSystemExcluded(p) && !localStats.has(p) && !remotePathSet.has(p));
+    return newLocalFiles;
+  }
 
+  // Returns every detected rename, including the ones that failed to apply.
+  private async propagateLocalRenames(
+    missingPaths: string[], newLocalFiles: Map<string, { hash: string; size: number }>, summary: SyncSessionSummary,
+  ): Promise<ReadonlyMap<string, string>> {
+    const rt = this.getOrCreateRenameTracker();
     const localRenames = rt.detectLocalRenamesByHash(missingPaths, newLocalFiles);
 
     for (const [oldPath, newPath] of localRenames) {
@@ -1423,6 +1443,12 @@ export class SyncEngine {
       }
     }
 
+    return localRenames;
+  }
+
+  private async propagateLocalDeletions(
+    missingPaths: string[], localRenames: ReadonlyMap<string, string>, summary: SyncSessionSummary,
+  ): Promise<void> {
     // Remaining missing paths are genuine local deletions. deleteLocallyMissing asks about the path directly and routes anything
     // still present through the usual proof path: a listing that lost a file must not get it destroyed on the server (issue #46).
     // Watch mode shares it, so a scan and a single vault event decide identically.
@@ -1441,48 +1467,50 @@ export class SyncEngine {
         this.recordError(summary, path, err);
       }
     }
+  }
 
-    // Full scan only: a tracked file present locally but missing from the COMPLETE listing was deleted on the server; remove it
-    // locally (recoverable via "Deleted files"). An empty listing is deliberately acted on (issue #50): it is no failure in
-    // disguise (a non-207 or a root 404 throws), and refusing left files in State that the root-ETag short-circuit rebuilt as
-    // "still on the server", so the vault never converged. The breaker and per-candidate 404 re-check below guard partial listings (docs/spec.md §8).
-    if (isFullScan) {
-      // Compare real content, not mtime, so a local edit that did not bump mtime is never lost.
-      const candidates: string[] = [];
-      for (const fileState of this.opts.stateDB.getAllFiles()) {
-        const path = fileState.path;
-        if (this.isSystemExcluded(path) || remotePathSet.has(path)) continue;
-        if (!localStats.has(path)) continue;
-        const data = await this.opts.localAdapter.readBinary(path);
-        if (await sha256(data) !== fileState.localHash) continue;
-        candidates.push(path);
-      }
+  // Full scan only: a tracked file present locally but missing from the COMPLETE listing was deleted on the server; remove it
+  // locally (recoverable via "Deleted files"). An empty listing is deliberately acted on (issue #50): it is no failure in
+  // disguise (a non-207 or a root 404 throws), and refusing left files in State that the root-ETag short-circuit rebuilt as
+  // "still on the server", so the vault never converged. The breaker and per-candidate 404 re-check below guard partial listings (docs/spec.md §8).
+  private async reconcileAbsentRemoteFiles(
+    localStats: LocalStats, remotePathSet: ReadonlySet<string>, summary: SyncSessionSummary,
+  ): Promise<void> {
+    // Compare real content, not mtime, so a local edit that did not bump mtime is never lost.
+    const candidates: string[] = [];
+    for (const fileState of this.opts.stateDB.getAllFiles()) {
+      const path = fileState.path;
+      if (this.isSystemExcluded(path) || remotePathSet.has(path)) continue;
+      if (!localStats.has(path)) continue;
+      const data = await this.opts.localAdapter.readBinary(path);
+      if (await sha256(data) !== fileState.localHash) continue;
+      candidates.push(path);
+    }
 
-      // Circuit breaker: too many apparent remote deletions means a partial or failed listing, so refuse.
-      const tracked = this.opts.stateDB.getAllFiles().length;
-      const limit = this.effectiveMassDeleteLimit(tracked);
-      if (candidates.length > limit) {
-        void this.opts.logger?.log(`delete-local: SKIPPED ${candidates.length} absence-deletions — exceeds safety limit (${limit}); likely a partial remote listing`);
-        new Notice(`⚠️ ${candidates.length} files look deleted on the server — skipped to avoid mass deletion. Re-sync to retry.`, 10000);
-        // An unresolved state: record it as an error so the UI surfaces it and the root-ETag short-circuit is invalidated;
-        // otherwise "re-sync to retry" would never re-evaluate the deletions (docs/spec.md §8a.5).
-        this.recordError(summary, '(mass-delete breaker)', new Error(`Skipped ${candidates.length} absence-deletions — exceeds safety limit ${limit}`), {
-          all: candidates,
-        });
-        return;
-      }
+    // Circuit breaker: too many apparent remote deletions means a partial or failed listing, so refuse.
+    const tracked = this.opts.stateDB.getAllFiles().length;
+    const limit = this.effectiveMassDeleteLimit(tracked);
+    if (candidates.length > limit) {
+      void this.opts.logger?.log(`delete-local: SKIPPED ${candidates.length} absence-deletions — exceeds safety limit (${limit}); likely a partial remote listing`);
+      new Notice(`⚠️ ${candidates.length} files look deleted on the server — skipped to avoid mass deletion. Re-sync to retry.`, 10000);
+      // An unresolved state: record it as an error so the UI surfaces it and the root-ETag short-circuit is invalidated;
+      // otherwise "re-sync to retry" would never re-evaluate the deletions (docs/spec.md §8a.5).
+      this.recordError(summary, '(mass-delete breaker)', new Error(`Skipped ${candidates.length} absence-deletions — exceeds safety limit ${limit}`), {
+        all: candidates,
+      });
+      return;
+    }
 
-      // Re-verify each candidate with a targeted PROPFIND so a false negative in the bulk listing never deletes locally.
-      for (const path of candidates) {
-        let goneOnServer: boolean;
-        try { goneOnServer = !(await this.client!.remoteExists(path)); } catch { goneOnServer = false; }
-        if (!goneOnServer) {
-          void this.opts.logger?.log(`delete-local: re-check found it still on server — keeping → ${path}`);
-          continue;
-        }
-        void this.opts.logger?.log(`delete-local: remote deletion confirmed (absence + 404 re-check) → ${path}`);
-        await this.processRemoteDeletion(path, summary);
+    // Re-verify each candidate with a targeted PROPFIND so a false negative in the bulk listing never deletes locally.
+    for (const path of candidates) {
+      let goneOnServer: boolean;
+      try { goneOnServer = !(await this.client!.remoteExists(path)); } catch { goneOnServer = false; }
+      if (!goneOnServer) {
+        void this.opts.logger?.log(`delete-local: re-check found it still on server — keeping → ${path}`);
+        continue;
       }
+      void this.opts.logger?.log(`delete-local: remote deletion confirmed (absence + 404 re-check) → ${path}`);
+      await this.processRemoteDeletion(path, summary);
     }
   }
 

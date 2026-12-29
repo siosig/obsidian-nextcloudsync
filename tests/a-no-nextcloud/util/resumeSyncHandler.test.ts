@@ -3,6 +3,7 @@
 // The handler is deliberately separate from main.ts. Wiring it inline would have left the two things
 // that matter — "does it sync?" and "does it stop syncing?" — reachable only by standing up a whole
 // plugin instance, which is why they would then not have been tested at all.
+import { describe, it, expect, doubles } from '../../testkit';
 import { makeResumeSyncHandler, RESUME_SYNC_COOLDOWN_MS } from '../../../src/util/appResume';
 
 const COOLDOWN = 5 * 60 * 1000;
@@ -10,7 +11,7 @@ const COOLDOWN = 5 * 60 * 1000;
 function build(opts: {
   engine?: boolean; lastSync?: number; startupSyncEnabled?: boolean | (() => boolean);
 } = {}) {
-  const syncManual = jest.fn(async () => undefined);
+  const syncManual = doubles.fn(async () => undefined);
   const logs: string[] = [];
   let now = 100_000_000;
   let enabled = opts.startupSyncEnabled ?? true; // default "on": most tests are unrelated to startup sync
@@ -86,7 +87,7 @@ describe('[SPEC:RSY-2] the shipped cooldown, not just the one a test passes in',
   // failure this feature can actually inflict on someone. Pinning the default closes that.
 
   it('applies the exported default when no cooldown is given', () => {
-    const syncManual = jest.fn(async () => undefined);
+    const syncManual = doubles.fn(async () => undefined);
     const now = 100_000_000;
     const handler = makeResumeSyncHandler({
       getEngine: () => ({ syncManual }),

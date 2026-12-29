@@ -6,6 +6,7 @@
 // wholesale, or the root-ETag short-circuit rebuilds the file from State).
 // INV-14: deleting the vault FOLDER on the server is repaired, not obeyed: the folder comes back and the vault is
 // re-uploaded from local; nothing is trashed locally.
+import { it, expect, beforeAll, afterAll } from '../../testkit';
 import { describeLive } from '../support/env';
 import { setupWorkspace } from '../support/workspace';
 import { cleanupWorkspace, IsolatedWorkspace } from '../support/isolation';

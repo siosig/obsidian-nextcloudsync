@@ -19,13 +19,14 @@
 // a genuine creation open for a few macrotasks so the overlap is deterministic. The single-flight cache makes the
 // second caller await the first one's request, so exactly one MKCOL per path is sent and 423 never occurs.
 import { DataAdapter, requestUrl } from 'obsidian';
+import { describe, it, expect, beforeEach, beforeAll, afterAll, doubles, type Mock } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { StateDB } from '../../../src/data/StateDB';
 import { DEFAULT_SETTINGS, DavSyncSettings, NextcloudFeatures } from '../../../src/types';
 import { TFile, TFolder } from '../support/obsidian';
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -224,12 +225,12 @@ type FakeServer = ReturnType<typeof makeServer>;
 function makeStateAdapter(): DataAdapter {
   const store: Record<string, string> = {};
   return {
-    read: jest.fn(async (p: string) => store[p] ?? ''),
-    write: jest.fn(async (p: string, d: string) => { store[p] = d; }),
-    exists: jest.fn(async (p: string) => p in store),
-    remove: jest.fn(async (p: string) => { delete store[p]; }),
-    rename: jest.fn(async (f: string, t: string) => { store[t] = store[f]; delete store[f]; }),
-    stat: jest.fn(), list: jest.fn(), readBinary: jest.fn(), writeBinary: jest.fn(),
+    read: doubles.fn(async (p: string) => store[p] ?? ''),
+    write: doubles.fn(async (p: string, d: string) => { store[p] = d; }),
+    exists: doubles.fn(async (p: string) => p in store),
+    remove: doubles.fn(async (p: string) => { delete store[p]; }),
+    rename: doubles.fn(async (f: string, t: string) => { store[t] = store[f]; delete store[f]; }),
+    stat: doubles.fn(), list: doubles.fn(), readBinary: doubles.fn(), writeBinary: doubles.fn(),
   } as unknown as DataAdapter;
 }
 
@@ -238,16 +239,16 @@ function makeLocalAdapter(files: Record<string, string>) {
   const sizeOf = (p: string): number => enc.encode(files[p]).length;
   return {
     files,
-    listVaultFiles: jest.fn(() => Object.keys(files).map((p) => ({ path: p, size: sizeOf(p), mtime: MTIME }))),
-    list: jest.fn(async () => ({ files: [] as string[], folders: [] as string[] })),
-    stat: jest.fn(async (p: string) => (p in files ? { size: sizeOf(p), mtime: MTIME } : null)),
-    exists: jest.fn(async (p: string) => p in files),
-    read: jest.fn(async (p: string) => files[p] ?? ''),
-    readBinary: jest.fn(async (p: string) => toBuf(files[p] ?? '')),
-    atomicWrite: jest.fn(async (p: string, d: string) => { files[p] = d; }),
-    atomicWriteBinary: jest.fn(async (p: string, d: ArrayBuffer) => { files[p] = dec.decode(d); }),
-    writeBinary: jest.fn(async (p: string, d: ArrayBuffer) => { files[p] = dec.decode(d); }),
-    remove: jest.fn(async (p: string) => { delete files[p]; }),
+    listVaultFiles: doubles.fn(() => Object.keys(files).map((p) => ({ path: p, size: sizeOf(p), mtime: MTIME }))),
+    list: doubles.fn(async () => ({ files: [] as string[], folders: [] as string[] })),
+    stat: doubles.fn(async (p: string) => (p in files ? { size: sizeOf(p), mtime: MTIME } : null)),
+    exists: doubles.fn(async (p: string) => p in files),
+    read: doubles.fn(async (p: string) => files[p] ?? ''),
+    readBinary: doubles.fn(async (p: string) => toBuf(files[p] ?? '')),
+    atomicWrite: doubles.fn(async (p: string, d: string) => { files[p] = d; }),
+    atomicWriteBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { files[p] = dec.decode(d); }),
+    writeBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { files[p] = dec.decode(d); }),
+    remove: doubles.fn(async (p: string) => { delete files[p]; }),
   };
 }
 
@@ -277,15 +278,15 @@ async function buildHarness(o: HarnessOptions) {
   const app = {
     vault: {
       adapter: {
-        mkdir: jest.fn(async () => undefined),
-        exists: jest.fn(async (p: string) => p in local.files),
-        remove: jest.fn(async (p: string) => { delete local.files[p]; }),
+        mkdir: doubles.fn(async () => undefined),
+        exists: doubles.fn(async (p: string) => p in local.files),
+        remove: doubles.fn(async (p: string) => { delete local.files[p]; }),
       },
       getAllFolders: () => [] as TFolder[],
       getAbstractFileByPath: (p: string) => (p in local.files ? new TFile(p) : null),
     },
     fileManager: {
-      trashFile: jest.fn(async (f: TFile | TFolder) => { trashed.push(f.path); }),
+      trashFile: doubles.fn(async (f: TFile | TFolder) => { trashed.push(f.path); }),
     },
   };
 
@@ -293,13 +294,13 @@ async function buildHarness(o: HarnessOptions) {
     isNextcloud: true, version: '34', hasChecksums: true, hasFilesLocking: false,
     hasBulkUpload: false, hasAccountDav: true, syncToken: null,
   };
-  const logger = { log: jest.fn() };
-  const statusBar = { setStatus: jest.fn(), setSyncComplete: jest.fn(), setProgress: jest.fn() };
+  const logger = { log: doubles.fn() };
+  const statusBar = { setStatus: doubles.fn(), setSyncComplete: doubles.fn(), setProgress: doubles.fn() };
 
   const engine = new SyncEngine({
     app, settings: { ...SETTINGS },
     localAdapter: local, stateDB, statusBar,
-    webdavFactory: { createClient: jest.fn(async () => ({ client, features })) },
+    webdavFactory: { createClient: doubles.fn(async () => ({ client, features })) },
     logger, pluginDir: PLUGIN_DIR, configDir: '.obsidian',
   } as never);
 
