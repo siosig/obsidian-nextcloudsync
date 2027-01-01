@@ -1,3 +1,4 @@
+import { describe, it, expect, doubles, type Mock } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { LocalAdapter } from '../../../src/data/LocalAdapter';
 import { RemoteFileInfo } from '../../../src/types';
@@ -11,25 +12,25 @@ const MockTFile = TFile as unknown as MockTFileCtor;
 
 function makeDataAdapter(): DataAdapter {
   return {
-    read: jest.fn(),
-    write: jest.fn(),
-    readBinary: jest.fn(async () => new ArrayBuffer(0)),
-    writeBinary: jest.fn(),
-    exists: jest.fn(async () => false),
-    remove: jest.fn(),
-    rename: jest.fn(),
-    mkdir: jest.fn(),
-    stat: jest.fn(async () => null),
-    list: jest.fn(async () => ({ files: [], folders: [] })),
+    read: doubles.fn(),
+    write: doubles.fn(),
+    readBinary: doubles.fn(async () => new ArrayBuffer(0)),
+    writeBinary: doubles.fn(),
+    exists: doubles.fn(async () => false),
+    remove: doubles.fn(),
+    rename: doubles.fn(),
+    mkdir: doubles.fn(),
+    stat: doubles.fn(async () => null),
+    list: doubles.fn(async () => ({ files: [], folders: [] })),
   } as unknown as DataAdapter;
 }
 
 function makeVault(files: TFile[], adapter: DataAdapter): Vault {
   return {
     adapter,
-    getAbstractFileByPath: jest.fn(() => null),
-    getFiles: jest.fn(() => files),
-    trash: jest.fn(),
+    getAbstractFileByPath: doubles.fn(() => null),
+    getFiles: doubles.fn(() => files),
+    trash: doubles.fn(),
   } as unknown as Vault;
 }
 
@@ -63,7 +64,7 @@ describe('SyncEngine.buildInitialPlan — size-first lazy hash (Task 3)', () => 
   });
 
   it('size-first: local-only file → uploads, readBinary NOT called', async () => {
-    const readBinary = jest.fn(async () => new ArrayBuffer(0));
+    const readBinary = doubles.fn(async () => new ArrayBuffer(0));
     const localAdapter = { readBinary };
     const engine = makeEngine(localAdapter);
     const localFiles: LocalFiles = new Map([['local.md', { size: 10, mtime: 1 }]]);
@@ -75,7 +76,7 @@ describe('SyncEngine.buildInitialPlan — size-first lazy hash (Task 3)', () => 
   });
 
   it('size-first: size mismatch → conflicts, readBinary NOT called', async () => {
-    const readBinary = jest.fn(async () => new ArrayBuffer(0));
+    const readBinary = doubles.fn(async () => new ArrayBuffer(0));
     const localAdapter = { readBinary };
     const engine = makeEngine(localAdapter);
     const localFiles: LocalFiles = new Map([['a.md', { size: 50, mtime: 1 }]]);
@@ -89,14 +90,14 @@ describe('SyncEngine.buildInitialPlan — size-first lazy hash (Task 3)', () => 
   it('size-first: size match + matching server checksum → unchanged, readBinary called for ONLY this file', async () => {
     // readBinary returns an empty ArrayBuffer; emptyHash is its known SHA-256.
     const emptyHash = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
-    const readBinary = jest.fn(async () => new ArrayBuffer(0));
+    const readBinary = doubles.fn(async () => new ArrayBuffer(0));
     // The signature stat is taken right before the hash read (docs/spec.md §5.3b); the local files here are the plan input.
     const localFiles: LocalFiles = new Map([
       ['upload.md', { size: 10, mtime: 1 }],
       ['conflict.md', { size: 50, mtime: 1 }],
       ['match.md', { size: 0, mtime: 1 }],
     ]);
-    const stat = jest.fn(async (p: string) => {
+    const stat = doubles.fn(async (p: string) => {
       const f = localFiles.get(p);
       return f ? { size: f.size, mtime: f.mtime, ctime: 0 } : null;
     });
@@ -118,7 +119,7 @@ describe('SyncEngine.buildInitialPlan — size-first lazy hash (Task 3)', () => 
   });
 
   it('size-first: size match but no server checksum → conflict, readBinary NOT called', async () => {
-    const readBinary = jest.fn(async () => new ArrayBuffer(0));
+    const readBinary = doubles.fn(async () => new ArrayBuffer(0));
     const localAdapter = { readBinary };
     const engine = makeEngine(localAdapter);
     const localFiles: LocalFiles = new Map([['a.md', { size: 100, mtime: 1 }]]);
@@ -130,7 +131,7 @@ describe('SyncEngine.buildInitialPlan — size-first lazy hash (Task 3)', () => 
   });
 
   it('size-first: size match but file exceeds MAX_HASH_SIZE → conflict, readBinary NOT called', async () => {
-    const readBinary = jest.fn(async () => new ArrayBuffer(0));
+    const readBinary = doubles.fn(async () => new ArrayBuffer(0));
     const localAdapter = { readBinary };
     const engine = makeEngine(localAdapter);
     const bigSize = MAX_HASH_SIZE + 1;
@@ -158,8 +159,8 @@ describe('SyncEngine.buildInitialPlan — signature of an unchanged path (docs/s
       .buildInitialPlan(local, remotes);
 
   it(`${spec('ETG-3')} stats BEFORE the hash read and keeps that stat as the signature of an unchanged path`, async () => {
-    const readBinary = jest.fn(async () => new ArrayBuffer(0));
-    const stat = jest.fn(async () => ({ size: 0, mtime: 777 }));
+    const readBinary = doubles.fn(async () => new ArrayBuffer(0));
+    const stat = doubles.fn(async () => ({ size: 0, mtime: 777 }));
     const result = await plan({ readBinary, stat }, new Map([['m.md', { size: 0, mtime: 1 }]]), [remote('m.md')]);
     expect(result.unchanged).toEqual(['m.md']);
     // The scan's mtime (1) is not the signature: the fresh pre-read stat (777) is.
@@ -168,8 +169,8 @@ describe('SyncEngine.buildInitialPlan — signature of an unchanged path (docs/s
   });
 
   it(`${spec('ETG-3')} gives a conflict (hash differs) and a path that needs no hash no signature`, async () => {
-    const readBinary = jest.fn(async () => new ArrayBuffer(0));
-    const stat = jest.fn(async () => ({ size: 0, mtime: 5 }));
+    const readBinary = doubles.fn(async () => new ArrayBuffer(0));
+    const stat = doubles.fn(async () => ({ size: 0, mtime: 5 }));
     const result = await plan({ readBinary, stat }, new Map([
       ['diff.md', { size: 0, mtime: 1 }], ['up.md', { size: 3, mtime: 1 }], ['size.md', { size: 4, mtime: 1 }],
     ]), [remote('diff.md', { checksum: 'OTHER' }), remote('size.md', { size: 9 })]);
@@ -180,8 +181,8 @@ describe('SyncEngine.buildInitialPlan — signature of an unchanged path (docs/s
   });
 
   it(`${spec('ETG-3')} drops a file that vanished between the scan and the stat from every bucket without reading it`, async () => {
-    const readBinary = jest.fn(async () => new ArrayBuffer(0));
-    const stat = jest.fn(async () => null);
+    const readBinary = doubles.fn(async () => new ArrayBuffer(0));
+    const stat = doubles.fn(async () => null);
     const result = await plan({ readBinary, stat }, new Map([['gone.md', { size: 0, mtime: 1 }]]), [remote('gone.md')]);
     expect([...result.uploads, ...result.downloads, ...result.conflicts, ...result.unchanged]).toEqual([]);
     expect(result.unchangedSignatures.size).toBe(0);
@@ -192,7 +193,7 @@ describe('SyncEngine.buildInitialPlan — signature of an unchanged path (docs/s
 
 describe('SyncEngine.buildInitialPlan — size-first (P0-C / FR-011)', () => {
   const engine = makeEngine({
-    readBinary: jest.fn(async () => new ArrayBuffer(0)),
+    readBinary: doubles.fn(async () => new ArrayBuffer(0)),
   });
   const buildPlan = (local: LocalFiles, remote: RemoteFileInfo[]) =>
     (engine as unknown as { buildInitialPlan(l: LocalFiles, r: RemoteFileInfo[]): Promise<{ uploads: string[]; downloads: string[]; conflicts: string[]; unchanged: string[] }> })
@@ -227,9 +228,9 @@ describe('SyncEngine.buildInitialPlan — size-first (P0-C / FR-011)', () => {
 describe('SyncEngine.scanLocalFiles — no pre-hashing (Task 3 / FR-012)', () => {
   it('returns only size+mtime; readBinary is never called during the scan', async () => {
     // scanLocalFiles does not hash files at all.
-    const readBinary = jest.fn(async () => new ArrayBuffer(1));
+    const readBinary = doubles.fn(async () => new ArrayBuffer(1));
     const rawAdapter = makeDataAdapter();
-    (rawAdapter.readBinary as jest.Mock).mockImplementation(readBinary);
+    (rawAdapter.readBinary as Mock).mockImplementation(readBinary);
     const vault = makeVault(
       [
         new MockTFile('small.md', { size: 4, mtime: 1 }),
@@ -251,15 +252,15 @@ describe('SyncEngine.scanLocalFiles — no pre-hashing (Task 3 / FR-012)', () =>
 describe('SyncEngine.executePlan — reuses the scan (P0-C / FR-010, no double hash)', () => {
   it('does not call scanLocalFiles again when given the localFiles map', async () => {
     const localAdapter = {
-      readBinary: jest.fn(async () => new ArrayBuffer(0)),
-      stat: jest.fn(async () => ({ size: 0, mtime: 1 })),
+      readBinary: doubles.fn(async () => new ArrayBuffer(0)),
+      stat: doubles.fn(async () => ({ size: 0, mtime: 1 })),
     };
     const engine = makeEngine(localAdapter);
-    const scanSpy = jest.spyOn(engine as unknown as { scanLocalFiles: () => Promise<unknown> }, 'scanLocalFiles');
+    const scanSpy = doubles.spyOn(engine as unknown as { scanLocalFiles: () => Promise<unknown> }, 'scanLocalFiles');
     (engine as unknown as { client: unknown }).client = {};
-    (engine as unknown as { uploadStrategy: unknown }).uploadStrategy = { upload: jest.fn(async () => 'skipped') };
-    (engine as unknown as { opts: { stateDB: unknown } }).opts.stateDB = { setFile: jest.fn() };
-    (engine as unknown as { opts: { statusBar: unknown } }).opts.statusBar = { setProgress: jest.fn() };
+    (engine as unknown as { uploadStrategy: unknown }).uploadStrategy = { upload: doubles.fn(async () => 'skipped') };
+    (engine as unknown as { opts: { stateDB: unknown } }).opts.stateDB = { setFile: doubles.fn() };
+    (engine as unknown as { opts: { statusBar: unknown } }).opts.statusBar = { setProgress: doubles.fn() };
 
     const localFiles: LocalFiles = new Map([['a.md', { size: 0, mtime: 1 }]]);
     const summary = { uploadedCount: 0, oversizeSkippedPaths: new Set<string>(), ceilingSkippedPaths: new Set(), quarantinedPaths: new Set() };

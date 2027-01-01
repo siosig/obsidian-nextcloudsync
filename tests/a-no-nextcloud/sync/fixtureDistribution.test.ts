@@ -1,5 +1,6 @@
 // Verifies the shared fixture set matches the real-world file-mix assumption:
 // markdown >= 90% of files, large binaries (pdf/image) < 10% (FR-017 / SC-007).
+import { describe, it, expect } from '../../testkit';
 import { fixtureRatio, FIXTURES } from '../../fixtures';
 
 describe('[SPEC:FR-017] fixture file-mix distribution (md-heavy)', () => {

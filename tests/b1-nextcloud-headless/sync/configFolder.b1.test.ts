@@ -1,6 +1,7 @@
 // Layer B — config-folder sync (CG-1..10). Exercises ConfigSyncResolver.isIncluded() (pure).
 // The categories are Bookmarks + Other settings; CG-2..CG-5 verify each former category's files are included via the
 // single `others` toggle, keeping the CG-1..10 numbering pinned by the coverage catalog (clauses.ts).
+import { describe, it, expect } from '../../testkit';
 import { DavSyncSettings, DEFAULT_SETTINGS, ConfigSyncCategories } from '../../../src/types';
 import { LocalAdapter } from '../../../src/data/LocalAdapter';
 import { ConfigSyncResolver } from '../../../src/sync/ConfigSyncResolver';

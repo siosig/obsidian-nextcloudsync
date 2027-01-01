@@ -1,5 +1,6 @@
 // Layer B — two devices that sync the same remote state end with the same mtime per file, equal to the server's
 // (docs/spec.md §9.6). Each device is an independent SyncEngine over its own FakeVault.
+import { it, expect, beforeAll, afterAll } from '../../testkit';
 import { describeLive } from '../support/env';
 import { setupWorkspace } from '../support/workspace';
 import { cleanupWorkspace, IsolatedWorkspace } from '../support/isolation';

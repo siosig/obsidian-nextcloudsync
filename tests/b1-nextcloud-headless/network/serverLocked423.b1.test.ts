@@ -8,6 +8,7 @@
 // NextcloudClient.lockFile (X-User-Lock: '1') answers 207 with no owner in <D:lockdiscovery>, whereas issue #58's
 // server showed the Text editor as owner. Whether an owner is exposed depends on server version and on who took the
 // lock, which this harness cannot control; hence FR-004's fallback to the plain message when no owner can be read.
+import { it, expect, beforeAll, afterAll } from '../../testkit';
 import { readLockDiscoveryOwner } from '../../../src/network/dav/propfind';
 import { encodeRemoteUrl, toRemotePath } from '../../../src/network/remotePath';
 import { ServerLockedError, DEFAULT_SETTINGS } from '../../../src/types';

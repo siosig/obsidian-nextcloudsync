@@ -3,6 +3,7 @@
 // file over `maxFileSizeMB` is a §9.4 skip that never reaches the ceiling. Runs the real SyncEngine over the shared in-memory
 // vault and range-capable fake server; the settings object is the one the engine holds, so changing it is what the settings
 // screen does.
+import { describe, it, expect, beforeEach } from '../../testkit';
 import {
   CEILING_MB, OVER, PROBE_PATH, buildRangedWorld,
 } from '../support/rangedWorld';

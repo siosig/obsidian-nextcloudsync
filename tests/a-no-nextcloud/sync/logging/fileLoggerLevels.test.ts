@@ -1,3 +1,4 @@
+import { describe, it, expect, doubles } from '../../../testkit';
 import { FileLogger, DebugLogLevel } from '../../../../src/util/FileLogger';
 
 function fakeAdapter() {
@@ -5,10 +6,10 @@ function fakeAdapter() {
   const folders = new Set<string>(['']);
   return {
     files,
-    exists: jest.fn(async (p: string) => folders.has(p) || p in files),
-    mkdir: jest.fn(async (p: string) => { folders.add(p); }),
-    append: jest.fn(async (p: string, d: string) => { files[p] = (files[p] ?? '') + d; }),
-    write: jest.fn(async (p: string, d: string) => { files[p] = d; }),
+    exists: doubles.fn(async (p: string) => folders.has(p) || p in files),
+    mkdir: doubles.fn(async (p: string) => { folders.add(p); }),
+    append: doubles.fn(async (p: string, d: string) => { files[p] = (files[p] ?? '') + d; }),
+    write: doubles.fn(async (p: string, d: string) => { files[p] = d; }),
   };
 }
 
@@ -83,10 +84,10 @@ describe('FileLogger level gating', () => {
     const folders = new Set<string>(['']);
     const files: Record<string, string> = {};
     const a = {
-      exists: jest.fn(async (p: string) => folders.has(p) || p in files),
-      mkdir: jest.fn(async (p: string) => { folders.add(p); }),
-      append: jest.fn(async (p: string, d: string) => { files[p] = (files[p] ?? '') + d; }),
-      write: jest.fn(async (p: string, d: string) => {
+      exists: doubles.fn(async (p: string) => folders.has(p) || p in files),
+      mkdir: doubles.fn(async (p: string) => { folders.add(p); }),
+      append: doubles.fn(async (p: string, d: string) => { files[p] = (files[p] ?? '') + d; }),
+      write: doubles.fn(async (p: string, d: string) => {
         const slash = p.lastIndexOf('/');
         const parent = slash > 0 ? p.slice(0, slash) : '';
         if (!folders.has(parent)) throw new Error(`ENOENT: no such folder ${parent}`);
@@ -121,7 +122,7 @@ describe('[SPEC:LOG-2] FileLogger surfaces write failures without breaking the f
   it('calls onWriteError when the initial write throws, and never rejects', async () => {
     const a = fakeAdapter();
     a.write.mockRejectedValueOnce(new Error('EACCES: permission denied'));
-    const onWriteError = jest.fn();
+    const onWriteError = doubles.fn();
     const logger = makeLogger(a, { onWriteError });
     // The write rejects internally; log() must still resolve (never throw) to protect the flow.
     await expect(logger.log('boom', 'error')).resolves.toBeUndefined();
@@ -133,7 +134,7 @@ describe('[SPEC:LOG-2] FileLogger surfaces write failures without breaking the f
     const a = fakeAdapter();
     a.files['logs/nextcloud-sync_debug_desktop-a1b2c3.md'] = 'existing';
     a.append.mockRejectedValueOnce(new Error('disk full'));
-    const onWriteError = jest.fn();
+    const onWriteError = doubles.fn();
     const logger = makeLogger(a, { onWriteError });
     await expect(logger.log('boom', 'error')).resolves.toBeUndefined();
     expect(onWriteError).toHaveBeenCalledTimes(1);
@@ -141,7 +142,7 @@ describe('[SPEC:LOG-2] FileLogger surfaces write failures without breaking the f
 
   it('does not call onWriteError on a successful write', async () => {
     const a = fakeAdapter();
-    const onWriteError = jest.fn();
+    const onWriteError = doubles.fn();
     await makeLogger(a, { onWriteError }).log('fine', 'error');
     expect(onWriteError).not.toHaveBeenCalled();
   });

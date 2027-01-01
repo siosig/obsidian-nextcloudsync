@@ -1,5 +1,6 @@
 // [SPEC:MIR-3] applyRemoteMirror: delete local-only files, reconcile StateDB to the remote (converge to
 // zero diff), and bypass the mass-delete breaker. Downloads route through downloadFile and are covered in b1.
+import { describe, it, expect, beforeEach, beforeAll, doubles, type Mock } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { MirrorPlan } from '../../../src/sync/mirrorPlan';
 import { TFile, TFolder } from '../support/obsidian';
@@ -33,10 +34,10 @@ function makeEngine(opts: {
   localFiles: string[];
   localDirs?: string[];
   failTrash?: string[];
-  trashFile?: jest.Mock;
-  stat?: jest.Mock;
-  mkdir?: jest.Mock;
-  save?: jest.Mock;
+  trashFile?: Mock;
+  stat?: Mock;
+  mkdir?: Mock;
+  save?: Mock;
   folders?: string[];
   dirs?: (string | DirRecord)[];
   baseStore?: Record<string, unknown>;
@@ -46,25 +47,25 @@ function makeEngine(opts: {
   // Paths that still exist locally (files and folders); trashing removes a path and everything under it.
   const present = new Set<string>([...opts.localFiles, ...(opts.localDirs ?? [])]);
   const failTrash = opts.failTrash ?? [];
-  const trashFile = opts.trashFile ?? jest.fn(async (f: { path: string }) => {
+  const trashFile = opts.trashFile ?? doubles.fn(async (f: { path: string }) => {
     if (failTrash.includes(f.path)) throw new Error('trash failed');
     for (const q of [...present]) if (q === f.path || q.startsWith(f.path + '/')) present.delete(q);
   });
-  const setRemoteRootEtag = jest.fn();
-  const setSyncToken = jest.fn();
+  const setRemoteRootEtag = doubles.fn();
+  const setSyncToken = doubles.fn();
   const adapter = {
     // Like the real adapter, a folder that is on the disk answers too: the mirror asks the disk (not the vault
     // index) whether a path that failed to be removed is still there.
-    stat: opts.stat ?? jest.fn(async (p: string) => (
+    stat: opts.stat ?? doubles.fn(async (p: string) => (
       present.has(p) ? { size: opts.localFiles.includes(p) ? 1 : 0, mtime: 0 } : null)),
-    mkdir: opts.mkdir ?? jest.fn(async () => undefined),
-    exists: jest.fn(async (p: string) => present.has(p)),
+    mkdir: opts.mkdir ?? doubles.fn(async () => undefined),
+    exists: doubles.fn(async (p: string) => present.has(p)),
     // The convergence pass walks the disk again, so the double answers the scanner's two reads from `present`:
     // the vault index (files outside every dot-prefixed segment) and the adapter listing of a folder.
     listVaultFiles: () => [...present]
       .filter((p) => opts.localFiles.includes(p) && !p.split('/').some((s) => s.startsWith('.')))
       .map((path) => ({ path, size: 1, mtime: 0 })),
-    list: jest.fn(async (dir: string) => {
+    list: doubles.fn(async (dir: string) => {
       const files: string[] = [];
       const folders: string[] = [];
       for (const p of present) {
@@ -75,10 +76,10 @@ function makeEngine(opts: {
       }
       return { files, folders };
     }),
-    remove: jest.fn(async () => undefined),
+    remove: doubles.fn(async () => undefined),
     // Trashing a folder registers its paths as the plugin's own events before the trash runs.
-    ignore: jest.fn(),
-    readBinary: jest.fn(async () => new ArrayBuffer(0)),
+    ignore: doubles.fn(),
+    readBinary: doubles.fn(async () => new ArrayBuffer(0)),
   };
   const vault = {
     adapter,
@@ -102,17 +103,17 @@ function makeEngine(opts: {
     getAllFiles: () => [...store.values()],
     getAllDirs: () => [...dirStore.values()],
     getDir: (p: string) => dirStore.get(p),
-    setDir: jest.fn((d: string | DirRecord) => {
+    setDir: doubles.fn((d: string | DirRecord) => {
       const rec = typeof d === 'string' ? { path: d, remoteFileId: null } : d;
       dirStore.set(rec.path, rec);
     }),
-    save: opts.save ?? jest.fn(async () => undefined),
-    deleteDir: jest.fn((p: string) => { dirStore.delete(p); }),
+    save: opts.save ?? doubles.fn(async () => undefined),
+    deleteDir: doubles.fn((p: string) => { dirStore.delete(p); }),
     setRemoteRootEtag,
     setSyncToken,
   };
   const statusBar = {
-    setStatus: jest.fn(), setProgress: jest.fn(), setSyncComplete: jest.fn(), setErrorCount: jest.fn(),
+    setStatus: doubles.fn(), setProgress: doubles.fn(), setSyncComplete: doubles.fn(), setErrorCount: doubles.fn(),
   };
   const engine = new SyncEngine({
     app, settings: settings(), localAdapter: adapter,
@@ -230,7 +231,7 @@ describe('[SPEC:MIR-3] SyncEngine.applyRemoteMirror — convergence & breaker by
 describe('[SPEC:MIR-4] applyRemoteMirror — the sync state is always persisted', () => {
   it('[SPEC:MIR-4] saves once, before the completion toast', async () => {
     const order: string[] = [];
-    const save = jest.fn(async () => { order.push('save'); });
+    const save = doubles.fn(async () => { order.push('save'); });
     const { engine, statusBar } = makeEngine({
       tracked: [fstate('gone.md', 'x')], localFiles: ['gone.md'], save,
     });
@@ -243,8 +244,8 @@ describe('[SPEC:MIR-4] applyRemoteMirror — the sync state is always persisted'
   // A failed trash is absorbed inside the deletion service (it notifies and keeps going), so the item
   // failure that reaches the result here is a folder that could not be created.
   it('[SPEC:MIR-4] saves once even when an item fails', async () => {
-    const mkdir = jest.fn(async () => { throw new Error('mkdir failed'); });
-    const save = jest.fn(async () => undefined);
+    const mkdir = doubles.fn(async () => { throw new Error('mkdir failed'); });
+    const save = doubles.fn(async () => undefined);
     const { engine } = makeEngine({ tracked: [], localFiles: [], mkdir, save });
     const result = await engine.applyRemoteMirror(plan({
       createDirs: ['a'],
@@ -256,7 +257,7 @@ describe('[SPEC:MIR-4] applyRemoteMirror — the sync state is always persisted'
   });
 
   it('[SPEC:MIR-4] reports a failed save as one error entry instead of throwing', async () => {
-    const save = jest.fn(async () => { throw new Error('disk full'); });
+    const save = doubles.fn(async () => { throw new Error('disk full'); });
     const { engine, statusBar } = makeEngine({
       tracked: [fstate('a.md', 'h')], localFiles: ['a.md'], save,
     });
@@ -268,14 +269,14 @@ describe('[SPEC:MIR-4] applyRemoteMirror — the sync state is always persisted'
 
   it('[SPEC:MIR-4] saves the state DB, then the merge bases, then the history', async () => {
     const order: string[] = [];
-    const save = jest.fn(async () => { order.push('state'); });
+    const save = doubles.fn(async () => { order.push('state'); });
     const baseStore = {
-      get: jest.fn(() => undefined), set: jest.fn(), delete: jest.fn(), requestSave: jest.fn(),
-      flush: jest.fn(async () => { order.push('bases'); }),
+      get: doubles.fn(() => undefined), set: doubles.fn(), delete: doubles.fn(), requestSave: doubles.fn(),
+      flush: doubles.fn(async () => { order.push('bases'); }),
     };
     const historyStore = {
-      record: jest.fn(), recent: jest.fn(() => []), since: jest.fn(() => []),
-      save: jest.fn(async () => { order.push('history'); }),
+      record: doubles.fn(), recent: doubles.fn(() => []), since: doubles.fn(() => []),
+      save: doubles.fn(async () => { order.push('history'); }),
     };
     const { engine } = makeEngine({
       tracked: [fstate('gone.md', 'x')], localFiles: ['gone.md'], save, baseStore, historyStore,
@@ -285,7 +286,7 @@ describe('[SPEC:MIR-4] applyRemoteMirror — the sync state is always persisted'
   });
 
   it('[SPEC:MIR-4] does not save when the plan is not ok', async () => {
-    const save = jest.fn(async () => undefined);
+    const save = doubles.fn(async () => undefined);
     const { engine } = makeEngine({ tracked: [fstate('a.md', 'h')], localFiles: ['a.md'], save });
     await engine.applyRemoteMirror(plan({ ok: false, reason: 'network error' }));
     expect(save).not.toHaveBeenCalled();
@@ -301,14 +302,14 @@ describe('[SPEC:MIR-5] applyRemoteMirror — a skipped file changed since the pl
 
   it('[SPEC:MIR-5] leaves the tracked state untouched when the current stat differs', async () => {
     const before = fstate('a.md', 'old-local');
-    const stat = jest.fn(async () => ({ size: 2, mtime: 5 }));
+    const stat = doubles.fn(async () => ({ size: 2, mtime: 5 }));
     const { engine, store } = makeEngine({ tracked: [before], localFiles: ['a.md'], stat });
     await engine.applyRemoteMirror(skippedPlan());
     expect(store.get('a.md')).toEqual(before);
   });
 
   it('[SPEC:MIR-5] records the file as converged when the current stat matches the plan', async () => {
-    const stat = jest.fn(async () => ({ size: 1, mtime: 0 }));
+    const stat = doubles.fn(async () => ({ size: 1, mtime: 0 }));
     const { engine, store } = makeEngine({
       tracked: [fstate('a.md', 'old-local')], localFiles: ['a.md'], stat,
     });
@@ -320,7 +321,7 @@ describe('[SPEC:MIR-5] applyRemoteMirror — a skipped file changed since the pl
 
 describe('[SPEC:MIR-6] applyRemoteMirror — folders are created and tracked', () => {
   const dir = (path: string) => ({ path, fileId: null, etag: null, lastModified: 0 });
-  const trackedPaths = (setDir: jest.Mock) =>
+  const trackedPaths = (setDir: Mock) =>
     setDir.mock.calls.map((c) => (typeof c[0] === 'string' ? c[0] : c[0].path));
 
   it('[SPEC:MIR-6] creates missing folders shallowest first and converges directory tracking', async () => {
@@ -338,7 +339,7 @@ describe('[SPEC:MIR-6] applyRemoteMirror — folders are created and tracked', (
   });
 
   it('[SPEC:MIR-6] records a failed folder creation and continues without tracking it', async () => {
-    const mkdir = jest.fn(async (p: string) => { if (p === 'a') throw new Error('mkdir failed'); });
+    const mkdir = doubles.fn(async (p: string) => { if (p === 'a') throw new Error('mkdir failed'); });
     const { engine, stateDB } = makeEngine({
       tracked: [], localFiles: [], mkdir, folders: ['b'],
     });
@@ -478,61 +479,61 @@ async function makePluginMirrorWorld(input: { remote: Record<string, string>; lo
   const writes: string[] = [];
   const kv: Record<string, string> = {};
   const stateAdapter = {
-    read: jest.fn(async (p: string) => kv[p] ?? ''),
-    write: jest.fn(async (p: string, d: string) => { kv[p] = d; }),
-    exists: jest.fn(async (p: string) => p in kv),
-    remove: jest.fn(async (p: string) => { delete kv[p]; }),
-    rename: jest.fn(async (f: string, t: string) => { kv[t] = kv[f]; delete kv[f]; }),
-    stat: jest.fn(), list: jest.fn(), readBinary: jest.fn(), writeBinary: jest.fn(),
+    read: doubles.fn(async (p: string) => kv[p] ?? ''),
+    write: doubles.fn(async (p: string, d: string) => { kv[p] = d; }),
+    exists: doubles.fn(async (p: string) => p in kv),
+    remove: doubles.fn(async (p: string) => { delete kv[p]; }),
+    rename: doubles.fn(async (f: string, t: string) => { kv[t] = kv[f]; delete kv[f]; }),
+    stat: doubles.fn(), list: doubles.fn(), readBinary: doubles.fn(), writeBinary: doubles.fn(),
   } as unknown as DataAdapter;
   const stateDB = new StateDB(stateAdapter, PLUGIN_DIR, 'dev1');
   await stateDB.load();
   const store = (p: string, d: string): void => { writes.push(p); vault.set(p, d); };
   const sizeOf = (p: string): number => enc.encode(vault.get(p) ?? '').length;
   const localAdapter = {
-    listVaultFiles: jest.fn(() => [...vault.keys()].filter((p) => !p.startsWith('.'))
+    listVaultFiles: doubles.fn(() => [...vault.keys()].filter((p) => !p.startsWith('.'))
       .map((p) => ({ path: p, size: sizeOf(p), mtime: 1 }))),
-    list: jest.fn(async () => ({ files: [], folders: [] })),
-    stat: jest.fn(async (p: string) => (vault.has(p) ? { size: sizeOf(p), mtime: 1 } : null)),
-    exists: jest.fn(async (p: string) => vault.has(p)),
-    read: jest.fn(async (p: string) => vault.get(p) ?? ''),
-    readBinary: jest.fn(async (p: string) => toBuf(vault.get(p) ?? '')),
-    atomicWrite: jest.fn(async (p: string, d: string) => { store(p, d); }),
-    atomicWriteBinary: jest.fn(async (p: string, d: ArrayBuffer) => { store(p, dec.decode(d)); }),
-    writeBinary: jest.fn(async (p: string, d: ArrayBuffer) => { store(p, dec.decode(d)); }),
-    remove: jest.fn(async (p: string) => { vault.delete(p); }),
-    ignore: jest.fn(),
+    list: doubles.fn(async () => ({ files: [], folders: [] })),
+    stat: doubles.fn(async (p: string) => (vault.has(p) ? { size: sizeOf(p), mtime: 1 } : null)),
+    exists: doubles.fn(async (p: string) => vault.has(p)),
+    read: doubles.fn(async (p: string) => vault.get(p) ?? ''),
+    readBinary: doubles.fn(async (p: string) => toBuf(vault.get(p) ?? '')),
+    atomicWrite: doubles.fn(async (p: string, d: string) => { store(p, d); }),
+    atomicWriteBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { store(p, dec.decode(d)); }),
+    writeBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { store(p, dec.decode(d)); }),
+    remove: doubles.fn(async (p: string) => { vault.delete(p); }),
+    ignore: doubles.fn(),
   };
   const remoteInfos = async (): Promise<RemoteFileInfo[]> => Promise.all(Object.entries(input.remote).map(
     async ([path, body]) => ({
       path, fileId: `fid-${path}`, checksum: await sha256(toBuf(body)), etag: null, size: enc.encode(body).length, lastModified: 1,
     })));
   const client = {
-    getFiles: jest.fn(remoteInfos),
-    getDirectories: jest.fn(async () => []),
-    getSyncToken: jest.fn(async () => null),
-    remoteExists: jest.fn(async (p: string) => p in input.remote),
-    recalcChecksum: jest.fn(async () => null),
-    downloadFile: jest.fn(async (p: string) => toBuf(input.remote[p] ?? '')),
+    getFiles: doubles.fn(remoteInfos),
+    getDirectories: doubles.fn(async () => []),
+    getSyncToken: doubles.fn(async () => null),
+    remoteExists: doubles.fn(async (p: string) => p in input.remote),
+    recalcChecksum: doubles.fn(async () => null),
+    downloadFile: doubles.fn(async (p: string) => toBuf(input.remote[p] ?? '')),
   };
   const app = {
     vault: {
       adapter: {
-        exists: jest.fn(async (p: string) => vault.has(p)),
-        remove: jest.fn(async (p: string) => { vault.delete(p); }),
-        mkdir: jest.fn(async () => undefined),
+        exists: doubles.fn(async (p: string) => vault.has(p)),
+        remove: doubles.fn(async (p: string) => { vault.delete(p); }),
+        mkdir: doubles.fn(async () => undefined),
       },
       getAbstractFileByPath: (p: string) => (vault.has(p) ? new TFile(p) : null),
       getAllFolders: () => [],
       configDir: CONFIG_DIR,
     },
-    fileManager: { trashFile: jest.fn(async (f: TFile) => { vault.delete(f.path); }) },
+    fileManager: { trashFile: doubles.fn(async (f: TFile) => { vault.delete(f.path); }) },
   };
   const awaiting = new Set<string>();
   const engine = new SyncEngine({
     app, settings: { ...DEFAULT_SETTINGS, syncOnWifiOnly: false, syncConfigFolder: true, syncedCommunityPlugins: ['p'] },
-    localAdapter, stateDB, statusBar: { setStatus: jest.fn(), setSyncComplete: jest.fn(), setProgress: jest.fn() },
-    webdavFactory: { createClient: jest.fn(async () => ({ client, features: { isNextcloud: true } })) },
+    localAdapter, stateDB, statusBar: { setStatus: doubles.fn(), setSyncComplete: doubles.fn(), setProgress: doubles.fn() },
+    webdavFactory: { createClient: doubles.fn(async () => ({ client, features: { isNextcloud: true } })) },
     pluginDir: PLUGIN_DIR, configDir: CONFIG_DIR, pluginsAwaitingRestart: awaiting,
   } as never);
   return { engine, vault, writes, awaiting };

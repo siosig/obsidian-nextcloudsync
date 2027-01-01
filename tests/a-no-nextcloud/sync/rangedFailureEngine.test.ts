@@ -5,6 +5,7 @@
 // for retry quietly. Either way the next sync converges, and a temporary file left by an earlier interruption is never uploaded.
 // Runs the real SyncEngine over the shared in-memory vault and range-capable fake server; every fault fires once, so the sync
 // after a failure is clean.
+import { describe, it, expect, beforeEach } from '../../testkit';
 import { tmpPathFor } from '../../../src/data/LocalAdapter';
 import type { RangeSupportProbe } from '../../../src/sync/transfer/RangeSupport';
 import { sha256 } from '../../../src/util/hash';

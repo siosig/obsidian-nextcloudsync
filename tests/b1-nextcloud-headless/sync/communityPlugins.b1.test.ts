@@ -1,4 +1,5 @@
 // Layer B — community plugin bundles between two devices against a live Nextcloud (docs/spec.md §7).
+import { describe, it, expect, beforeEach, afterEach } from '../../testkit';
 import { describeLive, LiveEnv } from '../support/env';
 import { setupWorkspace } from '../support/workspace';
 import { cleanupWorkspace, IsolatedWorkspace } from '../support/isolation';
@@ -6,7 +7,7 @@ import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { Device, makeDevice, restartDevice } from '../support/engineDevice';
 import { FakeVault } from '../support/fakeVault';
 import { recordRequests } from '../support/requestRecorder';
-import { Notice } from '../__mocks__/obsidian';
+import { Notice } from '../../fixtures/liveObsidian';
 
 const CONFIG_DIR = '.obsidian';
 const PLUGIN_DIR = '.obsidian/plugins/nextcloud-sync';

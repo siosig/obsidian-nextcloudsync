@@ -3,6 +3,7 @@
 // deletion, so the next sync deleted them on the server for real.
 // The a-layer suites prove the decision; only a live server proves the trashed subtree stops being tracked when a real
 // PROPFIND drives classification and that a genuine deletion still reaches the real trashbin.
+import { it, expect, beforeAll, afterAll, doubles } from '../../testkit';
 import { describeLive } from '../support/env';
 import { setupWorkspace } from '../support/workspace';
 import { cleanupWorkspace, IsolatedWorkspace } from '../support/isolation';
@@ -39,7 +40,7 @@ describeLive('Layer B — guarded delete propagation (feature 086 / issue #46)',
 
     await baseClient.deleteCollection('GDP30');
 
-    const deleteFile = jest.spyOn(a.client, 'deleteFile');
+    const deleteFile = doubles.spyOn(a.client, 'deleteFile');
     await a.sync();
 
     expect(a.vault.localExists('GDP30/a.md')).toBe(false);

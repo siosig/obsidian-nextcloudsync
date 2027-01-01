@@ -1,5 +1,6 @@
 // [SPEC:MIR-1] Regression: planRemoteMirror must lazily connect via ensureClient (like a normal sync),
 // not read a possibly-null this.client, which aborted with "Not signed in" before any sync had run.
+import { describe, it, expect, doubles, type Mock } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { sha256 } from '../../../src/util/hash';
 import {
@@ -19,11 +20,11 @@ function settings(): DavSyncSettings {
 }
 
 function makeEngine(over: {
-  getFiles?: jest.Mock;
+  getFiles?: Mock;
   createThrows?: boolean;
   localFiles?: Array<{ path: string; content: Uint8Array }>;
-  recalcChecksum?: jest.Mock;
-  getDirectories?: jest.Mock;
+  recalcChecksum?: Mock;
+  getDirectories?: Mock;
 }) {
   const feats: NextcloudFeatures = {
     isNextcloud: true, version: '30', hasChecksums: true, hasFilesLocking: false,
@@ -32,15 +33,15 @@ function makeEngine(over: {
   const localFiles = over.localFiles ?? [];
   const byPath = new Map(localFiles.map((f) => [f.path, f.content]));
   const client = {
-    getFiles: over.getFiles ?? jest.fn(async () => [] as RemoteFileInfo[]),
-    recalcChecksum: over.recalcChecksum ?? jest.fn(async () => null),
-    getDirectories: over.getDirectories ?? jest.fn(async () => []),
+    getFiles: over.getFiles ?? doubles.fn(async () => [] as RemoteFileInfo[]),
+    recalcChecksum: over.recalcChecksum ?? doubles.fn(async () => null),
+    getDirectories: over.getDirectories ?? doubles.fn(async () => []),
   };
   const localAdapter = {
     listVaultFiles: () => localFiles.map((f) => ({ path: f.path, size: f.content.byteLength, mtime: 0 })),
-    list: jest.fn(async () => ({ files: [], folders: [] })),
-    stat: jest.fn(async () => null),
-    readBinary: jest.fn(async (p: string) => {
+    list: doubles.fn(async () => ({ files: [], folders: [] })),
+    stat: doubles.fn(async () => null),
+    readBinary: doubles.fn(async (p: string) => {
       const c = byPath.get(p);
       return (c ? c.buffer.slice(c.byteOffset, c.byteOffset + c.byteLength) : new ArrayBuffer(0)) as ArrayBuffer;
     }),
@@ -48,11 +49,11 @@ function makeEngine(over: {
   const vault = { adapter: localAdapter, getAllFolders: () => [] };
   const stateDB = { getFile: () => undefined, getAllFiles: () => [], getAllDirs: () => [] };
   const createClient = over.createThrows
-    ? jest.fn(async () => { throw new Error('no credentials'); })
-    : jest.fn(async () => ({ client, features: feats }));
+    ? doubles.fn(async () => { throw new Error('no credentials'); })
+    : doubles.fn(async () => ({ client, features: feats }));
   const engine = new SyncEngine({
     app: { vault, fileManager: {} }, settings: settings(), localAdapter,
-    stateDB, statusBar: {}, webdavFactory: { createClient }, onFeatures: jest.fn(),
+    stateDB, statusBar: {}, webdavFactory: { createClient }, onFeatures: doubles.fn(),
     pluginDir: '.obsidian/plugins/nextcloud-sync', configDir: '.obsidian',
   } as never);
   return { engine, client, createClient };
@@ -60,7 +61,7 @@ function makeEngine(over: {
 
 describe('[SPEC:MIR-1] SyncEngine.planRemoteMirror — connects on demand', () => {
   it('connects via ensureClient (does not require a prior sync) and classifies the remote', async () => {
-    const getFiles = jest.fn(async () => [remote('a.md', 'ha'), remote('b.md', 'hb')]);
+    const getFiles = doubles.fn(async () => [remote('a.md', 'ha'), remote('b.md', 'hb')]);
     const { engine, createClient } = makeEngine({ getFiles });
     const plan = await engine.planRemoteMirror();
     expect(createClient).toHaveBeenCalledTimes(1); // built the client itself — no "Not signed in"
@@ -74,8 +75,8 @@ describe('[SPEC:MIR-1] SyncEngine.planRemoteMirror — connects on demand', () =
     // is SKIPPED, not re-downloaded (SC-004).
     const content = new TextEncoder().encode('same bytes on both sides');
     const hash = await sha256(content.buffer.slice(0) as ArrayBuffer);
-    const getFiles = jest.fn(async () => [remote('same.md', null)]); // server has no stored checksum
-    const recalcChecksum = jest.fn(async () => hash); // server computes it on demand (no download)
+    const getFiles = doubles.fn(async () => [remote('same.md', null)]); // server has no stored checksum
+    const recalcChecksum = doubles.fn(async () => hash); // server computes it on demand (no download)
     const { engine } = makeEngine({
       getFiles, recalcChecksum,
       localFiles: [{ path: 'same.md', content }],
@@ -95,7 +96,7 @@ describe('[SPEC:MIR-1] SyncEngine.planRemoteMirror — connects on demand', () =
   });
 
   it('returns ok:false when the remote listing throws (abort gate, zero deletions)', async () => {
-    const getFiles = jest.fn(async () => { throw new Error('PROPFIND 500'); });
+    const getFiles = doubles.fn(async () => { throw new Error('PROPFIND 500'); });
     const { engine } = makeEngine({ getFiles });
     const plan = await engine.planRemoteMirror();
     expect(plan.ok).toBe(false);
@@ -104,7 +105,7 @@ describe('[SPEC:MIR-1] SyncEngine.planRemoteMirror — connects on demand', () =
   });
 
   it('[SPEC:MIR-6] returns ok:false with zero deletions or creations when the folder listing throws', async () => {
-    const getDirectories = jest.fn(async () => { throw new Error('boom'); });
+    const getDirectories = doubles.fn(async () => { throw new Error('boom'); });
     const { engine } = makeEngine({
       getDirectories,
       localFiles: [{ path: 'keepme.md', content: new TextEncoder().encode('local only') }],
@@ -122,7 +123,7 @@ describe('[SPEC:MIR-1] SyncEngine.planRemoteMirror — connects on demand', () =
     // Mirror-from-remote deletes whatever the listing does not hold, so a root 404 read as "[]" would plan the
     // deletion of every local file. The typed throw routes it through the abort gate, which keeps the plan
     // empty: it must stay `ok:false`, never "mirror an empty server". The repair is the sync path's (VRR-1).
-    const getFiles = jest.fn(async (): Promise<RemoteFileInfo[]> => { throw new RemoteRootMissingError(); });
+    const getFiles = doubles.fn(async (): Promise<RemoteFileInfo[]> => { throw new RemoteRootMissingError(); });
     const { engine } = makeEngine({
       getFiles,
       localFiles: [{ path: 'keepme.md', content: new TextEncoder().encode('local only') }],
@@ -139,7 +140,7 @@ describe('[SPEC:MIR-1] SyncEngine.planRemoteMirror — connects on demand', () =
 
 describe('[SPEC:EXCL-ALIAS-4] SyncEngine.planRemoteMirror — another spelling of a protected folder is out of scope', () => {
   it('plans no download for a server path under another spelling of .git, .trash or the config folder', async () => {
-    const getFiles = jest.fn(async () => [
+    const getFiles = doubles.fn(async () => [
       remote('a.md', 'ha'),
       remote('.Obsidian/snippets/a.css', 'h1'),
       remote('OBSIDI~1/snippets/a.css', 'h2'),

@@ -4,6 +4,7 @@
 // the result, none when it stops at the planning stage (nothing was transferred), and one before the error is
 // rethrown when applying the plan fails. The world holds no local-only file, so nothing is deleted and the
 // only thing under test is the notice. The remote has two over-the-limit files and one file within the limit.
+import { describe, it, expect, beforeEach, afterEach, doubles } from '../../../testkit';
 import {
   buildOversizeWorld, LIMIT_MB, OVER, UNDER, notices, skipNotices, perFileSizeNotices, sessionLogLines,
 } from '../../support/oversizeWorld';
@@ -19,7 +20,7 @@ beforeEach(() => {
   (globalThis as { navigator?: unknown }).navigator ??= {};
   notices().length = 0;
 });
-afterEach(() => { jest.restoreAllMocks(); });
+afterEach(() => { doubles.restoreAllMocks(); });
 
 describe('[SPEC:OSN-11][SPEC:OSN-1] Mirror from remote shows one count notice for the files it skipped', () => {
   it('[SPEC:OSN-11][SPEC:OSN-1] shows one notice after the result and no per-file notice', async () => {
@@ -59,7 +60,7 @@ describe('[SPEC:OSN-11][SPEC:OSN-1] Mirror from remote shows one count notice fo
     const w = await buildOversizeWorld({ remote: REMOTE_WITH_OVER });
     const plan = await w.engine.planRemoteMirror();
     expect(plan.ok).toBe(true);
-    jest.spyOn(w.stateDB, 'setRemoteRootEtag').mockImplementation(() => { throw new Error('boom'); });
+    doubles.spyOn(w.stateDB, 'setRemoteRootEtag').mockImplementation(() => { throw new Error('boom'); });
 
     await expect(w.engine.applyRemoteMirror(plan)).rejects.toThrow('boom');
 

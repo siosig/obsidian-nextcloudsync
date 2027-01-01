@@ -1,3 +1,4 @@
+import { describe, it, expect } from '../../testkit';
 import { DEFAULT_SETTINGS } from '../../../src/types';
 import { hostToken } from '../../../src/util/hostToken';
 import { debugLogPath } from '../../../src/util/logPaths';

@@ -3,6 +3,7 @@
 // src/ carries no un-wired prototype. Measures round-trips, transferred bytes and wall time for four scenarios; run
 // with `pnpm test:b1 -- etagSkip.perf`. Skips when live env is absent; builds an isolated tree and deletes it.
 
+import { it, expect, beforeAll, afterAll } from '../../testkit';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { hrefToRelative } from '../../../src/network/remotePath';
 import { describeLive } from '../support/env';

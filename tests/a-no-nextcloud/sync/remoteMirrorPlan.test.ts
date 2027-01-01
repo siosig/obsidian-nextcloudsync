@@ -1,3 +1,4 @@
+import { describe, it, expect } from '../../testkit';
 import { buildMirrorPlan, LocalFileEntry } from '../../../src/sync/mirrorPlan';
 import { RemoteDirInfo, RemoteFileInfo } from '../../../src/types';
 

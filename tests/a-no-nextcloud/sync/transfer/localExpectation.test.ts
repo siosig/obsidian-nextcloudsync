@@ -1,6 +1,7 @@
 // Direct tests for the local-expectation helpers (docs/spec.md §5.3b): what a remote-to-local write assumed about
 // the local file, the content check that runs after the remote body was fetched, and the deferral that keeps an
 // edit saved during the transfer intact. The engine-level behaviour is covered by editDuringTransfer.test.ts.
+import { describe, it, expect, beforeAll, doubles } from '../../../testkit';
 import {
   EXPECT_ABSENT,
   EXPECT_OVERWRITE,
@@ -102,10 +103,10 @@ describe('[SPEC:ETG-5] deferChangedDuringTransfer', () => {
   });
 
   function build(base: FileState | undefined, withLogger = true) {
-    const setFile = jest.fn<void, [FileState]>();
-    const getFile = jest.fn((p: string) => (p === PATH ? base : undefined));
-    const queueRetry = jest.fn<void, [string]>();
-    const log = jest.fn<Promise<void>, [string]>(async () => undefined);
+    const setFile = doubles.fn<void, [FileState]>();
+    const getFile = doubles.fn((p: string) => (p === PATH ? base : undefined));
+    const queueRetry = doubles.fn<void, [string]>();
+    const log = doubles.fn<Promise<void>, [string]>(async () => undefined);
     const deps = {
       stateDB: { getFile, setFile },
       queueRetry,

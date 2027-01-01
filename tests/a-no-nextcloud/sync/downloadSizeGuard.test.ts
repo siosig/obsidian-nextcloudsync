@@ -6,6 +6,7 @@
 // The download-side skips (DSG-1..DSG-3) show no toast of their own: each is recorded once in
 // `summary.oversizeSkippedPaths` and counted in the per-sync notice (docs/spec.md §9.4a).
 import { DataAdapter, Notice } from 'obsidian';
+import { describe, it, expect, beforeEach, doubles } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { EXPECT_OVERWRITE, type LocalExpectation } from '../../../src/sync/transfer/localExpectation';
 import { StateDB } from '../../../src/data/StateDB';
@@ -18,13 +19,13 @@ const PLUGIN_DIR = '.obsidian/plugins/obsidian-nextcloudsync';
 function makeStateAdapter(files: Record<string, string> = {}): DataAdapter {
   const store = { ...files };
   return {
-    read: jest.fn(async (p: string) => store[p] ?? ''),
-    write: jest.fn(async (p: string, d: string) => { store[p] = d; }),
-    readBinary: jest.fn(), writeBinary: jest.fn(),
-    exists: jest.fn(async (p: string) => p in store),
-    remove: jest.fn(async (p: string) => { delete store[p]; }),
-    rename: jest.fn(async (f: string, t: string) => { store[t] = store[f]; delete store[f]; }),
-    stat: jest.fn(), list: jest.fn(),
+    read: doubles.fn(async (p: string) => store[p] ?? ''),
+    write: doubles.fn(async (p: string, d: string) => { store[p] = d; }),
+    readBinary: doubles.fn(), writeBinary: doubles.fn(),
+    exists: doubles.fn(async (p: string) => p in store),
+    remove: doubles.fn(async (p: string) => { delete store[p]; }),
+    rename: doubles.fn(async (f: string, t: string) => { store[t] = store[f]; delete store[f]; }),
+    stat: doubles.fn(), list: doubles.fn(),
   } as unknown as DataAdapter;
 }
 
@@ -47,7 +48,7 @@ async function buildEngine(maxFileSizeMB: number, localAdapter: Record<string, u
     // The file on disk before a download holds other bytes: a body equal to it would not be written
     // (docs/spec.md §5.3a), and these tests are about downloads that do write.
     app: {}, settings: { ...DEFAULT_SETTINGS, maxFileSizeMB },
-    localAdapter: { readBinary: jest.fn(async () => new ArrayBuffer(0)), ...localAdapter },
+    localAdapter: { readBinary: doubles.fn(async () => new ArrayBuffer(0)), ...localAdapter },
     stateDB, statusBar: {}, webdavFactory: {}, pluginDir: PLUGIN_DIR, configDir: '.obsidian',
   } as never);
   return { engine, stateDB };
@@ -61,11 +62,11 @@ beforeEach(() => { notices().length = 0; });
 
 describe('[SPEC:DSG-1][SPEC:OSN-1] sync download skips an oversized remote before the GET', () => {
   it('does not fetch, does not write, does not advance Base, no retry, no error', async () => {
-    const atomicWriteBinary = jest.fn();
-    const { engine, stateDB } = await buildEngine(20, { atomicWriteBinary, stat: jest.fn() });
+    const atomicWriteBinary = doubles.fn();
+    const { engine, stateDB } = await buildEngine(20, { atomicWriteBinary, stat: doubles.fn() });
     const base: FileState = { path: 'big.bin', localHash: 'h', remoteId: 'e-old', idType: 'etag', size: 1, mtime: 1, remoteFileId: 'f', isConflicted: false };
     stateDB.setFile(base);
-    const client = { downloadFile: jest.fn(async () => buf(0)) };
+    const client = { downloadFile: doubles.fn(async () => buf(0)) };
     (engine as unknown as { client: unknown }).client = client;
 
     const summary = makeSummary();
@@ -85,11 +86,11 @@ describe('[SPEC:DSG-1][SPEC:OSN-1] sync download skips an oversized remote befor
 
 describe('[SPEC:DSG-2][SPEC:OSN-1] delete-vs-edit restore routes through the same guard', () => {
   it('does not fetch the oversized remote when restoring a remotely-edited deleted file', async () => {
-    const { engine, stateDB } = await buildEngine(20, { atomicWriteBinary: jest.fn(), stat: jest.fn() });
+    const { engine, stateDB } = await buildEngine(20, { atomicWriteBinary: doubles.fn(), stat: doubles.fn() });
     // serverHash (remote.checksum) differs from base.localHash → restore branch → downloadFile().
     const base: FileState = { path: 'big.bin', localHash: 'orig', remoteId: 'r', idType: 'sha256', size: 1, mtime: 1, remoteFileId: 'f', isConflicted: false };
     stateDB.setFile(base);
-    const client = { downloadFile: jest.fn(async () => buf(0)), deleteFile: jest.fn() };
+    const client = { downloadFile: doubles.fn(async () => buf(0)), deleteFile: doubles.fn() };
     (engine as unknown as { client: unknown }).client = client;
 
     const remote = remoteOf('big.bin', 30 * MB, { checksum: 'different' });
@@ -107,10 +108,10 @@ describe('[SPEC:DSG-2][SPEC:OSN-1] delete-vs-edit restore routes through the sam
 
 describe('[SPEC:DSG-3][SPEC:OSN-1] conflict (both changed) with oversized remote (FR-010)', () => {
   it('skips the merge download, keeps local, flags conflicted, no retry, no error', async () => {
-    const { engine, stateDB } = await buildEngine(20, { stat: jest.fn(), read: jest.fn(), readBinary: jest.fn() });
+    const { engine, stateDB } = await buildEngine(20, { stat: doubles.fn(), read: doubles.fn(), readBinary: doubles.fn() });
     const base: FileState = { path: 'big.bin', localHash: 'lh', remoteId: 'rh', idType: 'sha256', size: 1, mtime: 1, remoteFileId: 'f', isConflicted: false };
     stateDB.setFile(base);
-    const client = { downloadFile: jest.fn() };
+    const client = { downloadFile: doubles.fn() };
     (engine as unknown as { client: unknown }).client = client;
 
     const summary = makeSummary();
@@ -130,8 +131,8 @@ describe('[SPEC:DSG-3][SPEC:OSN-1] conflict (both changed) with oversized remote
 
 describe('[SPEC:DSG-4] compare/diff preview with oversized remote (FR-011)', () => {
   it('does not fetch the body; shows metadata only (no line diff)', async () => {
-    const { engine } = await buildEngine(20, { stat: jest.fn(async () => null), readBinary: jest.fn() });
-    const client = { getFiles: jest.fn(async () => [remoteOf('big.bin', 30 * MB)]), downloadFile: jest.fn() };
+    const { engine } = await buildEngine(20, { stat: doubles.fn(async () => null), readBinary: doubles.fn() });
+    const client = { getFiles: doubles.fn(async () => [remoteOf('big.bin', 30 * MB)]), downloadFile: doubles.fn() };
     (engine as unknown as { client: unknown }).client = client;
     (engine as unknown as { features: unknown }).features = { isNextcloud: true };
 
@@ -149,8 +150,8 @@ describe('[SPEC:DSG-4] compare/diff preview with oversized remote (FR-011)', () 
 
 describe('[SPEC:DSG-5] manual pull with oversized remote (FR-011)', () => {
   it('throws a clear error and never fetches the body', async () => {
-    const { engine } = await buildEngine(20, { stat: jest.fn(async () => null) });
-    const client = { getFiles: jest.fn(async () => [remoteOf('big.bin', 30 * MB)]), downloadFile: jest.fn() };
+    const { engine } = await buildEngine(20, { stat: doubles.fn(async () => null) });
+    const client = { getFiles: doubles.fn(async () => [remoteOf('big.bin', 30 * MB)]), downloadFile: doubles.fn() };
     (engine as unknown as { client: unknown }).client = client;
     (engine as unknown as { features: unknown }).features = { isNextcloud: true };
 
@@ -161,12 +162,12 @@ describe('[SPEC:DSG-5] manual pull with oversized remote (FR-011)', () => {
 
 describe('[SPEC:DSG-6] maxFileSizeMB = 0 is unlimited (desktop default, FR-008)', () => {
   it('downloads regardless of size', async () => {
-    const atomicWriteBinary = jest.fn(async () => undefined);
+    const atomicWriteBinary = doubles.fn(async () => undefined);
     const { engine } = await buildEngine(0, {
       atomicWriteBinary,
-      stat: jest.fn(async () => ({ size: 10, mtime: 0 })),
+      stat: doubles.fn(async () => ({ size: 10, mtime: 0 })),
     });
-    const client = { downloadFile: jest.fn(async () => buf(10)) };
+    const client = { downloadFile: doubles.fn(async () => buf(10)) };
     (engine as unknown as { client: unknown }).client = client;
 
     const summary = makeSummary();
@@ -180,12 +181,12 @@ describe('[SPEC:DSG-6] maxFileSizeMB = 0 is unlimited (desktop default, FR-008)'
 
 describe('[SPEC:DSG-7] size exactly at the cap is allowed (boundary)', () => {
   it('downloads when remote.size === cap (not over)', async () => {
-    const atomicWriteBinary = jest.fn(async () => undefined);
+    const atomicWriteBinary = doubles.fn(async () => undefined);
     const { engine } = await buildEngine(20, {
       atomicWriteBinary,
-      stat: jest.fn(async () => ({ size: 10, mtime: 0 })),
+      stat: doubles.fn(async () => ({ size: 10, mtime: 0 })),
     });
-    const client = { downloadFile: jest.fn(async () => buf(10)) };
+    const client = { downloadFile: doubles.fn(async () => buf(10)) };
     (engine as unknown as { client: unknown }).client = client;
 
     const summary = makeSummary();
@@ -198,20 +199,20 @@ describe('[SPEC:DSG-7] size exactly at the cap is allowed (boundary)', () => {
 
 describe('[SPEC:DSG-8] self-healing: raising the cap downloads the once-skipped file (FR-006/SC-005)', () => {
   it('skips while over the cap, then downloads after the cap is raised', async () => {
-    const atomicWriteBinary = jest.fn(async () => undefined);
+    const atomicWriteBinary = doubles.fn(async () => undefined);
     const settings = { ...DEFAULT_SETTINGS, maxFileSizeMB: 20 };
     const stateDB = new StateDB(makeStateAdapter(), PLUGIN_DIR, 'dev-1');
     await stateDB.load();
     const engine = new SyncEngine({
       app: {}, settings,
       localAdapter: {
-        atomicWriteBinary, stat: jest.fn(async () => ({ size: 10, mtime: 0 })),
+        atomicWriteBinary, stat: doubles.fn(async () => ({ size: 10, mtime: 0 })),
         // Other bytes on disk, so the download really writes (docs/spec.md §5.3a).
-        readBinary: jest.fn(async () => new ArrayBuffer(0)),
+        readBinary: doubles.fn(async () => new ArrayBuffer(0)),
       },
       stateDB, statusBar: {}, webdavFactory: {}, pluginDir: PLUGIN_DIR, configDir: '.obsidian',
     } as never);
-    const client = { downloadFile: jest.fn(async () => buf(10)) };
+    const client = { downloadFile: doubles.fn(async () => buf(10)) };
     (engine as unknown as { client: unknown }).client = client;
 
     const remote = remoteOf('healme.bin', 30 * MB);

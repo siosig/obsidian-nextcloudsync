@@ -5,13 +5,14 @@
 // that yields nothing (null or '') fails closed with CredentialsNotFoundError before any request is sent.
 import type { App } from 'obsidian';
 import { requestUrl } from 'obsidian';
+import { describe, it, expect, beforeEach, afterEach, doubles, type Mock } from '../../testkit';
 import { WebDAVFactory } from '../../../src/network/WebDAVFactory';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { StandardWebDAVClient } from '../../../src/network/StandardWebDAVClient';
 import { loadAppPassword } from '../../../src/settings/SettingTab';
 import { AppPasswordReader, CredentialsNotFoundError, DEFAULT_SETTINGS, DavSyncSettings } from '../../../src/types';
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 const MULTISTATUS = '<d:multistatus xmlns:d="DAV:"></d:multistatus>';
 const DEFAULT_SECRET_ID = 'obsidian-nextcloudsync-password';
@@ -19,7 +20,7 @@ const DEFAULT_SECRET_ID = 'obsidian-nextcloudsync-password';
 let secrets: Map<string, string>;
 let settings: DavSyncSettings;
 let app: App;
-let connectSpy: jest.SpyInstance | undefined;
+let connectSpy: Mock | undefined;
 
 function res(status: number, body: Partial<{ text: string; json: unknown }> = {}) {
   return Promise.resolve({
@@ -149,7 +150,7 @@ describe('[SPEC:APW-3] a password that cannot be resolved fails closed before an
     expect(mockRequestUrl).toHaveBeenCalledTimes(0);
   });
 
-  describe.each(CLIENTS)('%s client after connect', (_name, answers) => {
+  describe.each(CLIENTS)('%s client after connect', (_name, answers, _ClientClass) => {
     it.each([null, ''])('a request rejects without reaching the transport when the reader starts returning %p', async (value) => {
       serveProbes(answers);
       let pw: string | null = 'old';
@@ -202,7 +203,7 @@ describe('[SPEC:APW-3] a password that cannot be resolved fails closed before an
 
   it('a password that vanishes during connect is not read as "not Nextcloud": no retry with the standard client', async () => {
     serveProbes(NEXTCLOUD_ANSWERS);
-    connectSpy = jest.spyOn(StandardWebDAVClient.prototype, 'connect');
+    connectSpy = doubles.spyOn(StandardWebDAVClient.prototype, 'connect');
     let reads = 0;
     // The factory's own check sees 'old'; the capabilities probe inside NextcloudClient.connect then sees nothing.
     const reader: AppPasswordReader = () => (reads++ === 0 ? 'old' : null);
@@ -224,7 +225,7 @@ describe('[SPEC:APW-3] a password that cannot be resolved fails closed before an
     expect(mockRequestUrl).toHaveBeenCalledTimes(0);
   });
 
-  describe.each(CLIENTS)('%s client after connect, reader throws', (_name, answers) => {
+  describe.each(CLIENTS)('%s client after connect, reader throws', (_name, answers, _ClientClass) => {
     it('a request rejects with the reader\'s own error after connect, without reaching the transport', async () => {
       serveProbes(answers);
       const boom = new Error('secret storage unavailable');

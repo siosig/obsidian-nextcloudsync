@@ -1,3 +1,4 @@
+import { describe, it, expect, doubles } from '../../testkit';
 import { LocalAdapter } from '../../../src/data/LocalAdapter';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { TFile, Vault, DataAdapter } from 'obsidian';
@@ -33,25 +34,25 @@ function makeDataAdapterWithDotPaths(): DataAdapter {
   };
 
   return {
-    read: jest.fn(),
-    write: jest.fn(),
-    readBinary: jest.fn(async () => new ArrayBuffer(0)),
-    writeBinary: jest.fn(),
-    exists: jest.fn(async () => false),
-    remove: jest.fn(),
-    rename: jest.fn(),
-    mkdir: jest.fn(),
-    stat: jest.fn(async (path: string) => statMap[path] ?? null),
-    list: jest.fn(async (path: string) => listMap[path] ?? { files: [], folders: [] }),
+    read: doubles.fn(),
+    write: doubles.fn(),
+    readBinary: doubles.fn(async () => new ArrayBuffer(0)),
+    writeBinary: doubles.fn(),
+    exists: doubles.fn(async () => false),
+    remove: doubles.fn(),
+    rename: doubles.fn(),
+    mkdir: doubles.fn(),
+    stat: doubles.fn(async (path: string) => statMap[path] ?? null),
+    list: doubles.fn(async (path: string) => listMap[path] ?? { files: [], folders: [] }),
   } as unknown as DataAdapter;
 }
 
 function makeVault(files: TFile[], adapter: DataAdapter): Vault {
   return {
     adapter,
-    getAbstractFileByPath: jest.fn(() => null),
-    getFiles: jest.fn(() => files),
-    trash: jest.fn(),
+    getAbstractFileByPath: doubles.fn(() => null),
+    getFiles: doubles.fn(() => files),
+    trash: doubles.fn(),
   } as unknown as Vault;
 }
 

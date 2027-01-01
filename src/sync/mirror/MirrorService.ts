@@ -2,7 +2,8 @@
 // sees no difference. Planning and applying are separate calls; a plan that could not be built reliably
 // returns `ok: false` with no actions, so a failed remote listing yields ZERO deletions.
 import { App } from 'obsidian';
-import { FileState, RemoteFileInfo, RemoteDirInfo, SyncSessionSummary } from '../../types';
+import { RemoteFileInfo, RemoteDirInfo, SyncSessionSummary } from '../../types';
+import { remoteIdOf } from '../remoteIdentity';
 import { buildMirrorPlan, MirrorPlan, MirrorResult, LocalFileEntry } from '../mirrorPlan';
 import { planStateConvergence, planDirConvergence, leftoverFileState } from './convergence';
 import { LocalAdapter } from '../../data/LocalAdapter';
@@ -26,7 +27,7 @@ import { sha256 } from '../../util/hash';
 import { partitionPluginManifestsLast } from '../plugins/pluginPaths';
 
 // A port because the counters are shared with an ordinary sync; the status bar must show one notion of progress.
-export interface MirrorProgress {
+interface MirrorProgress {
   begin(total: number): void;
   tick(): number;
 }
@@ -58,8 +59,14 @@ export interface MirrorDeps {
   logger?: Pick<FileLogger, 'log'>;
 }
 
+interface FailedDelete {
+  path: string;
+  message: string;
+  isDir: boolean;
+}
+
 // Path reported in MirrorResult.errors when the final state save fails (it belongs to no file).
-export const STATE_SAVE_ERROR_PATH = '(state save)';
+const STATE_SAVE_ERROR_PATH = '(state save)';
 
 export class MirrorService {
   constructor(private readonly deps: MirrorDeps) {}
@@ -167,110 +174,11 @@ export class MirrorService {
         await this.deps.plugins.prepare(client, plan.remoteFiles);
         await this.runDownloads(client, plan, summary, result, tick);
 
-        // Failures are judged after every deletion ran: a path can still disappear with its parent folder.
-        const failedDeletes: Array<{ path: string; message: string; isDir: boolean }> = [];
-        const removeLocal = async (path: string, isDir: boolean): Promise<void> => {
-          try {
-            const outcome = await this.deps.deletion.processRemoteDeletion(path, summary);
-            if (outcome.status === 'deleted') result.deleted++;
-            else if (outcome.status === 'failed') failedDeletes.push({ path, message: outcome.message, isDir });
-          } catch (err) {
-            failedDeletes.push({ path, message: (err as Error).message, isDir });
-          }
-          tick();
-        };
-        for (const path of plan.deleteFiles.filter((p) => !this.deps.isSystemExcluded(p))) await removeLocal(path, false);
-        // Local-only folders, child to parent. Dir tracking is dropped inside processRemoteDeletion with the subtree's.
-        for (const path of plan.deleteDirs) await removeLocal(path, true);
-
-        const leftoverFiles = new Set<string>();
-        const leftoverDirs = new Set<string>();
-        for (const f of failedDeletes) {
-          // The disk answers, not the vault index; an unanswerable check counts as still present (docs/spec.md §8a.1).
-          if ((await probeLocalPresence(this.deps.app.vault.adapter, f.path, this.deps.logger)) === 'present') {
-            result.errors.push({ path: f.path, message: f.message });
-            (f.isDir ? leftoverDirs : leftoverFiles).add(f.path);
-          } else {
-            result.deleted++;
-          }
-        }
-
-        // Remote folders missing locally; progress is not ticked because creation is not part of the total.
-        for (const path of plan.createDirs) {
-          try {
-            await mkdirGuarded(this.deps.app.vault, path);
-            result.createdDirs++;
-          } catch (err) {
-            result.errors.push({ path, message: (err as Error).message });
-          }
-        }
-
-        const { toTrack, toDrop } = planStateConvergence(
-          plan.remoteFiles,
-          new Set(plan.downloads.map((d) => d.path)),
-          this.deps.stateDB.getAllFiles().map((f) => f.path),
-          (p) => this.deps.isSystemExcluded(p),
-          leftoverFiles,
-        );
-        const plannedByPath = new Map(plan.skipped.map((s) => [s.path, s] as const));
-        // Skipped files (content already matched) never ran downloadFile; track them as unchanged
-        // (localHash === remoteId), else the next sync reads them as a conflict.
-        for (const remote of toTrack) {
-          const remoteId = remote.checksum ?? remote.etag ?? String(remote.size);
-          const idType: FileState['idType'] = remote.checksum ? 'sha256' : (remote.etag ? 'etag' : 'size');
-          // A file that changed after the plan was built must not be marked converged: the next sync decides.
-          const planned = plannedByPath.get(remote.path);
-          const nowStat = await this.deps.localAdapter.stat(remote.path);
-          if (!planned || !nowStat || nowStat.size !== planned.size || nowStat.mtime !== planned.mtime) {
-            void this.deps.logger?.log(`mirror: ${remote.path} changed locally since the plan — left for the next sync`);
-            continue;
-          }
-          const existing = this.deps.stateDB.getFile(remote.path);
-          const localHash = remote.checksum ?? existing?.localHash ?? remoteId;
-          // nowStat is the signature source: it matched the plan and no read follows (docs/spec.md §5.3b).
-          this.deps.stateDB.setFile(withPreReadSignature({
-            path: remote.path, localHash, remoteId, idType,
-            size: remote.size, mtime: remote.lastModified || (existing?.mtime ?? 0),
-            remoteFileId: remote.fileId, isConflicted: false,
-          }, nowStat, remote.lastModified));
-        }
-        // Also clears entries whose local file was already absent but still tracked.
-        for (const path of toDrop) {
-          this.deps.stateDB.deleteFile(path);
-          this.deps.mergeBase.drop(path);
-        }
-        // A leftover stays tracked at its current content, so the next sync retries the deletion instead of uploading it.
-        for (const path of leftoverFiles) {
-          const st = await this.deps.localAdapter.stat(path);
-          if (!st) continue;
-          let localHash = '';
-          try {
-            localHash = await sha256(await this.deps.localAdapter.readBinary(path));
-          } catch {
-            localHash = '';
-          }
-          const remoteFileId = this.deps.stateDB.getFile(path)?.remoteFileId ?? null;
-          // st was taken before the read above, so the signature is never newer than the hashed bytes (docs/spec.md §5.3b).
-          this.deps.stateDB.setFile(withPreReadSignature(leftoverFileState(path, localHash, st, remoteFileId), st));
-        }
-        // Walked again after the deletions and creations above: tracking follows the folders that are on the disk now.
-        const unindexedNow = new Set<string>();
-        await this.deps.localScanner.collectLocalStats(new Map(), unindexedNow);
-        await this.deps.enumerateIncludedConfigPaths(unindexedNow);
-        const localDirsNow = localFolderSet(this.deps.app.vault, unindexedNow);
-        const dirs = planDirConvergence(
-          plan.remoteDirs,
-          localDirsNow,
-          this.deps.stateDB.getAllDirs().map((d) => d.path),
-          (p) => this.deps.isSystemExcluded(p),
-          leftoverDirs,
-        );
-        for (const d of dirs.toTrack) this.deps.stateDB.setDir({ path: d.path, remoteFileId: d.remoteFileId });
-        for (const path of dirs.toDrop) this.deps.stateDB.deleteDir(path);
-        // A leftover folder stays tracked: untracked it would be created on the server by the next sync.
-        for (const path of leftoverDirs) {
-          this.deps.stateDB.setDir({ path, remoteFileId: this.deps.stateDB.getDir(path)?.remoteFileId ?? null });
-        }
+        const failedDeletes = await this.deleteLocalOnly(plan, summary, result, tick);
+        const { leftoverFiles, leftoverDirs } = await this.judgeFailedDeletes(failedDeletes, result);
+        await this.createMissingDirs(plan, result);
+        await this.convergeFiles(plan, leftoverFiles);
+        await this.convergeDirs(plan, leftoverDirs);
         // Force a real full scan next sync so convergence is verified without a short-circuit.
         this.deps.stateDB.setRemoteRootEtag(null);
         this.deps.stateDB.setSyncToken('');
@@ -294,6 +202,132 @@ export class MirrorService {
     return result;
   }
 
+  private async deleteLocalOnly(
+    plan: MirrorPlan, summary: SyncSessionSummary, result: MirrorResult, tick: () => void,
+  ): Promise<FailedDelete[]> {
+    // Failures are judged after every deletion ran: a path can still disappear with its parent folder.
+    const failedDeletes: FailedDelete[] = [];
+    const removeLocal = async (path: string, isDir: boolean): Promise<void> => {
+      try {
+        const outcome = await this.deps.deletion.processRemoteDeletion(path, summary);
+        if (outcome.status === 'deleted') result.deleted++;
+        else if (outcome.status === 'failed') failedDeletes.push({ path, message: outcome.message, isDir });
+      } catch (err) {
+        failedDeletes.push({ path, message: (err as Error).message, isDir });
+      }
+      tick();
+    };
+    for (const path of plan.deleteFiles.filter((p) => !this.deps.isSystemExcluded(p))) await removeLocal(path, false);
+    // Local-only folders, child to parent. Dir tracking is dropped inside processRemoteDeletion with the subtree's.
+    for (const path of plan.deleteDirs) await removeLocal(path, true);
+    return failedDeletes;
+  }
+
+  // Sorts the failed deletions into what is really left on the disk and what is gone after all.
+  private async judgeFailedDeletes(
+    failed: FailedDelete[], result: MirrorResult,
+  ): Promise<{ leftoverFiles: Set<string>; leftoverDirs: Set<string> }> {
+    const leftoverFiles = new Set<string>();
+    const leftoverDirs = new Set<string>();
+    for (const f of failed) {
+      // The disk answers, not the vault index; an unanswerable check counts as still present (docs/spec.md §8a.1).
+      if ((await probeLocalPresence(this.deps.app.vault.adapter, f.path, this.deps.logger)) === 'present') {
+        result.errors.push({ path: f.path, message: f.message });
+        (f.isDir ? leftoverDirs : leftoverFiles).add(f.path);
+      } else {
+        result.deleted++;
+      }
+    }
+    return { leftoverFiles, leftoverDirs };
+  }
+
+  // Remote folders missing locally; progress is not ticked because creation is not part of the total.
+  private async createMissingDirs(plan: MirrorPlan, result: MirrorResult): Promise<void> {
+    for (const path of plan.createDirs) {
+      try {
+        await mkdirGuarded(this.deps.app.vault, path);
+        result.createdDirs++;
+      } catch (err) {
+        result.errors.push({ path, message: (err as Error).message });
+      }
+    }
+  }
+
+  private async convergeFiles(plan: MirrorPlan, leftoverFiles: ReadonlySet<string>): Promise<void> {
+    const { toTrack, toDrop } = planStateConvergence(
+      plan.remoteFiles,
+      new Set(plan.downloads.map((d) => d.path)),
+      this.deps.stateDB.getAllFiles().map((f) => f.path),
+      (p) => this.deps.isSystemExcluded(p),
+      leftoverFiles,
+    );
+    const plannedByPath = new Map(plan.skipped.map((s) => [s.path, s] as const));
+    // Skipped files (content already matched) never ran downloadFile; track them as unchanged
+    // (localHash === remoteId), else the next sync reads them as a conflict.
+    for (const remote of toTrack) {
+      const { remoteId, idType } = remoteIdOf(remote);
+      // A file that changed after the plan was built must not be marked converged: the next sync decides.
+      const planned = plannedByPath.get(remote.path);
+      const nowStat = await this.deps.localAdapter.stat(remote.path);
+      if (!planned || !nowStat || nowStat.size !== planned.size || nowStat.mtime !== planned.mtime) {
+        void this.deps.logger?.log(`mirror: ${remote.path} changed locally since the plan — left for the next sync`);
+        continue;
+      }
+      const existing = this.deps.stateDB.getFile(remote.path);
+      const localHash = remote.checksum ?? existing?.localHash ?? remoteId;
+      // nowStat is the signature source: it matched the plan and no read follows (docs/spec.md §5.3b).
+      this.deps.stateDB.setFile(withPreReadSignature({
+        path: remote.path, localHash, remoteId, idType,
+        size: remote.size, mtime: remote.lastModified || (existing?.mtime ?? 0),
+        remoteFileId: remote.fileId, isConflicted: false,
+      }, nowStat, remote.lastModified));
+    }
+    // Also clears entries whose local file was already absent but still tracked.
+    for (const path of toDrop) {
+      this.deps.stateDB.deleteFile(path);
+      this.deps.mergeBase.drop(path);
+    }
+    await this.trackLeftoverFiles(leftoverFiles);
+  }
+
+  // A leftover stays tracked at its current content, so the next sync retries the deletion instead of uploading it.
+  private async trackLeftoverFiles(leftoverFiles: ReadonlySet<string>): Promise<void> {
+    for (const path of leftoverFiles) {
+      const st = await this.deps.localAdapter.stat(path);
+      if (!st) continue;
+      let localHash: string;
+      try {
+        localHash = await sha256(await this.deps.localAdapter.readBinary(path));
+      } catch {
+        localHash = '';
+      }
+      const remoteFileId = this.deps.stateDB.getFile(path)?.remoteFileId ?? null;
+      // st was taken before the read above, so the signature is never newer than the hashed bytes (docs/spec.md §5.3b).
+      this.deps.stateDB.setFile(withPreReadSignature(leftoverFileState(path, localHash, st, remoteFileId), st));
+    }
+  }
+
+  private async convergeDirs(plan: MirrorPlan, leftoverDirs: ReadonlySet<string>): Promise<void> {
+    // Walked again after the deletions and creations above: tracking follows the folders that are on the disk now.
+    const unindexedNow = new Set<string>();
+    await this.deps.localScanner.collectLocalStats(new Map(), unindexedNow);
+    await this.deps.enumerateIncludedConfigPaths(unindexedNow);
+    const localDirsNow = localFolderSet(this.deps.app.vault, unindexedNow);
+    const dirs = planDirConvergence(
+      plan.remoteDirs,
+      localDirsNow,
+      this.deps.stateDB.getAllDirs().map((d) => d.path),
+      (p) => this.deps.isSystemExcluded(p),
+      leftoverDirs,
+    );
+    for (const d of dirs.toTrack) this.deps.stateDB.setDir({ path: d.path, remoteFileId: d.remoteFileId });
+    for (const path of dirs.toDrop) this.deps.stateDB.deleteDir(path);
+    // A leftover folder stays tracked: untracked it would be created on the server by the next sync.
+    for (const path of leftoverDirs) {
+      this.deps.stateDB.setDir({ path, remoteFileId: this.deps.stateDB.getDir(path)?.remoteFileId ?? null });
+    }
+  }
+
   // Remote wins: forced overwrite, not a 3-way merge. Excluded paths (unlisted plugins, data.json of a plugin
   // awaiting restart) are skipped, and plugin manifests go last so a plugin is only loadable once its files are in.
   private async runDownloads(
@@ -302,8 +336,7 @@ export class MirrorService {
     const eligible = plan.downloads.filter((d) => !this.deps.isSystemExcluded(d.path));
     const { rest, manifests } = partitionPluginManifestsLast(eligible, (d) => d.path, this.deps.app.vault.configDir);
     for (const remote of [...rest, ...manifests]) {
-      const remoteId = remote.checksum ?? remote.etag ?? String(remote.size);
-      const idType: FileState['idType'] = remote.checksum ? 'sha256' : (remote.etag ? 'etag' : 'size');
+      const { remoteId, idType } = remoteIdOf(remote);
       try {
         const before = summary.downloadedCount;
         await this.deps.transfer.downloadFile(client, remote, remoteId, idType, summary, EXPECT_OVERWRITE);

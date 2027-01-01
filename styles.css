@@ -243,14 +243,6 @@
   width: min(1100px, 95vw);
 }
 
-.ncs-diff-controls {
-  margin: 4px 0 8px;
-}
-
-.ncs-diff-btn {
-  margin-right: 6px;
-}
-
 .ncs-diff-headers {
   display: flex;
   font-weight: bold;

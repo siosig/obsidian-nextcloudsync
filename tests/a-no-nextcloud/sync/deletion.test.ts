@@ -1,5 +1,9 @@
+import { describe, it, expect, beforeEach, doubles } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { TFile, TFolder } from 'obsidian';
+import type { DirectoryReconciler } from '../../../src/sync/directory/DirectoryReconciler';
+import type { IWebDAVClient } from '../../../src/network/IWebDAVClient';
+import type { SyncSessionSummary } from '../../../src/types';
 import { Notice } from '../support/obsidian';
 
 type Kind = 'folder' | 'file';
@@ -13,6 +17,10 @@ interface EngineOptions {
   trashRejects?: boolean;
   /** Every disk removal API (trashSystem, trashLocal, rmdir, remove) throws this before it touches the disk. */
   removalThrows?: Error;
+  /** What successive `trashFile` calls resolve to; the last entry repeats. */
+  trashResults?: unknown[];
+  /** Tracked rows; `deleteFile` and `deleteDir` take them out. */
+  tracked?: { files?: string[]; dirs?: string[] };
 }
 
 // Behavior contract tests for processRemoteDeletion (T1-T7) and for removing paths the vault index does not hold (LTR-4, LTR-5).
@@ -31,31 +39,31 @@ function makeEngine(opts?: EngineOptions) {
     if (opts?.removalThrows) throw opts.removalThrows;
   };
 
-  const stat = jest.fn(async (p: string) => {
+  const stat = doubles.fn(async (p: string) => {
     calls.push(`stat:${p}`);
     const type = disk.get(p);
     return type ? { type, size: 0, mtime: 0, ctime: 0 } : null;
   });
   // Part of the real adapter surface; the deletion path decides through `stat`.
-  const exists = jest.fn(async (p: string) => disk.has(p));
-  const trashSystem = jest.fn(async (p: string) => {
+  const exists = doubles.fn(async (p: string) => disk.has(p));
+  const trashSystem = doubles.fn(async (p: string) => {
     calls.push(`trashSystem:${p}`);
     failIfAsked();
     removeSubtree(p);
     return true;
   });
-  const trashLocal = jest.fn(async (p: string) => {
+  const trashLocal = doubles.fn(async (p: string) => {
     calls.push(`trashLocal:${p}`);
     failIfAsked();
     removeSubtree(p);
     return true;
   });
-  const rmdir = jest.fn(async (p: string, recursive: boolean) => {
+  const rmdir = doubles.fn(async (p: string, recursive: boolean) => {
     calls.push(`rmdir:${p}:${recursive}`);
     failIfAsked();
     removeSubtree(p);
   });
-  const remove = jest.fn(async (p: string) => {
+  const remove = doubles.fn(async (p: string) => {
     calls.push(`remove:${p}`);
     failIfAsked();
     removeSubtree(p);
@@ -63,14 +71,18 @@ function makeEngine(opts?: EngineOptions) {
   // Every call that takes something off the disk, in order (stat is a query, not a removal).
   const removalCalls = (): string[] => calls.filter((c) => !c.startsWith('stat:'));
 
-  const trashFile = jest.fn(() =>
-    opts?.trashRejects ? Promise.reject(new Error('boom')) : Promise.resolve(),
-  );
-  const trash = jest.fn().mockResolvedValue(undefined);
-  const getAbstractFileByPath = jest.fn().mockReturnValue(opts?.resolved ?? null);
-  const getConfig = jest.fn((key: string) => (key === 'trashOption' ? opts?.trashOption : undefined));
-  const deleteFile = jest.fn();
-  const deleteDir = jest.fn();
+  const trashResults = [...(opts?.trashResults ?? [])];
+  const trashFile = doubles.fn((_entry: unknown): Promise<unknown> => {
+    if (opts?.trashRejects) return Promise.reject(new Error('boom'));
+    return Promise.resolve(trashResults.length > 1 ? trashResults.shift() : trashResults[0]);
+  });
+  const trash = doubles.fn().mockResolvedValue(undefined);
+  const getAbstractFileByPath = doubles.fn().mockReturnValue(opts?.resolved ?? null);
+  const getConfig = doubles.fn((key: string) => (key === 'trashOption' ? opts?.trashOption : undefined));
+  const trackedFiles = new Set(opts?.tracked?.files ?? []);
+  const trackedDirs = new Set(opts?.tracked?.dirs ?? []);
+  const deleteFile = doubles.fn((p: string) => { trackedFiles.delete(p); });
+  const deleteDir = doubles.fn((p: string) => { trackedDirs.delete(p); });
 
   const app = {
     vault: {
@@ -78,6 +90,7 @@ function makeEngine(opts?: EngineOptions) {
       getAbstractFileByPath,
       getConfig,
       trash,
+      getAllFolders: () => (opts?.resolved instanceof TFolder ? [opts.resolved] : []),
     },
     fileManager: { trashFile },
   };
@@ -86,11 +99,15 @@ function makeEngine(opts?: EngineOptions) {
     // The scope guard in front of every deletion compares the path with the config folder; the `.obsidian/snippets`
     // path below is a config file that syncs.
     configDir: '.obsidian',
-    settings: { syncConfigFolder: true, configSync: { others: true, bookmarks: false } },
+    settings: { syncConfigFolder: true, configSync: { others: true, bookmarks: false }, massDeleteLimit: -1 },
     // A trashed folder takes its contents with it, so the deletion sink enumerates the tracked subtree to forget it too.
     // A failed deletion invalidates the root ETag so the next sync rescans and retries.
-    stateDB: { deleteFile, getAllFiles: () => [], getAllDirs: () => [], deleteDir, setRemoteRootEtag: jest.fn() },
-    localAdapter: { ignore: jest.fn() },
+    stateDB: {
+      deleteFile, deleteDir, setRemoteRootEtag: doubles.fn(), setDir: doubles.fn(), requestSave: doubles.fn(),
+      getAllFiles: () => [...trackedFiles].map((path) => ({ path })),
+      getAllDirs: () => [...trackedDirs].map((path) => ({ path, remoteFileId: null })),
+    },
+    localAdapter: { ignore: doubles.fn() },
   } as never);
   const summary = { downloadedCount: 0 } as { downloadedCount: number };
 
@@ -107,9 +124,21 @@ function makeEngine(opts?: EngineOptions) {
       };
     }).deletion.processRemoteDeletion(path, summary);
 
+  // The other two routes to a local removal: directory sync, and resolving a breaker-held folder. The server
+  // lists no folder and confirms the absence.
+  const directories = (engine as unknown as { directories: DirectoryReconciler }).directories;
+  const client = { remoteExists: async () => false } as unknown as IWebDAVClient;
+  const syncDirectories = async () => {
+    const session = { errorCount: 0, errors: [], deletedCount: 0 } as unknown as SyncSessionSummary;
+    await directories.reconcileDirectories(client, session, new Set(), []);
+    return session.errorCount;
+  };
+  const resolveHeldFolder = (path: string) => directories.resolveSkippedDir(client, path, 'trashLocal', 'remote');
+
   return {
     run, runOutcome, trashFile, trash, stat, trashSystem, trashLocal, rmdir, remove, removalCalls, disk,
-    getAbstractFileByPath, deleteFile, deleteDir, summary,
+    getAbstractFileByPath, deleteFile, deleteDir, summary, trackedFiles, trackedDirs, syncDirectories,
+    resolveHeldFolder,
   };
 }
 
@@ -289,4 +318,105 @@ describe('SyncEngine.processRemoteDeletion', () => {
       expect(Notice.instances[0].message).toContain('disk is busy');
     },
   );
+
+  // [SPEC:LTR-6] `trashFile` resolving to false means nothing was moved: the deletion fails, tracking stays and the
+  // next sync tries again. Versions before 1.15.1 resolve to nothing, so only false counts.
+  const trashTargets: [Kind, string, { files?: string[]; dirs?: string[] }][] = [
+    ['file', 'Notes/b.md', { files: ['Notes/b.md'] }],
+    ['folder', 'Notes/sub', { files: ['Notes/sub/a.md'], dirs: ['Notes/sub/deep'] }],
+  ];
+  const entryFor = (kind: Kind, path: string): unknown =>
+    new ((kind === 'file' ? TFile : TFolder) as unknown as new (p: string) => unknown)(path);
+
+  it.each(trashTargets)(
+    '[SPEC:LTR-6] %s: a false result from trashFile fails the deletion and the next sync retries until it succeeds',
+    async (kind, path, tracked) => {
+      const entry = entryFor(kind, path);
+      const { runOutcome, trashFile, deleteFile, deleteDir, trackedFiles, trackedDirs, summary } = makeEngine({
+        resolved: entry,
+        tracked,
+        trashResults: [false, true],
+      });
+
+      expect(await runOutcome(path)).toMatchObject({ status: 'failed' });
+      expect(deleteFile).not.toHaveBeenCalled();
+      expect(deleteDir).not.toHaveBeenCalled();
+      expect(summary.downloadedCount).toBe(0);
+      expect(Notice.instances).toHaveLength(1);
+
+      expect(await runOutcome(path)).not.toMatchObject({ status: 'failed' });
+      expect(trashFile).toHaveBeenCalledTimes(2);
+      expect(trashFile).toHaveBeenLastCalledWith(entry);
+      expect(deleteFile).toHaveBeenCalledWith(path);
+      expect([...trackedFiles, ...trackedDirs]).toEqual([]);
+      expect(summary.downloadedCount).toBe(1);
+    },
+  );
+
+  it.each(trashTargets.flatMap(([kind, path, tracked]) =>
+    [undefined, true].map((result) => [kind, result, path, tracked] as const)))(
+    '[SPEC:LTR-6] %s: trashFile resolving to %s is a successful deletion',
+    async (kind, result, path, tracked) => {
+      const { runOutcome, deleteFile, trackedFiles, trackedDirs, summary } = makeEngine({
+        resolved: entryFor(kind, path),
+        tracked,
+        trashResults: [result],
+      });
+
+      expect(await runOutcome(path)).not.toMatchObject({ status: 'failed' });
+      expect(deleteFile).toHaveBeenCalledWith(path);
+      expect([...trackedFiles, ...trackedDirs]).toEqual([]);
+      expect(summary.downloadedCount).toBe(1);
+      expect(Notice.instances).toHaveLength(0);
+    },
+  );
+
+  const folderRows = { files: ['F/a.md'], dirs: ['F'] };
+
+  it('[SPEC:LTR-6] directory sync keeps the tracking of a folder trashFile refused and retries it', async () => {
+    const { syncDirectories, trashFile, deleteFile, deleteDir, trackedFiles, trackedDirs } = makeEngine({
+      resolved: entryFor('folder', 'F'),
+      tracked: folderRows,
+      trashResults: [false, true],
+    });
+
+    expect(await syncDirectories()).toBe(1);
+    expect(deleteFile).not.toHaveBeenCalled();
+    expect(deleteDir).not.toHaveBeenCalled();
+
+    expect(await syncDirectories()).toBe(0);
+    expect(trashFile).toHaveBeenCalledTimes(2);
+    expect([...trackedFiles, ...trackedDirs]).toEqual([]);
+  });
+
+  it.each([undefined, true])(
+    '[SPEC:LTR-6] directory sync forgets a folder when trashFile resolves to %s',
+    async (result) => {
+      const { syncDirectories, trashFile, trackedFiles, trackedDirs } = makeEngine({
+        resolved: entryFor('folder', 'F'),
+        tracked: folderRows,
+        trashResults: [result],
+      });
+
+      expect(await syncDirectories()).toBe(0);
+      expect(trashFile).toHaveBeenCalledTimes(1);
+      expect([...trackedFiles, ...trackedDirs]).toEqual([]);
+    },
+  );
+
+  it('[SPEC:LTR-6] resolving a held folder rejects on a false result and keeps its tracking for a retry', async () => {
+    const { resolveHeldFolder, trashFile, deleteFile, deleteDir, trackedFiles, trackedDirs } = makeEngine({
+      resolved: entryFor('folder', 'F'),
+      tracked: folderRows,
+      trashResults: [false, true],
+    });
+
+    await expect(resolveHeldFolder('F')).rejects.toThrow();
+    expect(deleteFile).not.toHaveBeenCalled();
+    expect(deleteDir).not.toHaveBeenCalled();
+
+    await resolveHeldFolder('F');
+    expect(trashFile).toHaveBeenCalledTimes(2);
+    expect([...trackedFiles, ...trackedDirs]).toEqual([]);
+  });
 });

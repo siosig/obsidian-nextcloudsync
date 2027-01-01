@@ -6,8 +6,8 @@
 //     unless the frontmatter diverges or the expansion guard fires. The CF cases assert that real
 //     behaviour plus the deterministic strategies (biggest-size / latest-mtime / local|remote-win).
 import { App } from 'obsidian';
+import { describe, it, expect } from '../../testkit';
 import { DavSyncSettings, DEFAULT_SETTINGS } from '../../../src/types';
-import { LocalAdapter } from '../../../src/data/LocalAdapter';
 import { ConflictResolver, MergeConfig, ConflictContext } from '../../../src/sync/ConflictResolver';
 
 function resolver(overrides: Partial<DavSyncSettings>): ConflictResolver {
@@ -22,7 +22,7 @@ function resolver(overrides: Partial<DavSyncSettings>): ConflictResolver {
     frontmatterStrategy: settings.frontmatterStrategy,
     conflictStrategy: settings.conflictStrategy,
   };
-  return new ConflictResolver({} as App, {} as unknown as LocalAdapter, config);
+  return new ConflictResolver({} as App, config);
 }
 
 const ctx = (over: Partial<ConflictContext> = {}): ConflictContext => ({
@@ -109,7 +109,7 @@ describe('Layer B — conflict resolution (CF)', () => {
     expect(r.decide('n.pdf', '', '', '', ctx({ localMtime: 1000, remoteMtime: 1000 })).action).toBe('no-op');
   });
 
-  // CF-12: Diff3Strategy is verified at layer a with the real node-diff3.
+  // CF-12: the diff3 merge of MergeEngine is verified at layer a with the real node-diff3.
   it.skip('CF-12 frontmatter conflict markers (verified at layer a; live write redundant)', () => undefined);
 
   // CF-13: the 412 / If-Match lost-update path is driven by SyncEngine.handleConflict (network-level).

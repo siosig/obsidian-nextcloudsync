@@ -1,3 +1,4 @@
+import { describe, it, expect } from '../../testkit';
 import { SyncHistoryStore } from '../../../src/data/SyncHistoryStore';
 
 function makeAdapter() {

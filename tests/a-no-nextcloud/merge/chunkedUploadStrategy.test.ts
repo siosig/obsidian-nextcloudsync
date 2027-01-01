@@ -1,3 +1,4 @@
+import { describe, it, expect, doubles, type Mock } from '../../testkit';
 import { Notice } from '../support/obsidian';
 import { ChunkedUploadStrategy } from '../../../src/sync/upload/ChunkedUploadStrategy';
 import { SimpleUploadStrategy } from '../../../src/sync/upload/SimpleUploadStrategy';
@@ -6,14 +7,14 @@ import { FeatureUnsupportedError, NetworkError, PreconditionFailedError } from '
 import { IWebDAVClient } from '../../../src/network/IWebDAVClient';
 
 interface FakeClient {
-  uploadFile: jest.Mock;
-  uploadChunked: jest.Mock;
+  uploadFile: Mock;
+  uploadChunked: Mock;
 }
 
 function fakeClient(): FakeClient {
   return {
-    uploadFile: jest.fn().mockResolvedValue(undefined),
-    uploadChunked: jest.fn().mockResolvedValue(undefined),
+    uploadFile: doubles.fn().mockResolvedValue(undefined),
+    uploadChunked: doubles.fn().mockResolvedValue(undefined),
   };
 }
 

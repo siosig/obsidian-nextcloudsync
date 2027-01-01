@@ -1,6 +1,7 @@
 // Layer B — deletion safety (SF). The full-scan deletion reconciliation and mass-delete circuit breaker live inside
 // SyncEngine.syncManual, whose harness (fakeVault + LocalAdapter + StateDB + WebDAVFactory) is out of scope here; we
 // verify the live remote-state transition they build on and keep the engine-level cases as skip-with-reason.
+import { it, expect, beforeAll, afterAll } from '../../testkit';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { describeLive } from '../support/env';
 import { cleanupWorkspace, IsolatedWorkspace } from '../support/isolation';

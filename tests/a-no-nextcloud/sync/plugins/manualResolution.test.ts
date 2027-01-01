@@ -1,3 +1,4 @@
+import { describe, it, expect, beforeEach, doubles } from '../../../testkit';
 import { SyncEngine } from '../../../../src/sync/SyncEngine';
 import { StateDB } from '../../../../src/data/StateDB';
 import { DEFAULT_SETTINGS } from '../../../../src/types';
@@ -15,8 +16,8 @@ async function build() {
   const localAdapter = makeLocalAdapter(files);
   const awaiting = new Set<string>();
   const baseStore = {
-    get: jest.fn(() => undefined), set: jest.fn(), delete: jest.fn(),
-    requestSave: jest.fn(), flush: jest.fn(async () => undefined),
+    get: doubles.fn(() => undefined), set: doubles.fn(), delete: doubles.fn(),
+    requestSave: doubles.fn(), flush: doubles.fn(async () => undefined),
   };
   const engine = new SyncEngine({
     app: {}, settings: { ...DEFAULT_SETTINGS, syncConfigFolder: true },
@@ -26,8 +27,8 @@ async function build() {
   const remoteInfo = (path: string): RemoteFileInfo =>
     ({ path, fileId: 'f1', checksum: null, etag: '"e"', size: 4, lastModified: 9_000 });
   const client = {
-    getFiles: jest.fn(async (p: string) => [remoteInfo(p)]),
-    downloadFile: jest.fn(async () => toBuf('body')),
+    getFiles: doubles.fn(async (p: string) => [remoteInfo(p)]),
+    downloadFile: doubles.fn(async () => toBuf('body')),
   };
   (engine as unknown as { client: unknown }).client = client;
   (engine as unknown as { features: unknown }).features = { isNextcloud: true };

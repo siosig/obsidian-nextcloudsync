@@ -1,4 +1,5 @@
 import { DataAdapter } from 'obsidian';
+import { describe, it, expect, doubles } from '../../testkit';
 import { LocalAdapter } from '../../../src/data/LocalAdapter';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { DavSyncSettings } from '../../../src/types';
@@ -20,15 +21,15 @@ const DEBUG_LOG = debugLogPath('_logs', HOST);
 function makeObsidianLikeAdapter(target: string, onRemoveTarget: () => void) {
   const files = new Map<string, ArrayBuffer>();
   const adapter = {
-    mkdir: jest.fn(async () => undefined),
-    writeBinary: jest.fn(async (p: string, d: ArrayBuffer) => { files.set(p, d); }),
-    exists: jest.fn(async (p: string) => files.has(p)),
-    remove: jest.fn(async (p: string) => {
+    mkdir: doubles.fn(async () => undefined),
+    writeBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { files.set(p, d); }),
+    exists: doubles.fn(async (p: string) => files.has(p)),
+    remove: doubles.fn(async (p: string) => {
       files.delete(p);
       // Only the real target's removal opens the race window; the tmp cleanup in the catch must not.
       if (p === target) onRemoveTarget();
     }),
-    rename: jest.fn(async (from: string, to: string) => {
+    rename: doubles.fn(async (from: string, to: string) => {
       if (files.has(to)) throw new Error('Destination file already exists!'); // Obsidian's exact message
       files.set(to, files.get(from) as ArrayBuffer);
       files.delete(from);

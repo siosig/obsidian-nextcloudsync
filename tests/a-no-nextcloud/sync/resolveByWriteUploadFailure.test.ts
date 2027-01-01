@@ -1,6 +1,7 @@
 // REGRESSION: SyncEngine.resolveByWrite must not mark a clean merge "resolved" when the re-upload of the
 // merged content fails. Otherwise the next sync reads local and remote as unchanged since base, converges,
 // and the merged content never reaches the server or any other device.
+import { describe, it, expect, doubles } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { NetworkError, RemoteFileInfo, SyncSessionSummary, FileState } from '../../../src/types';
 
@@ -23,15 +24,15 @@ function makeEngine() {
   const opts = {
     app: {}, settings: {},
     localAdapter: {
-      atomicWrite: jest.fn(async () => undefined),
-      readBinary: jest.fn(async () => new TextEncoder().encode('merged content').buffer),
-      stat: jest.fn(async () => ({ size: 14, mtime: Date.now() })),
+      atomicWrite: doubles.fn(async () => undefined),
+      readBinary: doubles.fn(async () => new TextEncoder().encode('merged content').buffer),
+      stat: doubles.fn(async () => ({ size: 14, mtime: Date.now() })),
     },
     stateDB: {
-      setFile: jest.fn((fs: FileState) => { setFileCalls.push(fs); }),
+      setFile: doubles.fn((fs: FileState) => { setFileCalls.push(fs); }),
       // resolveByWrite reads the prior baseline so a FAILED push does not record the merged body as the local
       // baseline. No prior record in these cases.
-      getFile: jest.fn(() => undefined),
+      getFile: doubles.fn(() => undefined),
     },
     statusBar: {}, webdavFactory: {}, pluginDir: '', configDir: '.obsidian',
   };
@@ -44,7 +45,7 @@ describe('[SPEC:G1-1] SyncEngine.resolveByWrite — merge upload failure must no
     const { engine, setFileCalls } = makeEngine();
     // Simulate a failing upload strategy (423 locked / 412 / network): never resolves 'skipped', always throws.
     (engine as unknown as { uploadStrategy: unknown }).uploadStrategy = {
-      upload: jest.fn(async () => { throw new NetworkError(423, 'Locked'); }),
+      upload: doubles.fn(async () => { throw new NetworkError(423, 'Locked'); }),
     };
     (engine as unknown as { client: unknown }).client = {};
 
@@ -70,7 +71,7 @@ describe('[SPEC:G1-1] SyncEngine.resolveByWrite — merge upload failure must no
   it('happy path unaffected: clean merge whose upload SUCCEEDS still converges (isConflicted:false)', async () => {
     const { engine, setFileCalls } = makeEngine();
     (engine as unknown as { uploadStrategy: unknown }).uploadStrategy = {
-      upload: jest.fn(async () => 'uploaded'),
+      upload: doubles.fn(async () => 'uploaded'),
     };
     (engine as unknown as { client: unknown }).client = {};
 
@@ -88,7 +89,7 @@ describe('[SPEC:G1-1] SyncEngine.resolveByWrite — merge upload failure must no
   it('marker-write path (clean=false) stays conflicted regardless of upload outcome', async () => {
     const { engine, setFileCalls } = makeEngine();
     (engine as unknown as { uploadStrategy: unknown }).uploadStrategy = {
-      upload: jest.fn(async () => 'uploaded'),
+      upload: doubles.fn(async () => 'uploaded'),
     };
     (engine as unknown as { client: unknown }).client = {};
 

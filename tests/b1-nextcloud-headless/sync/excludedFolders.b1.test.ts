@@ -5,6 +5,7 @@
 // Boundary matching is folder-prefix, so `Attachments` excludes `Attachments/**` but not the
 // sibling `Attachments-old`. The pure path logic is unit-tested in
 // tests/a-no-nextcloud/util/excludedFolders.test.ts; here we prove the live sync wiring.
+import { it, expect, beforeAll, afterAll } from '../../testkit';
 import { describeLive } from '../support/env';
 import { setupWorkspace, ensureParentDirs } from '../support/workspace';
 import { cleanupWorkspace, IsolatedWorkspace } from '../support/isolation';

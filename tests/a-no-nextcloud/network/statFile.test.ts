@@ -6,11 +6,12 @@
 //                                          must not be read as "absent" and trigger a blind overwrite)
 //   request is a Depth:0 PROPFIND        -> asserted via the requestUrl mock call args
 import { requestUrl } from 'obsidian';
+import { describe, it, expect, beforeEach, beforeAll, afterAll, type Mock } from '../../testkit';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { StandardWebDAVClient } from '../../../src/network/StandardWebDAVClient';
 import { DEFAULT_SETTINGS, DavSyncSettings, NetworkError } from '../../../src/types';
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 function res(status: number, over: Partial<{ text: string; json: unknown; arrayBuffer: ArrayBuffer; headers: Record<string, string> }> = {}) {
   return Promise.resolve({ status, text: '', json: {}, arrayBuffer: new ArrayBuffer(0), headers: {}, ...over });

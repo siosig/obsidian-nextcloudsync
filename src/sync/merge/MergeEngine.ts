@@ -1,17 +1,13 @@
-import { getFrontMatterInfo } from 'obsidian';
+import { diff3Merge } from 'node-diff3';
 import { ConflictStrategy, MergeContext, MergeResult, SyncStrategy } from '../../types';
+import { readFrontMatterInfo } from '../../util/frontMatterInfo';
 import { FrontmatterMergeStrategy } from './FrontmatterMergeStrategy';
 import { ReconcileTextStrategy } from './ReconcileTextStrategy';
-
-interface Diff3Chunk {
-  ok?: string[];
-  conflict?: { a: string[]; b: string[] };
-}
 
 interface MarkdownParts {
   // Raw bytes of the frontmatter block including both fences and the closing fence's line terminator; '' when absent.
   fm: string;
-  // Text between the fences as Obsidian reports it; null when there is no frontmatter.
+  // Text between the fences; null when there is no frontmatter.
   inner: string | null;
   // Whitespace between the block and the body.
   lead: string;
@@ -125,14 +121,8 @@ export class MergeEngine {
       return this.wholeConflict(local, remote, conflictStrategy, ctx);
     }
 
-    let chunks: Diff3Chunk[];
+    let chunks: ReturnType<typeof diff3Merge<string>>;
     try {
-      // node-diff3 ships only an `exports` map (no `main`), so an ESM import fails under ts-jest's legacy
-      // `moduleResolution: "node"` (TS2307); require() works under both that and esbuild.
-      // eslint-disable-next-line @typescript-eslint/no-require-imports, no-undef -- CJS interop for an untyped bundled dependency (esbuild inlines this)
-      const { diff3Merge } = require('node-diff3') as {
-        diff3Merge: (a: string[], o: string[], b: string[], opts?: Record<string, unknown>) => Diff3Chunk[];
-      };
       chunks = diff3Merge(local.split('\n'), base.split('\n'), remote.split('\n'), { excludeFalseConflicts: true });
     } catch {
       return this.wholeConflict(local, remote, conflictStrategy, ctx);
@@ -182,10 +172,10 @@ export class MergeEngine {
     return { content: this.pickWholeSide(local, remote, conflictStrategy, ctx), hadConflicts: false };
   }
 
-  // Invariant: fm + lead + body === content. Uses Obsidian's getFrontMatterInfo, so only a leading `---`
-  // fence counts and a body thematic break is never a delimiter.
+  // Invariant: fm + lead + body === content. Only a leading `---` fence counts, and a
+  // thematic break in the body is never a delimiter (docs/spec.md §16).
   private splitMarkdown(content: string): MarkdownParts {
-    const info = getFrontMatterInfo(content);
+    const info = readFrontMatterInfo(content);
     if (!info.exists) return { fm: '', inner: null, lead: '', body: content };
     const rest = content.slice(info.contentStart);
     const body = rest.trimStart();

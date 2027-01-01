@@ -1,6 +1,7 @@
 // Layer A — files locking (LK). LK-2/LK-4/LK-5 drive NextcloudClient lock/unlock (capability-gated); LK-4 reproduces
 // a real 423 (admin locks and shares a file; the second account ncuser2 then fails to lock it). LK-1 and LK-3 are
 // engine-level (SyncEngine.acquireLock), out of Layer A scope.
+import { it, expect, beforeAll, afterAll } from '../../testkit';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { FileLockedError, NetworkError, DEFAULT_SETTINGS } from '../../../src/types';
 import { describeLive, requireUser2 } from '../support/env';

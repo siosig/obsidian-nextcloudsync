@@ -13,13 +13,14 @@
 // exclusively when the folder really was absent, so 201 is the PROOF that licenses the re-seed and 405 is the proof
 // the listing lied.
 import { requestUrl } from 'obsidian';
+import { describe, it, expect, beforeEach, beforeAll, afterAll, type Mock } from '../../testkit';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { StandardWebDAVClient } from '../../../src/network/StandardWebDAVClient';
 import { IWebDAVClient } from '../../../src/network/IWebDAVClient';
 import { DEFAULT_SETTINGS, DavSyncSettings, NetworkError, RemoteRootMissingError } from '../../../src/types';
 import { spec } from '../support/specRef';
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 const res = (status: number, text = '') =>
   Promise.resolve({ status, text, json: {}, arrayBuffer: new ArrayBuffer(0), headers: {} });

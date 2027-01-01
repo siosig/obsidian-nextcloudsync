@@ -1,10 +1,10 @@
 // Two-level conflict resolution: a primary `merge` strategy that hits a genuine conflict (body diff3 region, or
 // frontmatter scalar clash) defers THAT part to conflictStrategy. Deterministic primaries never conflict, so
 // conflictStrategy is inert for them. Real reconcile/diff3 (no merge mocks).
+import { describe, it, expect } from '../../testkit';
 import { ConflictResolver, MergeConfig, ConflictContext } from '../../../src/sync/ConflictResolver';
 import { SyncStrategy, ConflictStrategy } from '../../../src/types';
 import type { App } from 'obsidian';
-import type { LocalAdapter } from '../../../src/data/LocalAdapter';
 
 function makeConfig(over: Partial<MergeConfig>): MergeConfig {
   return {
@@ -18,7 +18,7 @@ function makeConfig(over: Partial<MergeConfig>): MergeConfig {
   };
 }
 function resolver(over: Partial<MergeConfig> = {}): ConflictResolver {
-  return new ConflictResolver({} as App, {} as unknown as LocalAdapter, makeConfig(over));
+  return new ConflictResolver({} as App, makeConfig(over));
 }
 const ctx = (o: Partial<ConflictContext> = {}): ConflictContext => ({
   localSize: 100, remoteSize: 100, localMtime: 1000, remoteMtime: 1000, ...o,

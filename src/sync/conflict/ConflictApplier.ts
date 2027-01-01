@@ -59,6 +59,20 @@ export interface ConflictDeps {
   logger?: Pick<FileLogger, 'log'>;
 }
 
+// The one file being resolved; `expected` is what the decision assumes about the local file.
+interface ConflictTarget {
+  conn: Connection;
+  path: string;
+  base: FileState | undefined;
+  remote: RemoteFileInfo;
+  remoteId: string;
+  idType: FileState['idType'];
+  summary: SyncSessionSummary;
+  expected: LocalExpectation;
+}
+
+type SideMetrics = { localSize: number; remoteSize: number; localMtime: number; remoteMtime: number };
+
 export class ConflictApplier {
   constructor(private readonly deps: ConflictDeps) {}
 
@@ -67,15 +81,8 @@ export class ConflictApplier {
     path: string, base: FileState | undefined, remote: RemoteFileInfo,
     remoteId: string, idType: FileState['idType'], summary: SyncSessionSummary,
   ): Promise<void> {
-    // An oversized remote cannot be fetched without risking OOM: keep local untouched and flag the file
-    // conflicted. No retry, since it would fail identically until the cap is raised.
     if (this.deps.transfer.isRemoteOverSizeLimit(remote)) {
-      this.deps.onConflictEncountered();
-      this.deps.journal.recordOversizeSkip(summary, {
-        path, sizeBytes: remote.size, limitMB: this.deps.maxFileSizeMB(), direction: 'download',
-      });
-      if (base) this.deps.stateDB.setFile({ ...base, isConflicted: true });
-      void this.deps.logger?.log(`conflict: oversized remote not fetched, kept local as conflicted → ${path}`);
+      this.holdOversizedRemote(path, base, remote, summary);
       return;
     }
 
@@ -92,13 +99,14 @@ export class ConflictApplier {
     // What this decision assumes about the local file: re-checked right before any write derived from the remote
     // body, so a save landing while the remote body was in flight is never overwritten (docs/spec.md §5.3b).
     const expected = expectLocal(localStatBefore !== null, identity.localHash ?? '');
+    const target: ConflictTarget = { conn, path, base, remote, remoteId, idType, summary, expected };
 
     // A deferred conflict is re-evaluated next sync, so only a decided one counts as encountered.
     let outcome: 'applied' | 'deferred' = 'applied';
     try {
       // Config-folder JSON has no special branch: its extension is not in autoMergeFileTypes, so it falls to
       // `otherFileStrategy` (default latest-mtime), which never writes markers (docs/spec.md §6.1).
-      const resolver = new ConflictResolver(this.deps.app, this.deps.localAdapter, this.deps.resolverConfig());
+      const resolver = new ConflictResolver(this.deps.app, this.deps.resolverConfig());
       const ctx = {
         localSize: localSizeBefore,
         remoteSize: remote.size,
@@ -110,9 +118,7 @@ export class ConflictApplier {
       const rule = this.deps.pluginConflictRule(path);
       if (rule !== null) {
         const ruled = this.decideByPluginRule(rule, path, ctx);
-        outcome = await this.applyDecision(
-          conn, path, base, remote, remoteId, idType, summary, ruled, identity.remoteData, expected, undefined,
-        );
+        outcome = await this.applyDecision(target, ruled, identity.remoteData);
         return;
       }
 
@@ -123,67 +129,87 @@ export class ConflictApplier {
       let capture: (() => void) | undefined;
       if (resolver.strategyFor(path) === 'merge' || isMarkdown(path)) {
         if (overCeiling) {
-          // Keep local and flag the file conflicted, with no retry and no ceiling skip: it stays in the list of
-          // conflicts. Counted like a safe-hold conflict, or the end-of-sync root-ETag short-circuit would arm over an
-          // unresolved divergence (docs/spec.md §8a.5).
-          if (base) this.deps.stateDB.setFile({ ...base, isConflicted: true });
-          this.deps.mergeBase.drop(path);
-          summary.conflictedCount++;
-          this.deps.journal.recordHistory(path, 'conflicted');
-          void this.deps.logger?.log(
-            `conflict: over the request size limit, merge needs the whole body → kept local as conflicted ${path}`,
-          );
+          this.holdOverCeilingMerge(path, base, summary);
           return;
         }
-        const localContent = await this.deps.localAdapter.read(path);
-        remoteData = remoteData ?? await conn.client.downloadFile(remote.path);
-        const remoteContent = new TextDecoder().decode(remoteData);
-        // The stored last-synced body is the 3-way base, so shared blocks are not duplicated. Empty when none
-        // is known yet; the expansion guard prevents a corrupt write and the next convergence seeds it.
-        const mergeBaseContent = this.deps.baseStore?.get(path) ?? '';
-        // A lone half-marker is merged normally and self-heals; log the re-entrancy-guard bypass.
-        if (hasOrphanMarker(localContent) || hasOrphanMarker(remoteContent)) {
-          void this.deps.logger?.log(`conflict: orphan marker detected, bypassing re-entrancy guard (self-heal) → ${path}`);
-        }
-        decision = resolver.decide(path, mergeBaseContent, localContent, remoteContent, ctx);
-        // Only a marker write overwrites both clean sides, so capture them before resolveByWrite runs; force
-        // resolution later restores a clean version from them (docs/spec.md §6.4). Run only once the local file
-        // is confirmed unchanged: a deferred write buries nothing.
-        capture = decision.action === 'write' && !decision.clean
-          ? () => this.deps.resolution.captureCleanSides(path, localContent, remoteContent, localMtimeBefore, localSizeBefore, remote)
-          : undefined;
+        ({ decision, remoteData, capture } = await this.decideFromText(target, resolver, ctx, remoteData));
       } else {
         decision = resolver.decide(path, '', '', '', ctx);
       }
 
-      outcome = await this.applyDecision(
-        conn, path, base, remote, remoteId, idType, summary, decision, remoteData, expected, capture,
-      );
+      outcome = await this.applyDecision(target, decision, remoteData, capture);
     } finally {
       if (outcome !== 'deferred') this.deps.onConflictEncountered();
     }
   }
 
-  private decideByPluginRule(
-    rule: PluginConflictRule, path: string,
-    ctx: { localSize: number; remoteSize: number; localMtime: number; remoteMtime: number },
-  ): ConflictResolution {
+  // An oversized remote cannot be fetched without risking OOM: keep local untouched and flag the file
+  // conflicted. No retry, since it would fail identically until the cap is raised.
+  private holdOversizedRemote(
+    path: string, base: FileState | undefined, remote: RemoteFileInfo, summary: SyncSessionSummary,
+  ): void {
+    this.deps.onConflictEncountered();
+    this.deps.journal.recordOversizeSkip(summary, {
+      path, sizeBytes: remote.size, limitMB: this.deps.maxFileSizeMB(), direction: 'download',
+    });
+    if (base) this.deps.stateDB.setFile({ ...base, isConflicted: true });
+    void this.deps.logger?.log(`conflict: oversized remote not fetched, kept local as conflicted → ${path}`);
+  }
+
+  // Keep local and flag the file conflicted, with no retry and no ceiling skip: it stays in the list of
+  // conflicts. Counted like a safe-hold conflict, or the end-of-sync root-ETag short-circuit would arm over an
+  // unresolved divergence (docs/spec.md §8a.5).
+  private holdOverCeilingMerge(path: string, base: FileState | undefined, summary: SyncSessionSummary): void {
+    if (base) this.deps.stateDB.setFile({ ...base, isConflicted: true });
+    this.deps.mergeBase.drop(path);
+    summary.conflictedCount++;
+    this.deps.journal.recordHistory(path, 'conflicted');
+    void this.deps.logger?.log(
+      `conflict: over the request size limit, merge needs the whole body → kept local as conflicted ${path}`,
+    );
+  }
+
+  // Decides from both sides' text, fetching the remote body unless `fetched` already holds it. `capture` preserves
+  // both clean sides; the caller runs it right before a marker write.
+  private async decideFromText(
+    target: ConflictTarget, resolver: ConflictResolver, ctx: SideMetrics, fetched: ArrayBuffer | undefined,
+  ): Promise<{ decision: ConflictResolution; remoteData: ArrayBuffer; capture: (() => void) | undefined }> {
+    const { conn, path, remote } = target;
+    const localContent = await this.deps.localAdapter.read(path);
+    const remoteData = fetched ?? await conn.client.downloadFile(remote.path);
+    const remoteContent = new TextDecoder().decode(remoteData);
+    // The stored last-synced body is the 3-way base, so shared blocks are not duplicated. Empty when none
+    // is known yet; the expansion guard prevents a corrupt write and the next convergence seeds it.
+    const mergeBaseContent = this.deps.baseStore?.get(path) ?? '';
+    // A lone half-marker is merged normally and self-heals; log the re-entrancy-guard bypass.
+    if (hasOrphanMarker(localContent) || hasOrphanMarker(remoteContent)) {
+      void this.deps.logger?.log(`conflict: orphan marker detected, bypassing re-entrancy guard (self-heal) → ${path}`);
+    }
+    const decision = resolver.decide(path, mergeBaseContent, localContent, remoteContent, ctx);
+    // Only a marker write overwrites both clean sides, so capture them before resolveByWrite runs; force
+    // resolution later restores a clean version from them (docs/spec.md §6.4). Run only once the local file
+    // is confirmed unchanged: a deferred write buries nothing.
+    const capture = decision.action === 'write' && !decision.clean
+      ? () => this.deps.resolution.captureCleanSides(
+        path, localContent, remoteContent, ctx.localMtime, ctx.localSize, remote,
+      )
+      : undefined;
+    return { decision, remoteData, capture };
+  }
+
+  private decideByPluginRule(rule: PluginConflictRule, path: string, ctx: SideMetrics): ConflictResolution {
     if (rule.kind === 'force') return { action: rule.action };
     // No auto-merge types, so the strategy alone decides and no body is read.
-    const resolver = new ConflictResolver(this.deps.app, this.deps.localAdapter, {
+    const resolver = new ConflictResolver(this.deps.app, {
       ...this.deps.resolverConfig(), autoMergeFileTypes: [], otherFileStrategy: rule.strategy,
     });
     return resolver.decide(path, '', '', '', ctx);
   }
 
   private async applyDecision(
-    conn: Connection,
-    path: string, base: FileState | undefined, remote: RemoteFileInfo,
-    remoteId: string, idType: FileState['idType'], summary: SyncSessionSummary,
-    decision: ConflictResolution, fetched: ArrayBuffer | undefined,
-    expected: LocalExpectation,
-    beforeWrite?: () => void,
+    target: ConflictTarget, decision: ConflictResolution, fetched: ArrayBuffer | undefined, beforeWrite?: () => void,
   ): Promise<'applied' | 'deferred'> {
+    const { conn, path, base, remote, remoteId, idType, summary, expected } = target;
     let remoteData = fetched;
     switch (decision.action) {
       case 'safe-hold':
@@ -292,36 +318,7 @@ export class ConflictApplier {
     // Without this push the merge stays local-only and every later sync re-detects the same conflict.
     const mergedData = await this.deps.localAdapter.readBinary(path);
     const mergedHash = await sha256(mergedData);
-    let uploaded = false;
-    try {
-      const lockToken = await this.deps.transfer.acquireLock(conn.client, path);
-      try {
-        const outcome = await conn.uploadStrategy.upload(conn.client, path, mergedData, mergeMtime, {
-          ctime: uploadCreationTimeMs(before?.ctime, remote.creationTime),
-        });
-        if (outcome === 'uploaded') {
-          summary.uploadedCount++; uploaded = true; this.deps.journal.recordHistory(path, 'uploaded');
-        } else if (outcome === 'skipped') {
-          this.deps.journal.recordOversizeSkip(summary, {
-            path, sizeBytes: mergedData.byteLength, limitMB: this.deps.maxFileSizeMB(), direction: 'upload',
-          });
-        } else {
-          // Both sides may be under the ceiling while the merged body is over it, with no chunked upload to send it.
-          this.deps.journal.recordCeilingSkip(summary, {
-            path, sizeBytes: mergedData.byteLength, limitMB: this.deps.maxRequestSizeMB(),
-            direction: 'upload', reason: 'chunked-upload-unavailable',
-          });
-        }
-      } finally {
-        await this.deps.transfer.releaseLock(conn.client, path, lockToken);
-      }
-    } catch (err) {
-      // Locked or transient failure: keep the conflict and retry next sync.
-      this.deps.queueRetry(path);
-      if (!(err instanceof FileLockedError)) {
-        void this.deps.logger?.log(`conflict: merge upload failed (${(err as Error).message}); queued retry → ${path}`);
-      }
-    }
+    const uploaded = await this.pushMerged(conn, path, mergedData, mergeMtime, before, remote, summary);
 
     const prior = this.deps.stateDB.getFile(path);
     const nextState: FileState = {
@@ -347,14 +344,59 @@ export class ConflictApplier {
       localSize: written?.size ?? 0,
       remoteSize: remote.size,
     };
+    this.recordMergeOutcome(path, content, clean, uploaded, mergeDetail, summary);
+  }
+
+  // Uploads the merged body under a lock and returns whether it reached the server.
+  private async pushMerged(
+    conn: Connection, path: string, data: ArrayBuffer, mergeMtime: number, before: LocalStat | null,
+    remote: RemoteFileInfo, summary: SyncSessionSummary,
+  ): Promise<boolean> {
+    let uploaded = false;
+    try {
+      const lockToken = await this.deps.transfer.acquireLock(conn.client, path);
+      try {
+        const outcome = await conn.uploadStrategy.upload(conn.client, path, data, mergeMtime, {
+          ctime: uploadCreationTimeMs(before?.ctime, remote.creationTime),
+        });
+        if (outcome === 'uploaded') {
+          summary.uploadedCount++; uploaded = true; this.deps.journal.recordHistory(path, 'uploaded');
+        } else if (outcome === 'skipped') {
+          this.deps.journal.recordOversizeSkip(summary, {
+            path, sizeBytes: data.byteLength, limitMB: this.deps.maxFileSizeMB(), direction: 'upload',
+          });
+        } else {
+          // Both sides may be under the ceiling while the merged body is over it, with no chunked upload to send it.
+          this.deps.journal.recordCeilingSkip(summary, {
+            path, sizeBytes: data.byteLength, limitMB: this.deps.maxRequestSizeMB(),
+            direction: 'upload', reason: 'chunked-upload-unavailable',
+          });
+        }
+      } finally {
+        await this.deps.transfer.releaseLock(conn.client, path, lockToken);
+      }
+    } catch (err) {
+      // Locked or transient failure: keep the conflict and retry next sync.
+      this.deps.queueRetry(path);
+      if (!(err instanceof FileLockedError)) {
+        void this.deps.logger?.log(`conflict: merge upload failed (${(err as Error).message}); queued retry → ${path}`);
+      }
+    }
+    return uploaded;
+  }
+
+  private recordMergeOutcome(
+    path: string, content: string, clean: boolean, uploaded: boolean, detail: SyncHistoryDetail,
+    summary: SyncSessionSummary,
+  ): void {
     if (clean) {
       summary.mergedCount++;
-      this.deps.journal.recordHistory(path, 'merged', undefined, mergeDetail);
+      this.deps.journal.recordHistory(path, 'merged', undefined, detail);
       // Advance the merge base only once the merge reached the server; otherwise the sides have not converged.
       if (uploaded) this.deps.mergeBase.record(path, content);
     } else {
       summary.conflictedCount++;
-      this.deps.journal.recordHistory(path, 'conflicted', undefined, mergeDetail);
+      this.deps.journal.recordHistory(path, 'conflicted', undefined, detail);
     }
     void this.deps.logger?.log(`conflict: ${clean ? 'auto-merged clean' : 'wrote conflict markers'}, uploaded=${uploaded} → ${path}`);
   }

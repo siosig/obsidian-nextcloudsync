@@ -20,5 +20,3 @@ export const SLIDER_LIMITS = {
   maxFileSize: { min: 0, max: 2048, step: 16 },
   maxRequestSize: { min: 0, max: 2048, step: 16 },
 } as const satisfies Record<string, SliderLimit>;
-
-export type SliderLimitKey = keyof typeof SLIDER_LIMITS;

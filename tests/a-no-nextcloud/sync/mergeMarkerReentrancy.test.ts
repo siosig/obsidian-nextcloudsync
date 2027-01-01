@@ -3,11 +3,11 @@
 //
 // Re-entrancy: a file already containing this plugin's conflict markers was fed back into the merge, which wrapped the
 // existing markers in NEW markers and duplicated shared blocks, growing geometrically. (docs/spec.md §6.2)
+import { describe, it, expect } from '../../testkit';
 import { ConflictResolver, MergeConfig } from '../../../src/sync/ConflictResolver';
 import { hasNestedConflictMarkers } from '../../../src/sync/merge/MergeEngine';
 import { SyncStrategy } from '../../../src/types';
 import type { App } from 'obsidian';
-import type { LocalAdapter } from '../../../src/data/LocalAdapter';
 
 function makeConfig(
   autoMergeFileStrategy: SyncStrategy = 'merge',
@@ -18,7 +18,7 @@ function makeConfig(
 }
 
 function resolver(cfg: MergeConfig = makeConfig()): ConflictResolver {
-  return new ConflictResolver({} as App, {} as unknown as LocalAdapter, cfg);
+  return new ConflictResolver({} as App, cfg);
 }
 
 // A document already carrying this plugin's full-file conflict markers (the re-entrancy input).

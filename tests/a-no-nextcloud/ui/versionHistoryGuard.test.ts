@@ -1,7 +1,8 @@
 // VersionHistoryModal's Restore buttons must share a modal-level in-flight guard: while restoring
-// version A, clicking Restore on version B (or A again) is ignored until the first restore settles. jest
-// runs under `node` (no `document`), so the extracted `BusyGate` is exercised directly, wired the way
+// version A, clicking Restore on version B (or A again) is ignored until the first restore settles. The tests
+// run under Node (no `document`), so the extracted `BusyGate` is exercised directly, wired the way
 // VersionHistoryModal's Restore click handler uses it.
+import { describe, test, expect } from '../../testkit';
 import { BusyGate } from '../../../src/ui/VersionHistoryModal';
 
 describe('VersionHistoryModal restore guard ([SPEC:G6-2])', () => {

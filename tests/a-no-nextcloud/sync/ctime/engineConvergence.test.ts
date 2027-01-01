@@ -1,6 +1,7 @@
 // Engine self-healing of creation times (docs/spec.md §9.7): a file whose body is already identical on both sides
 // converges to the older creation time with no body transfer, in the decision paths C2 (no baseline, identical
 // content), C3 (baseline, nothing changed) and C5 (initial sync, unchanged).
+import { describe, it, expect, doubles, type Mock } from '../../../testkit';
 import { FileState, NetworkError, RemoteFileInfo, SyncSessionSummary } from '../../../../src/types';
 import { RenameTracker } from '../../../../src/sync/RenameTracker';
 import { sha256 } from '../../../../src/util/hash';
@@ -20,8 +21,8 @@ type ClientResult = 'applied' | 'rejected';
 
 interface Rig {
   adapter: ReturnType<typeof makeLocalAdapter>;
-  client: { setCreationTime: jest.Mock; moveFile: jest.Mock };
-  upload: jest.Mock;
+  client: { setCreationTime: Mock; moveFile: Mock };
+  upload: Mock;
   stateDB: Awaited<ReturnType<typeof buildEngine>>['stateDB'];
   summary: SyncSessionSummary;
   edited: { value: boolean };
@@ -35,10 +36,10 @@ async function makeRig(kind: Kind, localMs: number | undefined, path = PATH): Pr
   const size = new TextEncoder().encode(BODY).length;
   const ctimes: Record<string, number> = localMs === undefined ? {} : { [path]: localMs };
   const adapter = makeLocalAdapter({ [path]: BODY }, { [path]: MTIME }, ctimes, 'settable');
-  const upload = jest.fn(async () => 'uploaded' as const);
+  const upload = doubles.fn(async () => 'uploaded' as const);
   const client = {
-    setCreationTime: jest.fn(async (): Promise<ClientResult> => 'applied'),
-    moveFile: jest.fn(async () => undefined),
+    setCreationTime: doubles.fn(async (): Promise<ClientResult> => 'applied'),
+    moveFile: doubles.fn(async () => undefined),
   };
   const { engine, stateDB } = await buildEngine(adapter as never, client, {}, { upload });
   const edited = { value: false };
@@ -201,7 +202,7 @@ describe('SyncEngine creation-time convergence (C5, initial sync unchanged)', ()
     const hash = await sha256(toBuf(BODY));
     const size = new TextEncoder().encode(BODY).length;
     const { engine } = await buildEngine(rig.adapter as never, rig.client, {}, { upload: rig.upload });
-    (engine as unknown as { opts: { statusBar: unknown } }).opts.statusBar = { setProgress: jest.fn() };
+    (engine as unknown as { opts: { statusBar: unknown } }).opts.statusBar = { setProgress: doubles.fn() };
     const plan: Plan = {
       uploads: [], downloads: [], conflicts: [], deletes: [], unchanged: [PATH],
       unchangedSignatures: new Map([[PATH, { mtime: MTIME, size }]]),

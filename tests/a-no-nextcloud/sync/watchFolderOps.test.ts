@@ -1,6 +1,7 @@
 // [SPEC:WF-1] Watch-mode single-folder ops: create (MKCOL, idempotent), delete (tracked-only, trashbin),
 // rename (MOVE). Exclusions honored; status bar shows activity. Mirrors the file-side
 // syncSingleFile/deleteSingleFile/renameSingleFile behavior.
+import { describe, it, expect, doubles } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { DavSyncSettings, DirState } from '../../../src/types';
 
@@ -18,24 +19,24 @@ function settings(over: Partial<DavSyncSettings> = {}): DavSyncSettings {
 function makeEngine(opts: { tracked?: DirState[]; settings?: DavSyncSettings } = {}) {
   const dirs = new Map<string, DirState>((opts.tracked ?? []).map((d) => [d.path, d]));
   const client = {
-    createDirectory: jest.fn(async () => undefined),
-    deleteCollection: jest.fn(async () => undefined),
-    moveFile: jest.fn(async () => undefined),
+    createDirectory: doubles.fn(async () => undefined),
+    deleteCollection: doubles.fn(async () => undefined),
+    moveFile: doubles.fn(async () => undefined),
   };
   const features = { isNextcloud: true, version: '30', hasChecksums: true, hasFilesLocking: false, hasBulkUpload: false, hasAccountDav: true, syncToken: null };
-  const statusBar = { setStatus: jest.fn(), setProgress: jest.fn(), setSyncComplete: jest.fn(), setErrorCount: jest.fn() };
+  const statusBar = { setStatus: doubles.fn(), setProgress: doubles.fn(), setSyncComplete: doubles.fn(), setErrorCount: doubles.fn() };
   const stateDB = {
     getDir: (p: string) => dirs.get(p),
     setDir: (d: DirState) => { dirs.set(d.path, d); },
     deleteDir: (p: string) => { dirs.delete(p); },
     getAllDirs: () => [...dirs.values()],
-    requestSave: jest.fn(),
+    requestSave: doubles.fn(),
   };
   const engine = new SyncEngine({
     app: { vault: { adapter: {} }, fileManager: {} }, settings: opts.settings ?? settings(),
     localAdapter: {}, stateDB, statusBar,
-    webdavFactory: { createClient: jest.fn(async () => ({ client, features })) },
-    onFeatures: jest.fn(), pluginDir: PLUGIN_DIR, configDir: CONFIG_DIR,
+    webdavFactory: { createClient: doubles.fn(async () => ({ client, features })) },
+    onFeatures: doubles.fn(), pluginDir: PLUGIN_DIR, configDir: CONFIG_DIR,
   } as never);
   return { engine, client, statusBar, dirs };
 }

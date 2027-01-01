@@ -1,5 +1,7 @@
+import { describe, test, expect, doubles } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { RemoteFileInfo } from '../../../src/types';
+import type { TransferService } from '../../../src/sync/transfer/TransferService';
 
 function buf(s: string): ArrayBuffer {
   return new TextEncoder().encode(s).buffer;
@@ -21,28 +23,28 @@ interface Cfg {
 
 function makeEngine(cfg: Cfg) {
   const client = {
-    getFiles: jest.fn(async () => (cfg.remote === undefined ? [remoteInfo('a.md')] : cfg.remote ? [cfg.remote] : [])),
-    downloadFile: jest.fn(async () => {
+    getFiles: doubles.fn(async () => (cfg.remote === undefined ? [remoteInfo('a.md')] : cfg.remote ? [cfg.remote] : [])),
+    downloadFile: doubles.fn(async () => {
       if (cfg.downloadThrows) throw new Error('download boom');
       return buf(cfg.remoteContent ?? 'remote');
     }),
   };
 
   const uploadStrategy = {
-    upload: jest.fn(async () => {
+    upload: doubles.fn(async () => {
       if (cfg.uploadThrows) throw new Error('upload boom');
       return cfg.uploadOutcome ?? 'uploaded';
     }),
   };
 
-  const record = jest.fn();
-  const historyStore = { record, save: jest.fn(async () => {}) };
-  const stateDB = { setFile: jest.fn(), save: jest.fn(async () => {}) };
+  const record = doubles.fn();
+  const historyStore = { record, save: doubles.fn(async () => {}) };
+  const stateDB = { setFile: doubles.fn(), save: doubles.fn(async () => {}) };
 
   const localAdapter = {
-    stat: jest.fn(async () => (cfg.localStat === undefined ? { size: 5, mtime: 111000 } : cfg.localStat)),
-    readBinary: jest.fn(async () => buf(cfg.localContent ?? 'local')),
-    atomicWriteBinary: jest.fn(async (_path: string, _data: ArrayBuffer) => {}),
+    stat: doubles.fn(async () => (cfg.localStat === undefined ? { size: 5, mtime: 111000 } : cfg.localStat)),
+    readBinary: doubles.fn(async () => buf(cfg.localContent ?? 'local')),
+    atomicWriteBinary: doubles.fn(async (_path: string, _data: ArrayBuffer) => {}),
   };
 
   const engine = new SyncEngine({
@@ -77,6 +79,23 @@ describe('SyncEngine.pushLocalToRemote', () => {
     const { engine, record } = makeEngine({ remote: remoteInfo('a.md'), uploadOutcome: 'skipped' });
     await expect(engine.pushLocalToRemote('a.md')).rejects.toThrow();
     expect(record).not.toHaveBeenCalled();
+  });
+});
+
+describe('the file lock around a forced push', () => {
+  test.each([
+    ['succeeds', false],
+    ['fails', true],
+  ])('releases the acquired token when the upload %s', async (_label, uploadThrows) => {
+    const { engine, client, uploadStrategy } = makeEngine({ remote: remoteInfo('a.md'), uploadThrows: uploadThrows as boolean });
+    const { transfer } = engine as unknown as { transfer: TransferService };
+    doubles.spyOn(transfer, 'acquireLock').mockResolvedValue('token-1');
+    const release = doubles.spyOn(transfer, 'releaseLock').mockResolvedValue(undefined);
+    const push = engine.pushLocalToRemote('a.md');
+    if (uploadThrows) await expect(push).rejects.toThrow('upload boom');
+    else await push;
+    expect(release).toHaveBeenCalledWith(client, 'a.md', 'token-1');
+    expect(uploadStrategy.upload).toHaveBeenCalledWith(client, 'a.md', expect.any(ArrayBuffer), 111000, expect.any(Object));
   });
 });
 

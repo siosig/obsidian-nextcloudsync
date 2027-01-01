@@ -2,6 +2,7 @@
 // reads back. A plain WebDAV client never reports a checksum, so recording a hash while classification
 // reads the ETag would make every file look remotely changed (docs/spec.md §5.9).
 import { DataAdapter } from 'obsidian';
+import { describe, it, expect, doubles } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { TransferService } from '../../../src/sync/transfer/TransferService';
 import type { RangedDownloader } from '../../../src/sync/transfer/RangedDownloader';
@@ -27,11 +28,11 @@ const PLAIN_ETAG = '"5f2b1a-3c9"';
 function memoryAdapter(): DataAdapter {
   const store: Record<string, string> = {};
   return {
-    read: jest.fn(async (p: string) => store[p] ?? ''),
-    write: jest.fn(async (p: string, d: string) => { store[p] = d; }),
-    readBinary: jest.fn(), writeBinary: jest.fn(),
-    exists: jest.fn(async (p: string) => p in store),
-    remove: jest.fn(), rename: jest.fn(), stat: jest.fn(), list: jest.fn(),
+    read: doubles.fn(async (p: string) => store[p] ?? ''),
+    write: doubles.fn(async (p: string, d: string) => { store[p] = d; }),
+    readBinary: doubles.fn(), writeBinary: doubles.fn(),
+    exists: doubles.fn(async (p: string) => p in store),
+    remove: doubles.fn(), rename: doubles.fn(), stat: doubles.fn(), list: doubles.fn(),
   } as unknown as DataAdapter;
 }
 

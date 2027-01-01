@@ -1,3 +1,4 @@
+import { describe, it, expect } from '../../testkit';
 import { FIXED, chunkThresholdMB } from '../../../src/util/fixedSyncConfig';
 
 // Five low-value settings are pinned to fixed values; fixedSyncConfig is their single source of truth.

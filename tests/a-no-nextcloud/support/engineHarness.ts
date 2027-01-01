@@ -1,27 +1,14 @@
 // Shared engine test harness: an in-memory local vault, a StateDB over a fake adapter, and helpers that
 // drive the real SyncEngine.processRemoteFile.
-import { DataAdapter } from 'obsidian';
+import { doubles } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { StateDB } from '../../../src/data/StateDB';
 import type { CreationTimeSupport } from '../../../src/data/creationTimeProbe';
 import { DEFAULT_SETTINGS, FileState, RemoteFileInfo, SyncSessionSummary } from '../../../src/types';
+import { dec, enc, makeStateAdapter, toBuf } from './worldShared';
 
-export const enc = new TextEncoder();
-export const dec = new TextDecoder();
-export const toBuf = (s: string): ArrayBuffer => enc.encode(s).buffer as ArrayBuffer;
+export { dec, enc, makeStateAdapter, toBuf };
 export const PLUGIN_DIR = '.obsidian/plugins/nextcloud-sync';
-
-export function makeStateAdapter(): DataAdapter {
-  const store: Record<string, string> = {};
-  return {
-    read: jest.fn(async (p: string) => store[p] ?? ''),
-    write: jest.fn(async (p: string, d: string) => { store[p] = d; }),
-    exists: jest.fn(async (p: string) => p in store),
-    remove: jest.fn(async (p: string) => { delete store[p]; }),
-    rename: jest.fn(async (f: string, t: string) => { store[t] = store[f]; delete store[f]; }),
-    stat: jest.fn(), list: jest.fn(), readBinary: jest.fn(), writeBinary: jest.fn(),
-  } as unknown as DataAdapter;
-}
 
 export function makeSummary(): SyncSessionSummary {
   return {
@@ -46,29 +33,29 @@ export function makeLocalAdapter(
   return {
     files,
     ctimes,
-    stat: jest.fn(async (p: string) => {
+    stat: doubles.fn(async (p: string) => {
       if (!(p in files)) return null;
       const base = { size: enc.encode(files[p]).length, mtime: mtimeOf(p) };
       return support !== 'untrusted' && p in ctimes ? { ...base, ctime: ctimes[p] } : base;
     }),
-    creationTimeSupport: jest.fn(async () => support),
-    setCreationTime: jest.fn(async (p: string, ms: number) => {
+    creationTimeSupport: doubles.fn(async () => support),
+    setCreationTime: doubles.fn(async (p: string, ms: number) => {
       if (!(p in files)) return 'absent' as const;
       if (support !== 'settable') return 'ineffective' as const;
       ctimes[p] = ms;
       return 'applied' as const;
     }),
-    exists: jest.fn(async (p: string) => p in files),
-    read: jest.fn(async (p: string) => files[p] ?? ''),
-    readBinary: jest.fn(async (p: string) => toBuf(files[p] ?? '')),
-    atomicWrite: jest.fn(async (p: string, d: string, _mtime?: number, ctime?: number) => {
+    exists: doubles.fn(async (p: string) => p in files),
+    read: doubles.fn(async (p: string) => files[p] ?? ''),
+    readBinary: doubles.fn(async (p: string) => toBuf(files[p] ?? '')),
+    atomicWrite: doubles.fn(async (p: string, d: string, _mtime?: number, ctime?: number) => {
       files[p] = d; recordCtime(p, ctime);
     }),
-    atomicWriteBinary: jest.fn(async (p: string, d: ArrayBuffer, _mtime?: number, ctime?: number) => {
+    atomicWriteBinary: doubles.fn(async (p: string, d: ArrayBuffer, _mtime?: number, ctime?: number) => {
       files[p] = dec.decode(d); recordCtime(p, ctime);
     }),
-    writeBinary: jest.fn(async (p: string, d: ArrayBuffer) => { files[p] = dec.decode(d); }),
-    remove: jest.fn(async (p: string) => { delete files[p]; }),
+    writeBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { files[p] = dec.decode(d); }),
+    remove: doubles.fn(async (p: string) => { delete files[p]; }),
   };
 }
 
@@ -76,13 +63,13 @@ export async function buildEngine(
   localAdapter: Record<string, unknown>,
   client: Record<string, unknown>,
   settings: Partial<typeof DEFAULT_SETTINGS> = {},
-  uploadStrategy: Record<string, unknown> = { upload: jest.fn(async () => 'uploaded' as const) },
+  uploadStrategy: Record<string, unknown> = { upload: doubles.fn(async () => 'uploaded' as const) },
 ) {
   const stateDB = new StateDB(makeStateAdapter(), PLUGIN_DIR, 'dev1');
   await stateDB.load();
   const baseStore = {
-    get: jest.fn(() => undefined), set: jest.fn(), delete: jest.fn(),
-    requestSave: jest.fn(), flush: jest.fn(async () => undefined),
+    get: doubles.fn(() => undefined), set: doubles.fn(), delete: doubles.fn(),
+    requestSave: doubles.fn(), flush: doubles.fn(async () => undefined),
   };
   const engine = new SyncEngine({
     app: {}, settings: { ...DEFAULT_SETTINGS, ...settings },

@@ -118,7 +118,7 @@ export function readLockDiscoveryOwner(xml: string): string | null {
   return null;
 }
 
-export interface DavProps {
+interface DavProps {
   etag: string | null;
   // 0 when absent or unparseable (also what an empty file reports).
   size: number;
@@ -134,7 +134,7 @@ export function readDavProps(prop: Element): DavProps {
   return { etag, size, lastModified };
 }
 
-export interface OwncloudProps {
+interface OwncloudProps {
   checksum: string | null;
   fileId: string | null;
 }
@@ -151,7 +151,7 @@ export function readOwncloudProps(prop: Element): OwncloudProps {
   };
 }
 
-export interface NextcloudProps {
+interface NextcloudProps {
   /** ms; 0 when the element is absent, empty, not an integer, or <= 0. */
   creationTime: number;
 }

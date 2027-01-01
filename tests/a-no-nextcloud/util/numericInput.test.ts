@@ -1,6 +1,7 @@
 // [SPEC:SNI-1..SNI-4] Editable numeric input normalization.
 // normalizeNumericInput clamps to the slider range, rounds to an integer, and reverts invalid input
 // (empty / NaN / non-numeric) to the last valid value so a bad keystroke never corrupts the setting.
+import { describe, it, expect } from '../../testkit';
 import { normalizeNumericInput } from '../../../src/util/numericInput';
 
 describe('[SPEC:SNI-1] out-of-range clamps to the slider bounds', () => {

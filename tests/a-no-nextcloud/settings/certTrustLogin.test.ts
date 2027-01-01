@@ -1,13 +1,14 @@
 // [SPEC:CTE-5] docs/spec.md §11.3: an untrusted-server-certificate failure of the login flow keeps its original
 // text and gains the guidance, and the toast and the log line carry the same text.
 import type { App } from 'obsidian';
+import { describe, it, expect, beforeEach, doubles, type Mock } from '../../testkit';
 import { Notice, requestUrl } from '../support/obsidian';
 import { NextcloudSyncSettingTab } from '../../../src/settings/SettingTab';
 import { DEFAULT_SETTINGS } from '../../../src/types';
 import { certTrustGuidance } from '../../../src/network/certTrust';
 import type { CertTrustPlatform } from '../../../src/network/certTrust';
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 const NOTICE_PREFIX = '❌ Login failed: ';
 const LOG_PREFIX = 'login: ERROR — ';
@@ -16,8 +17,8 @@ function setup() {
   const logs: string[] = [];
   const plugin = {
     settings: { ...DEFAULT_SETTINGS, serverUrl: 'https://h/remote.php/dav/files/u/' },
-    saveSettings: jest.fn(async () => {}),
-    logger: { log: jest.fn(async (m: string) => { logs.push(m); }) },
+    saveSettings: doubles.fn(async () => {}),
+    logger: { log: doubles.fn(async (m: string) => { logs.push(m); }) },
   };
   const tab = new NextcloudSyncSettingTab({} as App, plugin as never);
   return { tab, logs };

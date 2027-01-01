@@ -3,8 +3,8 @@
 export const PLUGIN_BUNDLE_FILES = ['manifest.json', 'main.js', 'styles.css', 'data.json'] as const;
 export type PluginBundleFile = (typeof PLUGIN_BUNDLE_FILES)[number];
 export const PLUGIN_CODE_FILES = ['manifest.json', 'main.js', 'styles.css'] as const;
-export type PluginCodeFile = (typeof PLUGIN_CODE_FILES)[number];
-export interface PluginFileRef {
+type PluginCodeFile = (typeof PLUGIN_CODE_FILES)[number];
+interface PluginFileRef {
   id: string;
   file: PluginBundleFile;
 }

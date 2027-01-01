@@ -4,6 +4,7 @@
 // error and not retried. The next sync probes again, so once the cause is gone or the ceiling is 0 the file arrives and the
 // state converges. A manual sync shows one notice for the skips, an automatic sync only logs them. Runs the real SyncEngine
 // over the shared in-memory vault and range-capable fake server.
+import { describe, it, expect, beforeEach, doubles } from '../../testkit';
 import type { CeilingSkipReason } from '../../../src/types';
 import { OVERSIZE_SKIP_NOTICE_MS, oversizeSkipNoticeText } from '../../../src/sync/session/OversizeSkipNotifier';
 import { sha256 } from '../../../src/util/hash';
@@ -72,9 +73,9 @@ const snapshot = (value: unknown): unknown => JSON.parse(JSON.stringify(value ??
 /** A status bar that records what the engine tells it; `onComplete` runs when the result is shown. */
 function recordingStatusBar(onComplete: () => void = () => undefined) {
   return {
-    setStatus: jest.fn(),
-    setProgress: jest.fn(),
-    setSyncComplete: jest.fn((..._args: unknown[]): void => { onComplete(); }),
+    setStatus: doubles.fn(),
+    setProgress: doubles.fn(),
+    setSyncComplete: doubles.fn((..._args: unknown[]): void => { onComplete(); }),
   };
 }
 

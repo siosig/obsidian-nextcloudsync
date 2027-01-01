@@ -12,7 +12,7 @@ import { withCertTrustGuidance } from '../network/certTrust';
 // so the poll loop needs a second way to be woken.
 const defaultOnResume = onAppResume;
 
-export interface PollDeps {
+interface PollDeps {
   now?: () => number;
   onResume?: (cb: () => void) => () => void;
 }

@@ -6,6 +6,7 @@
 // The subject is the three-way local/remote/tracked classification and the circuit breaker guarding
 // its destructive half. The breaker exists because a PARTIAL remote listing is indistinguishable
 // from "the user deleted most of their folders", and acting on that difference is unrecoverable.
+import { describe, it, expect } from '../../../testkit';
 import { DirectoryReconciler, DirectoryDeps } from '../../../../src/sync/directory/DirectoryReconciler';
 import { SyncJournal } from '../../../../src/sync/session/SyncJournal';
 import { TransferService } from '../../../../src/sync/transfer/TransferService';
@@ -58,6 +59,8 @@ function build(world: Partial<World> = {}, over: Partial<DirectoryDeps> = {}) {
     // Ordered log, so "ignore registered BEFORE trashFile" is checkable (FR-005).
     order: [] as string[],
     logs: [] as string[],
+    release: [] as string[],
+    history: [] as string[],
   };
   let dirsEmpty = true;
   let listingFails = false;
@@ -75,7 +78,7 @@ function build(world: Partial<World> = {}, over: Partial<DirectoryDeps> = {}) {
     remoteExists: async () => false,
   } as unknown as IWebDAVClient;
 
-  const journal = new SyncJournal({});
+  const journal = new SyncJournal({ historyStore: { record: (p, op) => { calls.history.push(`${op}:${p}`); } } });
 
   const deps: DirectoryDeps = {
     app: {
@@ -126,7 +129,7 @@ function build(world: Partial<World> = {}, over: Partial<DirectoryDeps> = {}) {
     journal,
     transfer: {
       acquireLock: async (_c: IWebDAVClient, p: string) => { calls.lock.push(p); return null; },
-      releaseLock: async () => { /* noop */ },
+      releaseLock: async (_c: IWebDAVClient, p: string) => { calls.release.push(p); },
     } as unknown as TransferService,
     mergeBase: { drop: (p: string) => { calls.dropMergeBase.push(p); } },
     dropCleanSnapshot: (p: string) => { calls.dropCleanSnapshot.push(p); },
@@ -145,6 +148,7 @@ function build(world: Partial<World> = {}, over: Partial<DirectoryDeps> = {}) {
     reconciler: new DirectoryReconciler(deps),
     client,
     calls,
+    deps,
     // The folders the disk walk found outside the vault index (reconcileDirectories' third argument).
     unindexed: () => new Set(w.disk),
     setDirsEmpty: (v: boolean) => { dirsEmpty = v; },
@@ -275,6 +279,19 @@ describe('DirectoryReconciler.reconcileDirectories — the mass-delete breaker',
     await reconciler.reconcileDirectories(client, summary(), unindexed());
     expect(calls.deleteCollection).toEqual([]); // 5 > 4 ⇒ refused
   });
+
+  it('holds local folder removals too, and records them for later settling', async () => {
+    const paths = Array.from({ length: 21 }, (_, i) => `d${i}`);
+    const { reconciler, client, calls, unindexed } = build({
+      local: paths, tracked: paths.map((p) => ({ path: p, remoteFileId: null })),
+    });
+    const s = summary();
+    await reconciler.reconcileDirectories(client, s, unindexed());
+    expect(calls.trash).toEqual([]);
+    const entry = s.errors.find((e) => e.path === '(dir mass-delete breaker)');
+    expect(entry?.dirBreakerSkipped?.trashLocal).toHaveLength(21);
+    expect(entry?.dirBreakerSkipped?.deleteRemote).toEqual([]);
+  });
 });
 
 describe('DirectoryReconciler.reconcileDirectories — ordering and safety', () => {
@@ -351,6 +368,58 @@ describe('DirectoryReconciler.reconcileDirectories — ordering and safety', () 
     expect(calls.createDirectory).toEqual(['ok1', 'ok2']);
     expect(s.errorCount).toBe(1);
     expect(s.errors[0].message).toContain('dir create (remote) failed');
+  });
+});
+
+describe('DirectoryReconciler.reconcileDirectories \u2014 per-operation failures and cancellation', () => {
+  it('creates local parents before children', async () => {
+    const { reconciler, client, calls, unindexed } = build({ remote: [dir('a/b/c'), dir('a'), dir('a/b')] });
+    await reconciler.reconcileDirectories(client, summary(), unindexed());
+    expect(calls.mkdir).toEqual(['a', 'a/b', 'a/b/c']);
+  });
+
+  it('starts no local creation, remote deletion or local removal once cancelled', async () => {
+    const { reconciler, client, calls, unindexed } = build(
+      {
+        remote: [dir('FromOther'), dir('Gone')], local: ['Removed'],
+        tracked: [{ path: 'Gone', remoteFileId: null }, { path: 'Removed', remoteFileId: null }],
+      },
+      { isCancelled: () => true },
+    );
+    await reconciler.reconcileDirectories(client, summary(), unindexed());
+    expect(calls).toMatchObject({ mkdir: [], lock: [], deleteCollection: [], trash: [] });
+  });
+
+  it('records a failed local creation and leaves the folder untracked', async () => {
+    const { reconciler, client, calls, deps, unindexed } = build({ remote: [dir('FromOther')] });
+    deps.app.vault.adapter.mkdir = async () => { throw new Error('boom'); };
+    const s = summary();
+    await reconciler.reconcileDirectories(client, s, unindexed());
+    expect(s.errorCount).toBe(1);
+    expect(s.errors).toEqual([{ path: 'FromOther', message: 'dir create (local) failed: boom' }]);
+    expect(calls.setDir).toEqual([]);
+  });
+
+  it('records a failed remote deletion, keeps the tracking and still releases the lock', async () => {
+    const { reconciler, client, calls, unindexed } = build({
+      remote: [dir('Gone')], tracked: [{ path: 'Gone', remoteFileId: null }],
+    });
+    (client as unknown as { deleteCollection: (p: string) => Promise<void> }).deleteCollection =
+      async () => { throw new Error('boom'); };
+    const s = summary();
+    await reconciler.reconcileDirectories(client, s, unindexed());
+    expect(s.errorCount).toBe(1);
+    expect(s.errors).toEqual([{ path: 'Gone', message: 'dir delete (remote) failed: boom' }]);
+    expect(calls.deleteDir).toEqual([]);
+    expect(calls.release).toEqual(['Gone']);
+  });
+
+  it('records no deletion history for a folder that was already gone locally', async () => {
+    const { reconciler, client, calls } = build({ tracked: [{ path: 'F', remoteFileId: null }] });
+    // Listed by the enumeration, but neither indexed nor on the disk by the time it is removed.
+    await reconciler.reconcileDirectories(client, summary(), new Set(['F']));
+    expect(calls.deleteDir).toEqual(['F']);
+    expect(calls.history).toEqual([]);
   });
 });
 

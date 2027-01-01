@@ -1,3 +1,4 @@
+import { describe, it, expect } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { FileState } from '../../../src/types';
 import { SIGNATURE_SAFETY_WINDOW_MS } from '../../../src/util/limits';

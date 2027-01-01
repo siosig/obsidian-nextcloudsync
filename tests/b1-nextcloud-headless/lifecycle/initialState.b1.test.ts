@@ -1,4 +1,5 @@
 // Layer A — initial state: the sync target (vault folder) does not exist on the server yet (first-ever sync).
+import { it, expect, beforeAll, afterAll } from '../../testkit';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { describeLive } from '../support/env';
 import { makeClient } from '../support/clientFactory';

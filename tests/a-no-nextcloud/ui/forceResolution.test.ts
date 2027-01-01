@@ -1,3 +1,4 @@
+import { describe, it, expect } from '../../testkit';
 import { applyForceResolution, applyBulkForceResolution, FORCE_CHOICES, ForceChoice } from '../../../src/ui/forceResolution';
 import { CompareEngine } from '../../../src/ui/compareResolution';
 import { RemoteCompareResult, SyncFileOp } from '../../../src/types';

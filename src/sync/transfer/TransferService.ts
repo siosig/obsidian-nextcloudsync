@@ -53,7 +53,7 @@ export interface TransferDeps {
 // What `writeRemoteRanged` did with one file: 'written' (replaced), 'identical' (state converged, nothing written),
 // 'deferred' (the local file changed, retried), 'skipped' (could not be ranged, counted, not retried),
 // 'remote-changed' (retried) and 'failed' (an integrity or commit error, recorded and retried).
-export type RangedWriteOutcome = 'written' | 'identical' | 'deferred' | 'skipped' | 'remote-changed' | 'failed';
+type RangedWriteOutcome = 'written' | 'identical' | 'deferred' | 'skipped' | 'remote-changed' | 'failed';
 
 type StagedFetch = Extract<FetchToStagingResult, { kind: 'staged' }>;
 
@@ -183,11 +183,7 @@ export class TransferService {
     // body from a buggy server). Local and Base stay untouched and the file is retried; an advertised size 0
     // is not flagged.
     if (isAnomalousRemoteContent(remote.size, data.byteLength)) {
-      this.deps.journal.recordError(summary, remote.path, new Error(`Refused remote overwrite: server advertised ${remote.size} bytes but returned ${data.byteLength} (server anomaly)`));
-      this.deps.queueRetry(remote.path);
-      const base = this.deps.stateDB.getFile(remote.path);
-      if (base) this.deps.stateDB.setFile({ ...base, isConflicted: true });
-      void this.deps.logger?.log(`download: REFUSED anomalous remote (size ${remote.size}≠${data.byteLength}) → kept local, queued retry → ${remote.path}`);
+      this.refuseAnomalousBody(remote, data.byteLength, summary);
       return;
     }
     // The stat is taken BEFORE the read, so the signature recorded below is never newer than the bytes compared
@@ -198,15 +194,7 @@ export class TransferService {
     const localData = needBytes ? await this.deps.localAdapter.readBinary(remote.path) : null;
     // A fetched body equal to the local file is not written (docs/spec.md §5.3a): the mtime stays and no vault event fires.
     if (localStat !== null && localData !== null && localData.byteLength === data.byteLength && bytesEqual(localData, data)) {
-      const sameHash = await sha256(data);
-      this.deps.stateDB.setFile(withPreReadSignature({
-        path: remote.path, localHash: sameHash, remoteId, idType,
-        size: remote.size, mtime: remote.lastModified || localStat.mtime,
-        remoteFileId: remote.fileId, isConflicted: false,
-      }, localStat, remote.lastModified));
-      this.deps.mergeBase.recordBytes(remote.path, data);
-      void this.deps.logger?.log(`download: body identical to the local file → state converged, no write → ${remote.path}`);
-      await this.deps.creationTime?.align(client, remote, localStat);
+      await this.convergeIdenticalBody(client, remote, remoteId, idType, data, localStat);
       return;
     }
     // The local file must still be what the classification assumed; otherwise an edit saved during the GET would be
@@ -218,6 +206,40 @@ export class TransferService {
       );
       return;
     }
+    await this.writeDownloaded(client, remote, remoteId, idType, summary, data, localStat);
+  }
+
+  // The advertised size and the fetched body disagree: record the error, retry, and flag a known file.
+  private refuseAnomalousBody(remote: RemoteFileInfo, receivedBytes: number, summary: SyncSessionSummary): void {
+    this.deps.journal.recordError(summary, remote.path, new Error(`Refused remote overwrite: server advertised ${remote.size} bytes but returned ${receivedBytes} (server anomaly)`));
+    this.deps.queueRetry(remote.path);
+    const base = this.deps.stateDB.getFile(remote.path);
+    if (base) this.deps.stateDB.setFile({ ...base, isConflicted: true });
+    void this.deps.logger?.log(`download: REFUSED anomalous remote (size ${remote.size}≠${receivedBytes}) → kept local, queued retry → ${remote.path}`);
+  }
+
+  // The fetched body equals the local file: write nothing and converge the state (docs/spec.md §5.3a).
+  private async convergeIdenticalBody(
+    client: IWebDAVClient, remote: RemoteFileInfo, remoteId: string,
+    idType: FileState['idType'], data: ArrayBuffer, localStat: LocalStat,
+  ): Promise<void> {
+    const sameHash = await sha256(data);
+    this.deps.stateDB.setFile(withPreReadSignature({
+      path: remote.path, localHash: sameHash, remoteId, idType,
+      size: remote.size, mtime: remote.lastModified || localStat.mtime,
+      remoteFileId: remote.fileId, isConflicted: false,
+    }, localStat, remote.lastModified));
+    this.deps.mergeBase.recordBytes(remote.path, data);
+    void this.deps.logger?.log(`download: body identical to the local file → state converged, no write → ${remote.path}`);
+    await this.deps.creationTime?.align(client, remote, localStat);
+  }
+
+  // Writes the fetched body, then counts it and records history, state and merge base.
+  private async writeDownloaded(
+    client: IWebDAVClient, remote: RemoteFileInfo, remoteId: string,
+    idType: FileState['idType'], summary: SyncSessionSummary,
+    data: ArrayBuffer, localStat: LocalStat | null,
+  ): Promise<void> {
     const writeMtime = this.deps.localWrite.mtimeFor(remote.path, remote.lastModified || undefined);
     await this.deps.localAdapter.atomicWriteBinary(remote.path, data, writeMtime, writeCreationTimeMs(localStat?.ctime, remote.creationTime));
     this.deps.localWrite.written(remote.path);
@@ -361,7 +383,7 @@ export class TransferService {
     await this.deps.creationTime?.align(client, remote, localStat);
   }
 
-  // Counts, history, state and merge base after a committed ranged write, like the tail of `downloadFile`.
+  // Counts, history, state and merge base after a committed ranged write, like `writeDownloaded`.
   private async recordRangedWrite(
     client: IWebDAVClient, remote: RemoteFileInfo, remoteId: string,
     idType: FileState['idType'], summary: SyncSessionSummary,

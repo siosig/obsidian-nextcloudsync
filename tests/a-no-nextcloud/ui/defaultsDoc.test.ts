@@ -1,5 +1,6 @@
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
+import { describe, it, expect } from '../../testkit';
 import { DEFAULT_SETTINGS } from '../../../src/types';
 
 // The "Settings defaults" tables in the READMEs must stay in sync with DEFAULT_SETTINGS.

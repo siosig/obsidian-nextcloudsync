@@ -1,7 +1,8 @@
 import { Notice } from 'obsidian';
+import { describe, it, expect, beforeEach, afterEach, doubles } from '../../testkit';
 import { NoticeStatusBar } from '../../../src/ui/NoticeStatusBar';
 
-// Access the mock's instance registry (see tests/__mocks__/obsidian.ts).
+// Access the mock's instance registry (see tests/a-no-nextcloud/support/obsidian.ts).
 const NoticeMock = Notice as unknown as { instances: Array<{ message: string; timeout?: number; hidden: boolean }> };
 
 function lastNotice() {
@@ -12,14 +13,14 @@ describe('NoticeStatusBar', () => {
   let bar: NoticeStatusBar;
 
   beforeEach(() => {
-    jest.useFakeTimers();
+    doubles.useFakeTimers();
     NoticeMock.instances = [];
     bar = new NoticeStatusBar();
   });
 
   afterEach(() => {
-    jest.clearAllTimers();
-    jest.useRealTimers();
+    doubles.clearAllTimers();
+    doubles.useRealTimers();
   });
 
   it('C2: setStatus("syncing") with no progress creates exactly one toast "🔄 Syncing…"', () => {
@@ -53,9 +54,9 @@ describe('NoticeStatusBar', () => {
     bar.setStatus('syncing');
     bar.setSyncComplete(3, 5, 0, 0);
     expect(lastNotice().hidden).toBe(false);
-    jest.advanceTimersByTime(3999);
+    doubles.advanceTimersByTime(3999);
     expect(lastNotice().hidden).toBe(false);
-    jest.advanceTimersByTime(1);
+    doubles.advanceTimersByTime(1);
     expect(lastNotice().hidden).toBe(true);
   });
 
@@ -76,9 +77,9 @@ describe('NoticeStatusBar', () => {
     bar.setStatus('syncing');
     bar.setSyncComplete(1, 0, 0, 2);
     expect(lastNotice().message).toBe('🔴 2 errors — ↑1 ↓0');
-    jest.advanceTimersByTime(9999);
+    doubles.advanceTimersByTime(9999);
     expect(lastNotice().hidden).toBe(false);
-    jest.advanceTimersByTime(1);
+    doubles.advanceTimersByTime(1);
     expect(lastNotice().hidden).toBe(true);
   });
 
@@ -86,7 +87,7 @@ describe('NoticeStatusBar', () => {
     bar.setStatus('syncing');
     bar.setSyncComplete(0, 0, 1, 0);
     expect(lastNotice().message).toBe('🟡 1 conflict — ↑0 ↓0');
-    jest.advanceTimersByTime(10000);
+    doubles.advanceTimersByTime(10000);
     expect(lastNotice().hidden).toBe(true);
   });
 
@@ -108,14 +109,14 @@ describe('NoticeStatusBar', () => {
     bar.setStatus('syncing'); // new run before dismissal
     expect(NoticeMock.instances).toHaveLength(1);
     // pending dismiss timer must be cleared: advancing past 4s must NOT hide the reused toast
-    jest.advanceTimersByTime(5000);
+    doubles.advanceTimersByTime(5000);
     expect(lastNotice().hidden).toBe(false);
   });
 
   it('C4: after dismissal a subsequent sync constructs a fresh toast', () => {
     bar.setStatus('syncing');
     bar.setSyncComplete(1, 0, 0, 0);
-    jest.advanceTimersByTime(4000);
+    doubles.advanceTimersByTime(4000);
     expect(lastNotice().hidden).toBe(true);
     bar.setStatus('syncing');
     expect(NoticeMock.instances).toHaveLength(2);
@@ -148,9 +149,9 @@ describe('NoticeStatusBar', () => {
       bar.setSyncComplete(2, 3, 0, 0);
       expect(NoticeMock.instances).toHaveLength(1);
       expect(lastNotice().message).toBe('🟢 Synced ↑2 ↓3');
-      jest.advanceTimersByTime(3999);
+      doubles.advanceTimersByTime(3999);
       expect(lastNotice().hidden).toBe(false);
-      jest.advanceTimersByTime(1);
+      doubles.advanceTimersByTime(1);
       expect(lastNotice().hidden).toBe(true);
     });
   });
@@ -161,9 +162,9 @@ describe('NoticeStatusBar', () => {
       bar.setSyncComplete(0, 0, 0, 2);
       expect(NoticeMock.instances).toHaveLength(1);
       expect(lastNotice().message).toBe('🔴 2 errors — ↑0 ↓0');
-      jest.advanceTimersByTime(9999);
+      doubles.advanceTimersByTime(9999);
       expect(lastNotice().hidden).toBe(false);
-      jest.advanceTimersByTime(1);
+      doubles.advanceTimersByTime(1);
       expect(lastNotice().hidden).toBe(true);
     });
 
@@ -172,9 +173,9 @@ describe('NoticeStatusBar', () => {
       bar.setSyncComplete(0, 0, 1, 0);
       expect(NoticeMock.instances).toHaveLength(1);
       expect(lastNotice().message).toBe('🟡 1 conflict — ↑0 ↓0');
-      jest.advanceTimersByTime(9999);
+      doubles.advanceTimersByTime(9999);
       expect(lastNotice().hidden).toBe(false);
-      jest.advanceTimersByTime(1);
+      doubles.advanceTimersByTime(1);
       expect(lastNotice().hidden).toBe(true);
     });
   });
@@ -189,9 +190,9 @@ describe('NoticeStatusBar', () => {
       expect(lastNotice().message).toBe('🔄 Syncing…');
       bar.setSyncComplete(0, 0, 0, 0);
       expect(lastNotice().message).toBe('🟢 Up to date');
-      jest.advanceTimersByTime(3999);
+      doubles.advanceTimersByTime(3999);
       expect(lastNotice().hidden).toBe(false);
-      jest.advanceTimersByTime(1);
+      doubles.advanceTimersByTime(1);
       expect(lastNotice().hidden).toBe(true);
     });
   });
@@ -231,7 +232,7 @@ describe('NoticeStatusBar', () => {
     it('[SPEC:NQT-6] manual, dismissed, then silent automatic keeps at most one live toast', () => {
       bar.setStatus('syncing');
       bar.setSyncComplete(0, 0, 0, 0);
-      jest.advanceTimersByTime(4000);
+      doubles.advanceTimersByTime(4000);
       expect(NoticeMock.instances).toHaveLength(1);
       expect(lastNotice().hidden).toBe(true);
       bar.setStatus('syncing', { automatic: true });

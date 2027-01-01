@@ -1,3 +1,4 @@
+import { describe, it, expect, doubles } from '../../testkit';
 import {
   ConfigSyncResolver,
   CONFIG_SYNC_CATEGORIES,
@@ -19,8 +20,8 @@ function categories(overrides: Partial<ConfigSyncCategories> = {}): ConfigSyncCa
 // Minimal in-memory LocalAdapter for enumeration tests.
 function makeAdapter(tree: { files: Record<string, true>; dirs: Record<string, { files: string[]; folders: string[] }> }) {
   return {
-    stat: jest.fn(async (p: string) => (tree.files[p] ? { size: 1, mtime: 1 } : null)),
-    list: jest.fn(async (dir: string) => tree.dirs[dir] ?? { files: [], folders: [] }),
+    stat: doubles.fn(async (p: string) => (tree.files[p] ? { size: 1, mtime: 1 } : null)),
+    list: doubles.fn(async (dir: string) => tree.dirs[dir] ?? { files: [], folders: [] }),
   };
 }
 
@@ -155,8 +156,8 @@ describe('[SPEC:CPS-2] isIncluded for community plugin files', () => {
   it('A5: enumerateIncludedPaths stats the four files of each gated plugin and never lists plugins/', async () => {
     const present = new Set([`${CONFIG_DIR}/plugins/p/main.js`, `${CONFIG_DIR}/plugins/p/data.json`]);
     const adapter = {
-      stat: jest.fn(async (p: string) => (present.has(p) ? { size: 1, mtime: 1 } : null)),
-      list: jest.fn(async (_dir: string) => ({ files: [] as string[], folders: [] as string[] })),
+      stat: doubles.fn(async (p: string) => (present.has(p) ? { size: 1, mtime: 1 } : null)),
+      list: doubles.fn(async (_dir: string) => ({ files: [] as string[], folders: [] as string[] })),
     };
     const r = makeResolver({ syncConfigFolder: true, configSync: { others: true }, adapter: adapter as never }, fakeGate(['p']));
     const out = await r.enumerateIncludedPaths();

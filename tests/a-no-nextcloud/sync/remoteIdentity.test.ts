@@ -1,5 +1,6 @@
 // [SPEC:PWR-1] One definition of a file's remote identity. Pinned so the rule is never hand-written in
 // several places again, with a different rule deciding what to record after an upload.
+import { describe, it, expect } from '../../testkit';
 import { remoteIdOf } from '../../../src/sync/remoteIdentity';
 import { RemoteFileInfo } from '../../../src/types';
 

@@ -3,6 +3,7 @@
 // no-op syncs keep mutating; root ETag stable), (3) remote->local gap, (4) local->remote gap, (5) other async anomalies:
 // delete x edit, rename x edit, dir-delete x nested-edit, mass-delete breaker, concurrent create, non-mergeable conflict,
 // frontmatter+body merge. Manual only (pnpm test:b1 -- syncInvariants); skips without live env.
+import { it, expect, beforeAll, afterAll } from '../../testkit';
 import { describeLive } from '../support/env';
 import { setupWorkspace } from '../support/workspace';
 import { cleanupWorkspace, IsolatedWorkspace } from '../support/isolation';

@@ -2,6 +2,7 @@
 // Verifies that renaming a folder locally is reflected on the remote (files MOVEd, old dir pruned,
 // new dir tracked) and that concurrent rename vs create on a same-name target converges without
 // data loss (union of both sides).
+import { it, expect, beforeAll, afterAll } from '../../testkit';
 import { describeLive } from '../support/env';
 import { setupWorkspace } from '../support/workspace';
 import { cleanupWorkspace, IsolatedWorkspace } from '../support/isolation';

@@ -1,6 +1,7 @@
 // Direct tests for the skip-count notice (docs/spec.md §9.4a): the exact text, and the one place that
 // turns a session's skip tally into a notice. The notice goes out through an injected `notify`, so no
 // Obsidian Notice mock is involved here; the engine-level wiring is covered by the engine suites.
+import { describe, it, expect, doubles } from '../../../testkit';
 import {
   OversizeSkipNotifier, oversizeSkipNoticeText, OVERSIZE_SKIP_NOTICE_MS,
 } from '../../../../src/sync/session/OversizeSkipNotifier';
@@ -18,14 +19,14 @@ interface LoggedLine { m: string; level?: string }
 
 function setup(initialLimitMB = 20) {
   const limit = { mb: initialLimitMB };
-  const notify = jest.fn<void, [string, number]>();
+  const notify = doubles.fn<void, [string, number]>();
   const logged: LoggedLine[] = [];
-  const logger = { log: jest.fn(async (m: string, level?: string) => { logged.push({ m, level }); }) };
+  const logger = { log: doubles.fn(async (m: string, level?: string) => { logged.push({ m, level }); }) };
   const notifier = new OversizeSkipNotifier({ maxFileSizeMB: () => limit.mb, maxRequestSizeMB: () => 0, notify, logger });
   return { limit, notify, logged, logger, notifier };
 }
 
-// A rejected log promise nobody handles is reported by jest as a failure of the running test, but only
+// A rejected log promise nobody handles is reported by the test runner as a failure of the running test, but only
 // once the microtask queue has drained; a macrotask turn makes sure it has.
 const flush = (): Promise<void> => new Promise<void>((r) => setImmediate(r));
 
@@ -137,8 +138,8 @@ describe('[SPEC:OSN-2] OversizeSkipNotifier.sessionFinished', () => {
   });
 
   it('[SPEC:OSN-2] does not let a logger that throws synchronously escape', () => {
-    const notify = jest.fn<void, [string, number]>();
-    const log = jest.fn((): Promise<void> => { throw new Error('log boom'); });
+    const notify = doubles.fn<void, [string, number]>();
+    const log = doubles.fn((): Promise<void> => { throw new Error('log boom'); });
     const notifier = new OversizeSkipNotifier({ maxFileSizeMB: () => 20, maxRequestSizeMB: () => 0, notify, logger: { log } });
     for (const trigger of TRIGGERS) {
       expect(() => notifier.sessionFinished(summaryOf(THREE_PATHS), trigger)).not.toThrow();
@@ -148,8 +149,8 @@ describe('[SPEC:OSN-2] OversizeSkipNotifier.sessionFinished', () => {
   });
 
   it('[SPEC:OSN-2] does not let a logger that rejects escape', async () => {
-    const notify = jest.fn<void, [string, number]>();
-    const log = jest.fn(async (): Promise<void> => { throw new Error('log reject'); });
+    const notify = doubles.fn<void, [string, number]>();
+    const log = doubles.fn(async (): Promise<void> => { throw new Error('log reject'); });
     const notifier = new OversizeSkipNotifier({ maxFileSizeMB: () => 20, maxRequestSizeMB: () => 0, notify, logger: { log } });
     for (const trigger of TRIGGERS) {
       expect(() => notifier.sessionFinished(summaryOf(THREE_PATHS), trigger)).not.toThrow();
@@ -160,8 +161,8 @@ describe('[SPEC:OSN-2] OversizeSkipNotifier.sessionFinished', () => {
   });
 
   it('[SPEC:OSN-2] survives a notify that throws together with a logger that throws', async () => {
-    const notify = jest.fn<void, [string, number]>(() => { throw new Error('boom'); });
-    const log = jest.fn((): Promise<void> => { throw new Error('log boom'); });
+    const notify = doubles.fn<void, [string, number]>(() => { throw new Error('boom'); });
+    const log = doubles.fn((): Promise<void> => { throw new Error('log boom'); });
     const notifier = new OversizeSkipNotifier({ maxFileSizeMB: () => 20, maxRequestSizeMB: () => 0, notify, logger: { log } });
     expect(() => notifier.sessionFinished(summaryOf(THREE_PATHS), 'manual')).not.toThrow();
     await flush();
@@ -169,7 +170,7 @@ describe('[SPEC:OSN-2] OversizeSkipNotifier.sessionFinished', () => {
   });
 
   it('[SPEC:OSN-2] works without a logger', () => {
-    const notify = jest.fn<void, [string, number]>();
+    const notify = doubles.fn<void, [string, number]>();
     const notifier = new OversizeSkipNotifier({ maxFileSizeMB: () => 20, maxRequestSizeMB: () => 0, notify });
     expect(() => notifier.sessionFinished(summaryOf(THREE_PATHS), 'manual')).not.toThrow();
     expect(notify).toHaveBeenCalledTimes(1);
@@ -180,7 +181,7 @@ describe('[SPEC:OSN-2] OversizeSkipNotifier.sessionFinished', () => {
   });
 
   it('[SPEC:OSN-2] works without a logger when notify throws', () => {
-    const notify = jest.fn<void, [string, number]>(() => { throw new Error('boom'); });
+    const notify = doubles.fn<void, [string, number]>(() => { throw new Error('boom'); });
     const notifier = new OversizeSkipNotifier({ maxFileSizeMB: () => 20, maxRequestSizeMB: () => 0, notify });
     expect(() => notifier.sessionFinished(summaryOf(THREE_PATHS), 'manual')).not.toThrow();
     expect(notify).toHaveBeenCalledTimes(1);

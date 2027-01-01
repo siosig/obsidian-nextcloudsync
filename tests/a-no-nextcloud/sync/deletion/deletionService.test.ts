@@ -10,6 +10,7 @@
 //
 // Inbound: the scope guard is a security boundary. A compromised server can fabricate a deletion for
 // `.obsidian/...`, and that check is the only thing between it and a raw filesystem remove.
+import { describe, it, expect, beforeEach, doubles } from '../../../testkit';
 import { DeletionService, DeletionDeps } from '../../../../src/sync/deletion/DeletionService';
 import { SyncJournal } from '../../../../src/sync/session/SyncJournal';
 import { MergeBaseRecorder } from '../../../../src/sync/session/MergeBaseRecorder';
@@ -500,7 +501,7 @@ describe('[SPEC:CGD-5] DeletionService.deleteLocallyMissing — the crash guard'
       { crashGuard: guard, maxRequestSizeMB: () => ceilingMB },
     );
     const s = summary();
-    const applySpy = jest.spyOn(h.deletion, 'applyLocalDeletion');
+    const applySpy = doubles.spyOn(h.deletion, 'applyLocalDeletion');
     return { h, s, applySpy, go: () => h.deletion.deleteLocallyMissing(h.client, 'note.md', base(), s) };
   };
 

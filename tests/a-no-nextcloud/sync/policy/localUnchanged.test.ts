@@ -1,5 +1,6 @@
 // Direct tests for the local-unchanged fast-path. Carries no [SPEC:...] tags: the clauses are already
 // claimed by the SyncEngine-level tests, and tagging here too would double-count them.
+import { describe, it, expect, doubles } from '../../../testkit';
 import { isLocallyUnchanged, withinSafetyWindow } from '../../../../src/sync/policy';
 import { SIGNATURE_SAFETY_WINDOW_MS } from '../../../../src/util/limits';
 import { FileState } from '../../../../src/types';
@@ -81,8 +82,8 @@ describe('isLocallyUnchanged — the time inputs stay lazy', () => {
   // would turn a pure relocation into a per-file cost, so the accessors are asserted, not assumed.
   function spyClock(now: number, lastSync: number) {
     return {
-      now: jest.fn(() => now),
-      lastSyncTime: jest.fn(() => lastSync),
+      now: doubles.fn(() => now),
+      lastSyncTime: doubles.fn(() => lastSync),
     };
   }
 

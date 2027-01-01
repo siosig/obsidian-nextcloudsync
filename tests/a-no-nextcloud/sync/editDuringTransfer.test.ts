@@ -1,6 +1,7 @@
 // docs/spec.md §5.3b: an edit saved to disk while a transfer of the same note is in flight is never stranded or overwritten.
 // Drives the real SyncEngine (watch path and full-sync classifier) with an in-memory vault and server.
 import { DataAdapter } from 'obsidian';
+import { describe, it, expect, afterEach, doubles, type Mock } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { StateDB } from '../../../src/data/StateDB';
 import { DEFAULT_SETTINGS, DavSyncSettings, RemoteFileInfo, SyncSessionSummary } from '../../../src/types';
@@ -17,12 +18,12 @@ const PATH = 'note.md';
 function makeStateAdapter(): DataAdapter {
   const store: Record<string, string> = {};
   return {
-    read: jest.fn(async (p: string) => store[p] ?? ''),
-    write: jest.fn(async (p: string, d: string) => { store[p] = d; }),
-    exists: jest.fn(async (p: string) => p in store),
-    remove: jest.fn(async (p: string) => { delete store[p]; }),
-    rename: jest.fn(async (f: string, t: string) => { store[t] = store[f]; delete store[f]; }),
-    stat: jest.fn(), list: jest.fn(), readBinary: jest.fn(), writeBinary: jest.fn(),
+    read: doubles.fn(async (p: string) => store[p] ?? ''),
+    write: doubles.fn(async (p: string, d: string) => { store[p] = d; }),
+    exists: doubles.fn(async (p: string) => p in store),
+    remove: doubles.fn(async (p: string) => { delete store[p]; }),
+    rename: doubles.fn(async (f: string, t: string) => { store[t] = store[f]; delete store[f]; }),
+    stat: doubles.fn(), list: doubles.fn(), readBinary: doubles.fn(), writeBinary: doubles.fn(),
   } as unknown as DataAdapter;
 }
 
@@ -50,20 +51,20 @@ function makeVault(body: string, mtime: number) {
     return state.file;
   };
   const adapter = {
-    stat: jest.fn(async () => (state.file ? { size: enc.encode(state.file.body).length, mtime: state.file.mtime } : null)),
-    exists: jest.fn(async () => state.file !== null),
-    read: jest.fn(async () => present().body),
-    readBinary: jest.fn(async () => {
+    stat: doubles.fn(async () => (state.file ? { size: enc.encode(state.file.body).length, mtime: state.file.mtime } : null)),
+    exists: doubles.fn(async () => state.file !== null),
+    read: doubles.fn(async () => present().body),
+    readBinary: doubles.fn(async () => {
       const bytes = toBuf(present().body);
       const hook = state.afterRead;
       state.afterRead = null;
       hook?.();
       return bytes;
     }),
-    atomicWrite: jest.fn(async (_p: string, d: string, m?: number) => save(d, m ?? 99_000)),
-    atomicWriteBinary: jest.fn(async (_p: string, d: ArrayBuffer, m?: number) => save(dec.decode(d), m ?? 99_000)),
-    writeBinary: jest.fn(async () => undefined),
-    remove: jest.fn(async () => undefined),
+    atomicWrite: doubles.fn(async (_p: string, d: string, m?: number) => save(d, m ?? 99_000)),
+    atomicWriteBinary: doubles.fn(async (_p: string, d: ArrayBuffer, m?: number) => save(dec.decode(d), m ?? 99_000)),
+    writeBinary: doubles.fn(async () => undefined),
+    remove: doubles.fn(async () => undefined),
   };
   return {
     get file(): VaultFile | null { return state.file; },
@@ -74,16 +75,16 @@ function makeVault(body: string, mtime: number) {
 async function buildEngine(
   localAdapter: Record<string, unknown>,
   client: Record<string, unknown>,
-  upload: jest.Mock,
-  notify: jest.Mock = jest.fn(),
+  upload: Mock,
+  notify: Mock = doubles.fn(),
 ) {
   const stateDB = new StateDB(makeStateAdapter(), PLUGIN_DIR, 'dev1');
   await stateDB.load();
   const bases = new Map<string, string>();
   const baseStore = {
-    get: jest.fn((p: string) => bases.get(p)), set: jest.fn((p: string, b: string) => { bases.set(p, b); }),
-    delete: jest.fn((p: string) => { bases.delete(p); }),
-    requestSave: jest.fn(), flush: jest.fn(async () => undefined),
+    get: doubles.fn((p: string) => bases.get(p)), set: doubles.fn((p: string, b: string) => { bases.set(p, b); }),
+    delete: doubles.fn((p: string) => { bases.delete(p); }),
+    requestSave: doubles.fn(), flush: doubles.fn(async () => undefined),
   };
   const engine = new SyncEngine({
     app: {}, settings: { ...DEFAULT_SETTINGS },
@@ -129,15 +130,15 @@ async function uploadWithEditInFlight(c1Mtime = 5_000, c2Mtime = 6_000) {
     const vault = makeVault(C1, c1Mtime);
     let serverBody = C0;
     let serverChecksum = await hashOf(C0);
-    const upload = jest.fn(async (_c: unknown, _p: string, data: ArrayBuffer) => {
+    const upload = doubles.fn(async (_c: unknown, _p: string, data: ArrayBuffer) => {
       vault.save(C2, c2Mtime);             // the user keeps typing; Obsidian saves during the PUT
       serverBody = dec.decode(data);
       serverChecksum = await hashOf(serverBody);
       return 'uploaded' as const;
     });
     const client = {
-      statFile: jest.fn(async () => remoteOf(serverBody, { checksum: serverChecksum, etag: `e-${serverChecksum.slice(0, 6)}` })),
-      downloadFile: jest.fn(async () => toBuf(serverBody)),
+      statFile: doubles.fn(async () => remoteOf(serverBody, { checksum: serverChecksum, etag: `e-${serverChecksum.slice(0, 6)}` })),
+      downloadFile: doubles.fn(async () => toBuf(serverBody)),
     };
     const built = await buildEngine(vault.adapter, client, upload);
     await seedBaseline(built.stateDB, built.bases, C0, 1_000);
@@ -203,13 +204,13 @@ async function downloadWithChangeInFlight(
 ) {
   const vault = makeVault(C1, 5_000);
   const client = {
-    statFile: jest.fn(),
-    downloadFile: jest.fn(async () => {
+    statFile: doubles.fn(),
+    downloadFile: doubles.fn(async () => {
       duringGet(vault);
       return toBuf(remote.body);
     }),
   };
-  const built = await buildEngine(vault.adapter, client, jest.fn());
+  const built = await buildEngine(vault.adapter, client, doubles.fn());
   await seedBaseline(built.stateDB, built.bases, C1, 5_000);
   prepare(built.engine);
   const summary = makeSummary();
@@ -239,12 +240,12 @@ describe('[SPEC:ETG-5] an edit saved during a download (full-sync classifier)', 
 // The watch debounce fires the next cycle 2000 ms after the save, i.e. exactly at the edge of that window.
 describe('[SPEC:ETG-2] an edit saved during an upload, at the real debounce timing', () => {
   const T = 1_800_000_000_000; // the moment Obsidian saves C2 during the PUT
-  afterEach(() => jest.restoreAllMocks());
+  afterEach(() => doubles.restoreAllMocks());
 
   async function secondCycleAt(now: number) {
-    jest.spyOn(Date, 'now').mockReturnValue(T - 1_000);
+    doubles.spyOn(Date, 'now').mockReturnValue(T - 1_000);
     const built = await uploadWithEditInFlight(T - 3_000, T);
-    (Date.now as jest.Mock).mockReturnValue(now);
+    (Date.now as Mock).mockReturnValue(now);
     await built.engine.syncSingleFile(PATH);
     return built;
   }
@@ -272,7 +273,7 @@ const once = (fn: () => void): (() => void) => {
 async function makeServer(initial: string | null, duringPut?: () => void) {
   let body = initial;
   let checksum = initial === null ? null : await hashOf(initial);
-  const upload = jest.fn(async (_c: unknown, _p: string, data: ArrayBuffer) => {
+  const upload = doubles.fn(async (_c: unknown, _p: string, data: ArrayBuffer) => {
     duringPut?.();
     body = dec.decode(data);
     checksum = await hashOf(body);
@@ -281,10 +282,10 @@ async function makeServer(initial: string | null, duringPut?: () => void) {
   const remote = (): RemoteFileInfo | null =>
     (body === null ? null : remoteOf(body, { checksum, etag: `e-${(checksum ?? '').slice(0, 6)}` }));
   const client = {
-    statFile: jest.fn(async () => remote()),
-    getFiles: jest.fn(async () => { const r = remote(); return r ? [r] : []; }),
-    downloadFile: jest.fn(async () => toBuf(body ?? '')),
-    deleteFile: jest.fn(async () => undefined),
+    statFile: doubles.fn(async () => remote()),
+    getFiles: doubles.fn(async () => { const r = remote(); return r ? [r] : []; }),
+    downloadFile: doubles.fn(async () => toBuf(body ?? '')),
+    deleteFile: doubles.fn(async () => undefined),
   };
   return { upload, client, remote, body: () => body };
 }
@@ -545,13 +546,13 @@ describe('[SPEC:ETG-8] a deferred conflict in watch mode shows no notice', () =>
     const rHash = await hashOf(R);
     const vault = makeVault(C1, 5_000);
     const client = {
-      statFile: jest.fn(async () => remoteOf(R, { checksum: rHash, etag: 'e-other' })),
-      downloadFile: jest.fn(async () => {
+      statFile: doubles.fn(async () => remoteOf(R, { checksum: rHash, etag: 'e-other' })),
+      downloadFile: doubles.fn(async () => {
         vault.save(C2, 6_000);                       // the editor saves after the conflict was decided
         return toBuf(R);
       }),
     };
-    const upload = jest.fn();
+    const upload = doubles.fn();
     const { engine, stateDB, bases, notify } = await buildEngine(vault.adapter, client, upload);
     await seedBaseline(stateDB, bases, C0, 1_000);
 
@@ -570,7 +571,7 @@ describe('[SPEC:ETG-5] a plugin-file download re-checks the local file', () => {
   const remoteR = async () => ({ body: R, over: { checksum: await hashOf(R), etag: 'e-moved' } });
   // Forces the plugin arm of processRemoteFile (applyPluginFileAction): the bundle direction says "download" for the path.
   const forceDownload = () => {
-    const fileAction = jest.fn(() => 'download' as const);
+    const fileAction = doubles.fn(() => 'download' as const);
     const install = (engine: SyncEngine): void => {
       (engine as unknown as { plugins: { fileAction: unknown } }).plugins.fileAction = fileAction;
     };
@@ -613,13 +614,13 @@ describe('[SPEC:ETG-7] a download of a file absent at classification re-checks t
     const vault = makeVault(C0, 1_000);
     vault.remove();
     const client = {
-      statFile: jest.fn(),
-      downloadFile: jest.fn(async () => {
+      statFile: doubles.fn(),
+      downloadFile: doubles.fn(async () => {
         duringGet(vault);
         return toBuf(C1);
       }),
     };
-    const built = await buildEngine(vault.adapter, client, jest.fn());
+    const built = await buildEngine(vault.adapter, client, doubles.fn());
     const remote = remoteOf(C1, { checksum: await hashOf(C1) });
     return { ...built, vault, client, remote, summary: makeSummary() };
   }
@@ -718,9 +719,9 @@ describe('[SPEC:ETG-9] a deferral in a full sync re-arms a real scan', () => {
     await stateDB.load();
     const bases = new Map<string, string>();
     const baseStore = {
-      get: jest.fn((p: string) => bases.get(p)), set: jest.fn((p: string, b: string) => { bases.set(p, b); }),
-      delete: jest.fn((p: string) => { bases.delete(p); }),
-      requestSave: jest.fn(), flush: jest.fn(async () => undefined),
+      get: doubles.fn((p: string) => bases.get(p)), set: doubles.fn((p: string, b: string) => { bases.set(p, b); }),
+      delete: doubles.fn((p: string) => { bases.delete(p); }),
+      requestSave: doubles.fn(), flush: doubles.fn(async () => undefined),
     };
     await seedBaseline(stateDB, bases, C1, 5_000);
     const settings: DavSyncSettings = { ...DEFAULT_SETTINGS, syncOnWifiOnly: false };
@@ -729,38 +730,38 @@ describe('[SPEC:ETG-9] a deferral in a full sync re-arms a real scan', () => {
 
     const localAdapter = {
       ...vault.adapter,
-      listVaultFiles: jest.fn(() => (vault.file ? [{ path: PATH, size: bytesLen(vault.file.body), mtime: vault.file.mtime }] : [])),
-      list: jest.fn(async () => ({ files: [], folders: [] })),
-      creationTimeSupport: jest.fn(async () => 'settable' as const),
-      setCreationTime: jest.fn(async () => 'applied' as const),
+      listVaultFiles: doubles.fn(() => (vault.file ? [{ path: PATH, size: bytesLen(vault.file.body), mtime: vault.file.mtime }] : [])),
+      list: doubles.fn(async () => ({ files: [], folders: [] })),
+      creationTimeSupport: doubles.fn(async () => 'settable' as const),
+      setCreationTime: doubles.fn(async () => 'applied' as const),
     };
     const listing = remoteOf(R, { checksum: null, etag: 'e-moved' });
     const saveOnce = once(() => vault.save(C2, 6_000));   // the editor saves during the first GET only
     const client = {
-      getRootEtag: jest.fn(async () => 'ROOT-2'),
-      getFiles: jest.fn(async () => [listing]),
-      getSyncToken: jest.fn(async (): Promise<string | null> => null),
-      getDirectories: jest.fn(async () => []),
-      remoteExists: jest.fn(async () => true),
-      statFile: jest.fn(async () => listing),
-      downloadFile: jest.fn(async () => { saveOnce(); return toBuf(R); }),
-      uploadFile: jest.fn(async () => undefined),
-      createDirectory: jest.fn(async () => undefined),
-      isRemoteDirEmpty: jest.fn(async () => true),
-      recalcChecksum: jest.fn(async (): Promise<string | null> => null),
-      setCreationTime: jest.fn(async () => 'applied' as const),
+      getRootEtag: doubles.fn(async () => 'ROOT-2'),
+      getFiles: doubles.fn(async () => [listing]),
+      getSyncToken: doubles.fn(async (): Promise<string | null> => null),
+      getDirectories: doubles.fn(async () => []),
+      remoteExists: doubles.fn(async () => true),
+      statFile: doubles.fn(async () => listing),
+      downloadFile: doubles.fn(async () => { saveOnce(); return toBuf(R); }),
+      uploadFile: doubles.fn(async () => undefined),
+      createDirectory: doubles.fn(async () => undefined),
+      isRemoteDirEmpty: doubles.fn(async () => true),
+      recalcChecksum: doubles.fn(async (): Promise<string | null> => null),
+      setCreationTime: doubles.fn(async () => 'applied' as const),
     };
     const app = {
       vault: {
-        adapter: { exists: vault.adapter.exists, mkdir: jest.fn(async () => undefined) },
+        adapter: { exists: vault.adapter.exists, mkdir: doubles.fn(async () => undefined) },
         getAbstractFileByPath: () => null, getAllFolders: () => [],
       },
-      fileManager: { trashFile: jest.fn(async () => undefined) },
+      fileManager: { trashFile: doubles.fn(async () => undefined) },
     };
     const engine = new SyncEngine({
       app, settings, localAdapter, stateDB, baseStore,
       statusBar: new Proxy({}, { get: () => () => undefined }),
-      webdavFactory: { createClient: jest.fn(async () => ({ client, features: { isNextcloud: true } })) },
+      webdavFactory: { createClient: doubles.fn(async () => ({ client, features: { isNextcloud: true } })) },
       pluginDir: PLUGIN_DIR, configDir: '.obsidian', pluginsAwaitingRestart: new Set<string>(),
     } as never);
     const sync = async (): Promise<void> => { await engine.syncManual({ manual: true }); await stateDB.flush(); };

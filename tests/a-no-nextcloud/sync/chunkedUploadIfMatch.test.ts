@@ -1,4 +1,5 @@
 import { requestUrl } from 'obsidian';
+import { describe, it, expect, beforeEach, doubles, type Mock } from '../../testkit';
 import { ChunkedUploadStrategy } from '../../../src/sync/upload/ChunkedUploadStrategy';
 import { UploadConfig } from '../../../src/sync/upload/IUploadStrategy';
 import { IWebDAVClient } from '../../../src/network/IWebDAVClient';
@@ -9,14 +10,14 @@ import { DEFAULT_SETTINGS, DavSyncSettings, PreconditionFailedError } from '../.
 // so a large file is not overwritten when the remote changed concurrently.
 
 interface FakeClient {
-  uploadFile: jest.Mock;
-  uploadChunked: jest.Mock;
+  uploadFile: Mock;
+  uploadChunked: Mock;
 }
 
 function fakeClient(): FakeClient {
   return {
-    uploadFile: jest.fn().mockResolvedValue(undefined),
-    uploadChunked: jest.fn().mockResolvedValue(undefined),
+    uploadFile: doubles.fn().mockResolvedValue(undefined),
+    uploadChunked: doubles.fn().mockResolvedValue(undefined),
   };
 }
 
@@ -42,7 +43,7 @@ describe('[SPEC:G5-1]: ChunkedUploadStrategy forwards ifMatchEtag to uploadChunk
 });
 
 describe('[SPEC:G5-1]: NextcloudClient.uploadChunked — assembling MOVE carries If-Match', () => {
-  const mockRequestUrl = requestUrl as unknown as jest.Mock;
+  const mockRequestUrl = requestUrl as unknown as Mock;
 
   const settings: DavSyncSettings = {
     ...DEFAULT_SETTINGS,

@@ -1,3 +1,4 @@
+import { describe, test, expect, doubles } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { RemoteFileInfo } from '../../../src/types';
 
@@ -22,19 +23,19 @@ function makeEngine(cfg: Cfg) {
   const localBuffer = buf(cfg.localContent ?? '');
 
   const client = {
-    getFiles: jest.fn(async () => {
+    getFiles: doubles.fn(async () => {
       if (cfg.getFilesThrows) throw new Error('propfind boom');
       return cfg.remote ? [cfg.remote] : [];
     }),
-    downloadFile: jest.fn(async () => {
+    downloadFile: doubles.fn(async () => {
       if (cfg.downloadThrows) throw new Error('download boom');
       return buf(cfg.remoteContent ?? '');
     }),
   };
 
   const localAdapter = {
-    stat: jest.fn(async () => (cfg.localStat === undefined ? { size: 5, mtime: 111000 } : cfg.localStat)),
-    readBinary: jest.fn(async () => localBuffer),
+    stat: doubles.fn(async () => (cfg.localStat === undefined ? { size: 5, mtime: 111000 } : cfg.localStat)),
+    readBinary: doubles.fn(async () => localBuffer),
   };
 
   const engine = new SyncEngine({

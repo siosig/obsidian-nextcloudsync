@@ -48,7 +48,7 @@ export function uploadCreationTimeMs(
     : writeCreationTimeMs(localMs, remoteCreationTimeMs);
 }
 
-export interface CreationTimeAlignmentInput {
+interface CreationTimeAlignmentInput {
   localCtimeMs: number | undefined;
   remoteCreationTimeMs: number | undefined;
   localSettable: boolean;

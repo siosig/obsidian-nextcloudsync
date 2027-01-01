@@ -1,9 +1,17 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "types": ["node", "jest"],
-    "allowImportingTsExtensions": false,
+    "types": ["node"],
     "isolatedModules": false
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts"]
+  "include": [
+    "src/**/*.ts",
+    "tests/a-no-nextcloud/**/*.ts",
+    "tests/b1-nextcloud-headless/**/*.ts",
+    "tests/b4-plain-webdav/**/*.ts",
+    "tests/fixtures/**/*.ts",
+    "tests/testkit/**/*.ts",
+    "tests/testkit/**/*.mts"
+  ],
+  "exclude": ["node_modules"]
 }

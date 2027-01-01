@@ -1,6 +1,7 @@
 // Direct tests for the per-session over-the-limit tally kept by SyncJournal (docs/spec.md §9.4a).
 // recordOversizeSkip is the only writer of SyncSessionSummary.oversizeSkippedPaths: it deduplicates by
 // path, logs the first record of each path once, and never throws (a failing logger must not break a sync).
+import { describe, it, expect, doubles } from '../../../testkit';
 import { SyncJournal } from '../../../../src/sync/session/SyncJournal';
 import type { OversizeSkip } from '../../../../src/types';
 
@@ -16,7 +17,7 @@ function skip(path: string, direction: OversizeSkip['direction'], sizeBytes = 20
 function journalWithLogger() {
   const entries: LogEntry[] = [];
   const logger = {
-    log: jest.fn(async (m: string, level?: string) => { entries.push({ m, level }); }),
+    log: doubles.fn(async (m: string, level?: string) => { entries.push({ m, level }); }),
   };
   const journal = new SyncJournal({ logger });
   return { journal, entries, logger };
@@ -155,7 +156,7 @@ describe('[SPEC:OSN-4][SPEC:OSN-7] SyncJournal.recordOversizeSkip', () => {
 
     it('[SPEC:OSN-4][SPEC:OSN-7] does not throw when logger.log throws synchronously, and still records the path', () => {
       const logger = {
-        log: jest.fn((): Promise<void> => { throw new Error('logger exploded'); }),
+        log: doubles.fn((): Promise<void> => { throw new Error('logger exploded'); }),
       };
       const journal = new SyncJournal({ logger });
       const summary = journal.newSummary();
@@ -169,7 +170,7 @@ describe('[SPEC:OSN-4][SPEC:OSN-7] SyncJournal.recordOversizeSkip', () => {
 
     it('[SPEC:OSN-4][SPEC:OSN-7] does not throw when logger.log rejects, and still records the path', async () => {
       const logger = {
-        log: jest.fn((): Promise<void> => Promise.reject(new Error('disk full'))),
+        log: doubles.fn((): Promise<void> => Promise.reject(new Error('disk full'))),
       };
       const journal = new SyncJournal({ logger });
       const summary = journal.newSummary();
@@ -185,7 +186,7 @@ describe('[SPEC:OSN-4][SPEC:OSN-7] SyncJournal.recordOversizeSkip', () => {
 
     it('[SPEC:OSN-4][SPEC:OSN-7] keeps counting later paths after a logger failure', () => {
       const logger = {
-        log: jest.fn((): Promise<void> => { throw new Error('logger exploded'); }),
+        log: doubles.fn((): Promise<void> => { throw new Error('logger exploded'); }),
       };
       const journal = new SyncJournal({ logger });
       const summary = journal.newSummary();

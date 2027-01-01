@@ -4,6 +4,7 @@
 // Maximal combination coverage (design policy: tests maximised): every quadrant of
 // {local, remote, tracked}, create/delete ordering, system exclusion, circuit breaker, the
 // fileLockingEnabled gate, the delete-time empty probe, and self-healing on failure.
+import { describe, it, expect, doubles, type Mock } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { TFolder } from '../support/obsidian';
 import { DavSyncSettings, DirState, RemoteDirInfo, SyncSessionSummary } from '../../../src/types';
@@ -27,13 +28,13 @@ function settings(over: Partial<DavSyncSettings> = {}): DavSyncSettings {
 }
 
 interface MockClient {
-  getDirectories: jest.Mock;
-  createDirectory: jest.Mock;
-  deleteCollection: jest.Mock;
-  isRemoteDirEmpty: jest.Mock;
-  remoteExists: jest.Mock;
-  lockFile: jest.Mock;
-  unlockFile: jest.Mock;
+  getDirectories: Mock;
+  createDirectory: Mock;
+  deleteCollection: Mock;
+  isRemoteDirEmpty: Mock;
+  remoteExists: Mock;
+  lockFile: Mock;
+  unlockFile: Mock;
 }
 
 const rdir = (path: string): RemoteDirInfo => ({ path, fileId: `id-${path}`, etag: null, lastModified: 0 });
@@ -44,15 +45,15 @@ function makeClient(over: {
   deleteImpl?: (p: string) => Promise<void>;
 } = {}): MockClient {
   return {
-    getDirectories: jest.fn(async () => (over.remoteDirs ?? []).map(rdir)),
-    createDirectory: jest.fn(async () => undefined),
-    deleteCollection: jest.fn(async (p: string) => { if (over.deleteImpl) await over.deleteImpl(p); }),
-    isRemoteDirEmpty: jest.fn(async (p: string) => (over.emptyOf ? over.emptyOf(p) : true)),
+    getDirectories: doubles.fn(async () => (over.remoteDirs ?? []).map(rdir)),
+    createDirectory: doubles.fn(async () => undefined),
+    deleteCollection: doubles.fn(async (p: string) => { if (over.deleteImpl) await over.deleteImpl(p); }),
+    isRemoteDirEmpty: doubles.fn(async (p: string) => (over.emptyOf ? over.emptyOf(p) : true)),
     // trashLocal confirms absence with a Depth 0 probe first. This harness models a listing that is right
     // about absence, so the probe agrees; verifyBeforeTrash.test.ts covers the case where it is wrong.
-    remoteExists: jest.fn(async () => false),
-    lockFile: jest.fn(async () => 'files_lock/tok'),
-    unlockFile: jest.fn(async () => undefined),
+    remoteExists: doubles.fn(async () => false),
+    lockFile: doubles.fn(async () => 'files_lock/tok'),
+    unlockFile: doubles.fn(async () => undefined),
   };
 }
 
@@ -62,33 +63,33 @@ function makeEngine(opts: {
   localDirs?: string[];
   tracked?: DirState[];
   hasFilesLocking?: boolean;
-}): { engine: SyncEngine; mkdir: jest.Mock; trashFile: jest.Mock; setDir: jest.Mock; deleteDir: jest.Mock } {
-  const mkdir = jest.fn(async () => undefined);
+}): { engine: SyncEngine; mkdir: Mock; trashFile: Mock; setDir: Mock; deleteDir: Mock } {
+  const mkdir = doubles.fn(async () => undefined);
   const localPaths = opts.localDirs ?? [];
   const adapter = {
-    list: jest.fn(async () => ({ files: [], folders: [] })),
-    readBinary: jest.fn(async () => new ArrayBuffer(0)),
+    list: doubles.fn(async () => ({ files: [], folders: [] })),
+    readBinary: doubles.fn(async () => new ArrayBuffer(0)),
     // The disk agrees with the vault index here: a folder is there if the vault lists it.
-    stat: jest.fn(async (p: string) => (localPaths.includes(p) ? { type: 'folder', size: 0, mtime: 0, ctime: 0 } : null)),
-    exists: jest.fn(async () => false),
+    stat: doubles.fn(async (p: string) => (localPaths.includes(p) ? { type: 'folder', size: 0, mtime: 0, ctime: 0 } : null)),
+    exists: doubles.fn(async () => false),
     mkdir,
     // The engine registers a trashed subtree here so watch mode does not read the plugin's own vault delete events as user deletions.
-    ignore: jest.fn(),
+    ignore: doubles.fn(),
   };
-  const trashFile = jest.fn(async () => undefined);
+  const trashFile = doubles.fn(async () => undefined);
   const vault = {
     adapter,
     getFiles: () => [],
     getAllFolders: () => localPaths.map((p) => new TFolder(p)),
     getAbstractFileByPath: (p: string) => (localPaths.includes(p) ? new TFolder(p) : null),
-    trash: jest.fn(),
+    trash: doubles.fn(),
   };
   const app = { vault, fileManager: { trashFile } };
-  const setDir = jest.fn();
-  const deleteDir = jest.fn();
+  const setDir = doubles.fn();
+  const deleteDir = doubles.fn();
   const stateDB = {
-    getAllFiles: () => [], getFile: () => undefined, deleteFile: jest.fn(),
-    getAllDirs: () => opts.tracked ?? [], setDir, deleteDir, requestSave: jest.fn(),
+    getAllFiles: () => [], getFile: () => undefined, deleteFile: doubles.fn(),
+    getAllDirs: () => opts.tracked ?? [], setDir, deleteDir, requestSave: doubles.fn(),
   };
   const engine = new SyncEngine({
     app, settings: opts.settings ?? settings(), localAdapter: adapter,

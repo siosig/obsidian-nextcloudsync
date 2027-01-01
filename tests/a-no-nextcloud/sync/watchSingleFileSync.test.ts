@@ -7,6 +7,7 @@
 // adapter), as untrackedBothSides.test.ts does for `processRemoteFile`, and deliberately do NOT reimplement
 // the classification table: the point is to prove the real engine follows it.
 import { DataAdapter, Notice } from 'obsidian';
+import { describe, it, expect, beforeEach, doubles } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { StateDB } from '../../../src/data/StateDB';
 import {
@@ -23,12 +24,12 @@ const PLUGIN_DIR = '.obsidian/plugins/nextcloud-sync';
 function makeStateAdapter(): DataAdapter {
   const store: Record<string, string> = {};
   return {
-    read: jest.fn(async (p: string) => store[p] ?? ''),
-    write: jest.fn(async (p: string, d: string) => { store[p] = d; }),
-    exists: jest.fn(async (p: string) => p in store),
-    remove: jest.fn(async (p: string) => { delete store[p]; }),
-    rename: jest.fn(async (f: string, t: string) => { store[t] = store[f]; delete store[f]; }),
-    stat: jest.fn(), list: jest.fn(), readBinary: jest.fn(), writeBinary: jest.fn(),
+    read: doubles.fn(async (p: string) => store[p] ?? ''),
+    write: doubles.fn(async (p: string, d: string) => { store[p] = d; }),
+    exists: doubles.fn(async (p: string) => p in store),
+    remove: doubles.fn(async (p: string) => { delete store[p]; }),
+    rename: doubles.fn(async (f: string, t: string) => { store[t] = store[f]; delete store[f]; }),
+    stat: doubles.fn(), list: doubles.fn(), readBinary: doubles.fn(), writeBinary: doubles.fn(),
   } as unknown as DataAdapter;
 }
 
@@ -38,15 +39,15 @@ function makeLocalAdapter(files: Record<string, string>, mtimes: Record<string, 
   const mtimeOf = (p: string): number => mtimes[p] ?? 1_000;
   return {
     files,
-    stat: jest.fn(async (p: string) =>
+    stat: doubles.fn(async (p: string) =>
       p in files ? { size: enc.encode(files[p]).length, mtime: mtimeOf(p) } : null),
-    exists: jest.fn(async (p: string) => p in files),
-    read: jest.fn(async (p: string) => files[p] ?? ''),
-    readBinary: jest.fn(async (p: string) => toBuf(files[p] ?? '')),
-    atomicWrite: jest.fn(async (p: string, d: string) => { files[p] = d; }),
-    atomicWriteBinary: jest.fn(async (p: string, d: ArrayBuffer) => { files[p] = dec.decode(d); }),
-    writeBinary: jest.fn(async (p: string, d: ArrayBuffer) => { files[p] = dec.decode(d); }),
-    remove: jest.fn(async (p: string) => { delete files[p]; }),
+    exists: doubles.fn(async (p: string) => p in files),
+    read: doubles.fn(async (p: string) => files[p] ?? ''),
+    readBinary: doubles.fn(async (p: string) => toBuf(files[p] ?? '')),
+    atomicWrite: doubles.fn(async (p: string, d: string) => { files[p] = d; }),
+    atomicWriteBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { files[p] = dec.decode(d); }),
+    writeBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { files[p] = dec.decode(d); }),
+    remove: doubles.fn(async (p: string) => { delete files[p]; }),
   };
 }
 
@@ -60,19 +61,19 @@ function makeRacyLocalAdapter(path: string, tempBody: string, finalBody: string,
   let readBinaryCalls = 0;
   return {
     files,
-    stat: jest.fn(async (p: string) =>
+    stat: doubles.fn(async (p: string) =>
       p in files ? { size: enc.encode(files[p]).length, mtime } : null),
-    exists: jest.fn(async (p: string) => p in files),
-    read: jest.fn(async (p: string) => (p === path ? finalBody : files[p] ?? '')),
-    readBinary: jest.fn(async (p: string) => {
+    exists: doubles.fn(async (p: string) => p in files),
+    read: doubles.fn(async (p: string) => (p === path ? finalBody : files[p] ?? '')),
+    readBinary: doubles.fn(async (p: string) => {
       if (p !== path) return toBuf(files[p] ?? '');
       readBinaryCalls += 1;
       return toBuf(readBinaryCalls === 1 ? tempBody : finalBody);
     }),
-    atomicWrite: jest.fn(async (p: string, d: string) => { files[p] = d; }),
-    atomicWriteBinary: jest.fn(async (p: string, d: ArrayBuffer) => { files[p] = dec.decode(d); }),
-    writeBinary: jest.fn(async (p: string, d: ArrayBuffer) => { files[p] = dec.decode(d); }),
-    remove: jest.fn(async (p: string) => { delete files[p]; }),
+    atomicWrite: doubles.fn(async (p: string, d: string) => { files[p] = d; }),
+    atomicWriteBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { files[p] = dec.decode(d); }),
+    writeBinary: doubles.fn(async (p: string, d: ArrayBuffer) => { files[p] = dec.decode(d); }),
+    remove: doubles.fn(async (p: string) => { delete files[p]; }),
   };
 }
 
@@ -80,15 +81,15 @@ async function buildEngine(
   localAdapter: Record<string, unknown>,
   client: Record<string, unknown>,
   settings: Partial<typeof DEFAULT_SETTINGS> = {},
-  uploadStrategy: Record<string, unknown> = { upload: jest.fn(async () => 'uploaded' as const) },
+  uploadStrategy: Record<string, unknown> = { upload: doubles.fn(async () => 'uploaded' as const) },
 ) {
   const stateDB = new StateDB(makeStateAdapter(), PLUGIN_DIR, 'dev1');
   await stateDB.load();
   const baseStore = {
-    get: jest.fn(() => undefined), set: jest.fn(), delete: jest.fn(),
-    requestSave: jest.fn(), flush: jest.fn(async () => undefined),
+    get: doubles.fn(() => undefined), set: doubles.fn(), delete: doubles.fn(),
+    requestSave: doubles.fn(), flush: doubles.fn(async () => undefined),
   };
-  const statusBar = { setStatus: jest.fn() };
+  const statusBar = { setStatus: doubles.fn() };
   const engine = new SyncEngine({
     app: {}, settings: { ...DEFAULT_SETTINGS, ...settings },
     localAdapter, stateDB, baseStore, statusBar, webdavFactory: {},
@@ -129,7 +130,7 @@ beforeEach(() => { notices().length = 0; });
 describe('[SPEC:WSF-2] C-1 row 2 — no local file: syncSingleFile does nothing and never touches the network', () => {
   it('[SPEC:WSF-2] returns without calling statFile when the local file is absent', async () => {
     const local = makeLocalAdapter({});
-    const client = { statFile: jest.fn(async () => null) };
+    const client = { statFile: doubles.fn(async () => null) };
     const { engine } = await buildEngine(local, client);
 
     await engine.syncSingleFile('missing.md');
@@ -144,7 +145,7 @@ describe('[SPEC:WSF-2] C-1 row 3 — local content unchanged from base: zero com
     const BODY = 'nothing actually changed\n';
     const hash = await hashOf(BODY);
     const local = makeLocalAdapter({ 'note.md': BODY });
-    const client = { statFile: jest.fn(async () => null) };
+    const client = { statFile: doubles.fn(async () => null) };
     const { engine, stateDB } = await buildEngine(local, client);
     seedTracked(stateDB, 'note.md', BODY, hash);
 
@@ -160,8 +161,8 @@ describe('[SPEC:WSF-3] C-1 row 4 — untracked local file, remote absent: upload
   it('[SPEC:WSF-3] uploads via statFile → null → uploadFile, with a null If-Match (new resource)', async () => {
     const BODY = 'brand new local note\n';
     const local = makeLocalAdapter({ 'new.md': BODY });
-    const client = { statFile: jest.fn(async () => null) };
-    const upload = jest.fn(async (
+    const client = { statFile: doubles.fn(async () => null) };
+    const upload = doubles.fn(async (
       _client: unknown, _path: string, _data: ArrayBuffer, _mtime?: number,
       _opts?: { ifMatchEtag?: string | null },
     ) => 'uploaded' as const);
@@ -190,9 +191,9 @@ describe('[SPEC:WSF-3] C-1 row 5 — local-only change, remote unchanged: upload
     const remoteEtag = 'etag-v1-current';
     const local = makeLocalAdapter({ 'tracked.md': EDITED });
     const client = {
-      statFile: jest.fn(async () => remoteOf('tracked.md', SYNCED, { checksum: syncedHash, etag: remoteEtag })),
+      statFile: doubles.fn(async () => remoteOf('tracked.md', SYNCED, { checksum: syncedHash, etag: remoteEtag })),
     };
-    const upload = jest.fn(async (
+    const upload = doubles.fn(async (
       _client: unknown, _path: string, _data: ArrayBuffer, _mtime?: number,
       _opts?: { ifMatchEtag?: string | null },
     ) => 'uploaded' as const);
@@ -218,10 +219,10 @@ describe('[SPEC:WSF-4] C-1 row 6 — local reverted to base after the initial ha
     const remoteChecksum = await hashOf(REMOTE_BODY);
     const local = makeRacyLocalAdapter('note.md', TEMP_BODY, BASE_BODY);
     const client = {
-      statFile: jest.fn(async () => remoteOf('note.md', REMOTE_BODY, { checksum: remoteChecksum })),
-      downloadFile: jest.fn(async () => toBuf(REMOTE_BODY)),
+      statFile: doubles.fn(async () => remoteOf('note.md', REMOTE_BODY, { checksum: remoteChecksum })),
+      downloadFile: doubles.fn(async () => toBuf(REMOTE_BODY)),
     };
-    const upload = jest.fn(async () => 'uploaded' as const);
+    const upload = doubles.fn(async () => 'uploaded' as const);
     const { engine, stateDB } = await buildEngine(local, client, {}, { upload });
     seedTracked(stateDB, 'note.md', BASE_BODY, baseHash);
 
@@ -243,10 +244,10 @@ describe('[SPEC:WSF-4] C-1 row 7 — both sides changed a tracked .md: merged, b
     const remoteChecksum = await hashOf(REMOTE);
     const local = makeLocalAdapter({ 'note.md': LOCAL });
     const client = {
-      statFile: jest.fn(async () => remoteOf('note.md', REMOTE, { checksum: remoteChecksum, etag: 'e2' })),
-      downloadFile: jest.fn(async () => toBuf(REMOTE)),
+      statFile: doubles.fn(async () => remoteOf('note.md', REMOTE, { checksum: remoteChecksum, etag: 'e2' })),
+      downloadFile: doubles.fn(async () => toBuf(REMOTE)),
     };
-    const upload = jest.fn(async () => 'uploaded' as const);
+    const upload = doubles.fn(async () => 'uploaded' as const);
     const { engine, stateDB } = await buildEngine(local, client, {}, { upload });
     seedTracked(stateDB, 'note.md', OLD, oldHash);
 
@@ -273,11 +274,11 @@ describe('[SPEC:WSF-4] C-1 row 8 — upload race (412 If-Match failure): falls b
     // statFile still reports the OLD (base-matching) remote state — the change on the server landed
     // AFTER the PROPFIND but BEFORE the PUT, which is exactly what turns the PUT into a 412.
     const client = {
-      statFile: jest.fn(async () => remoteOf('note.md', OLD, { checksum: oldHash, etag: 'e-old' })),
-      downloadFile: jest.fn(async () => toBuf(REMOTE_NOW)),
+      statFile: doubles.fn(async () => remoteOf('note.md', OLD, { checksum: oldHash, etag: 'e-old' })),
+      downloadFile: doubles.fn(async () => toBuf(REMOTE_NOW)),
     };
     let uploadCalls = 0;
-    const upload = jest.fn(async () => {
+    const upload = doubles.fn(async () => {
       uploadCalls += 1;
       if (uploadCalls === 1) throw new PreconditionFailedError('note.md');
       return 'uploaded' as const;
@@ -302,7 +303,7 @@ describe('[SPEC:WSF-4] C-1 row 9 — statFile fails with a NetworkError: local k
     const EDITED = 'v1 plus an edit made while offline\n';
     const oldHash = await hashOf(OLD);
     const local = makeLocalAdapter({ 'offline.md': EDITED });
-    const client = { statFile: jest.fn(async () => { throw new NetworkError(503, 'unavailable'); }) };
+    const client = { statFile: doubles.fn(async () => { throw new NetworkError(503, 'unavailable'); }) };
     const { engine, stateDB } = await buildEngine(local, client);
     seedTracked(stateDB, 'offline.md', OLD, oldHash);
 
@@ -324,10 +325,10 @@ describe('[SPEC:WSF-4] C-1 row 10 — untracked file present on both sides (feat
     const checksum = await hashOf(BODY);
     const local = makeLocalAdapter({ 'same.md': BODY });
     const client = {
-      statFile: jest.fn(async () => remoteOf('same.md', BODY, { checksum })),
-      downloadFile: jest.fn(async () => toBuf(BODY)),
+      statFile: doubles.fn(async () => remoteOf('same.md', BODY, { checksum })),
+      downloadFile: doubles.fn(async () => toBuf(BODY)),
     };
-    const upload = jest.fn(async () => 'uploaded' as const);
+    const upload = doubles.fn(async () => 'uploaded' as const);
     const { engine, stateDB } = await buildEngine(local, client, {}, { upload });
 
     await engine.syncSingleFile('same.md');
@@ -345,8 +346,8 @@ describe('[SPEC:WSF-4] C-1 row 10 — untracked file present on both sides (feat
     const REMOTE = 'shared\n\nremote only\n';
     const local = makeLocalAdapter({ 'note2.md': LOCAL });
     const client = {
-      statFile: jest.fn(async () => remoteOf('note2.md', REMOTE, { checksum: await hashOf(REMOTE) })),
-      downloadFile: jest.fn(async () => toBuf(REMOTE)),
+      statFile: doubles.fn(async () => remoteOf('note2.md', REMOTE, { checksum: await hashOf(REMOTE) })),
+      downloadFile: doubles.fn(async () => toBuf(REMOTE)),
     };
     const { engine } = await buildEngine(local, client);
 
@@ -369,10 +370,10 @@ describe('[SPEC:WSF-8] C-6: a conflict settled by a deterministic strategy still
     // Local mtime is the newer one, so latest-mtime keeps local and the remote body is discarded.
     const local = makeLocalAdapter({ 'data.bin': LOCAL }, { 'data.bin': 50_000 });
     const client = {
-      statFile: jest.fn(async () => remoteOf('data.bin', REMOTE, { lastModified: 10_000 })),
-      downloadFile: jest.fn(async () => toBuf(REMOTE)),
+      statFile: doubles.fn(async () => remoteOf('data.bin', REMOTE, { lastModified: 10_000 })),
+      downloadFile: doubles.fn(async () => toBuf(REMOTE)),
     };
-    const upload = jest.fn(async () => 'uploaded' as const);
+    const upload = doubles.fn(async () => 'uploaded' as const);
     const { engine, stateDB } = await buildEngine(local, client, {}, { upload });
     seedTracked(stateDB, 'data.bin', 'base body', await hashOf('base body'));
 
@@ -390,10 +391,10 @@ describe('[SPEC:WSF-8] C-6: a conflict settled by a deterministic strategy still
     const local = makeLocalAdapter({ 'plain.bin': 'edited body' }, { 'plain.bin': 50_000 });
     const baseHash = await hashOf('base body');
     const client = {
-      statFile: jest.fn(async () => remoteOf('plain.bin', 'base body', { checksum: baseHash })),
-      downloadFile: jest.fn(async () => toBuf('base body')),
+      statFile: doubles.fn(async () => remoteOf('plain.bin', 'base body', { checksum: baseHash })),
+      downloadFile: doubles.fn(async () => toBuf('base body')),
     };
-    const upload = jest.fn(async () => 'uploaded' as const);
+    const upload = doubles.fn(async () => 'uploaded' as const);
     const { engine, stateDB } = await buildEngine(local, client, {}, { upload });
     seedTracked(stateDB, 'plain.bin', 'base body', baseHash);
 

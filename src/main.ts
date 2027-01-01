@@ -1,4 +1,4 @@
-import { App, Plugin, Notice, Platform, TFile, TFolder, TAbstractFile, debounce } from 'obsidian';
+import { App, Plugin, Notice, Platform, TFile } from 'obsidian';
 import { AppPasswordReader, DavSyncSettings, DEFAULT_SETTINGS, FeatureUnsupportedError } from './types';
 import { NextcloudSyncSettingTab } from './settings/SettingTab';
 import { SyncEngine } from './sync/SyncEngine';
@@ -11,9 +11,11 @@ import { confirmModal } from './ui/ConfirmModal';
 import { openMirrorFromRemoteModal } from './ui/MirrorFromRemoteModal';
 import { registerSyncRibbon } from './ui/syncRibbon';
 import { registerMirrorRibbon, registerStatusCommands } from './ui/statusEntryPoints';
+import { registerFileEntryPoints } from './ui/fileEntryPoints';
 import { FileLogger } from './util/FileLogger';
 import { onAppResume, makeResumeSyncHandler } from './util/appResume';
-import { isSyncTmpPath, LocalAdapter, tmpPathFor } from './data/LocalAdapter';
+import { registerVaultWatchers } from './sync/watch/vaultWatchers';
+import { LocalAdapter, tmpPathFor } from './data/LocalAdapter';
 import { probeCreationTimeSupport } from './data/creationTimeProbe';
 import type { MergeBaseStore } from './data/MergeBaseStore';
 import { v4 as uuidv4 } from './util/uuid';
@@ -23,6 +25,7 @@ import { CommunityPluginPickerModal } from './ui/CommunityPluginPickerModal';
 import { applyPluginSelection, type PluginSelectionConfirmStep } from './ui/pluginSelection';
 import { collectCommunityPluginCandidates, type PluginCandidateList } from './sync/plugins/candidates';
 import { debugLogPath, isActiveOwnLog } from './util/logPaths';
+import { compareVersions } from './util/version';
 import { autoNetworkConcurrency } from './util/platformDefaults';
 
 const MIN_OBSIDIAN_VERSION = '1.13.0';
@@ -63,7 +66,7 @@ export default class ObsidianNextcloudsync extends Plugin {
 
   async onload(): Promise<void> {
     const currentVersion = (this.app as App & { appVersion?: string }).appVersion ?? '';
-    if (currentVersion && this.compareVersions(currentVersion, MIN_OBSIDIAN_VERSION) < 0) {
+    if (currentVersion && compareVersions(currentVersion, MIN_OBSIDIAN_VERSION) < 0) {
       new Notice(
         `Nextcloud Sync requires Obsidian ${MIN_OBSIDIAN_VERSION} or later. Current: ${currentVersion}`,
         0,
@@ -104,47 +107,22 @@ export default class ObsidianNextcloudsync extends Plugin {
       },
     });
 
-    // Ribbon entry point for the same manual sync (issue #19). On mobile the ribbon bar is hidden, but
-    // Obsidian republishes ribbon actions in the navigation bar's "Open menu".
+    // Ribbon entry point for the same manual sync (issue #19). On phones the ribbon bar is
+    // hidden; see src/ui/syncRibbon.ts for how the action is reached there.
     registerSyncRibbon(this);
 
-    // Both manual actions are two taps on mobile (no status bar to click); the commands cover the
-    // Sync Status dialog and allow a toolbar pin or hotkey. See src/ui/statusEntryPoints.ts.
+    // Mobile has no status bar to click; the commands cover the Sync Status dialog, the command palette,
+    // a pin or a hotkey. See src/ui/statusEntryPoints.ts.
     registerMirrorRibbon(this);
     registerStatusCommands(this);
 
-    this.addCommand({
-      id: 'show-version-history',
-      name: 'Show version history',
-      checkCallback: (checking: boolean) => {
-        const file = this.app.workspace.getActiveFile();
-        if (!file || !this.syncEngine) return false;
-        if (checking) return true;
-        void this.showVersionHistory(file);
-        return true;
-      },
-    });
-
-    this.registerEvent(this.app.workspace.on('file-menu', (menu, file) => {
-      // Also on mobile (long-press menu): the diff is a pure Modal + LCS with no Electron deps.
-      if (!(file instanceof TFile)) return;
-      if (!this.syncEngine) return;
-      menu.addItem(item => item
-        .setTitle('Compare with remote')
-        .setIcon('git-compare')
-        .onClick(() => { new CompareModal(this.app, file.path, this.syncEngine!).open(); }));
-    }));
-
-    // Command-palette entry: the reliable entry point on mobile.
-    this.addCommand({
-      id: 'compare-with-remote',
-      name: 'Compare with remote',
-      checkCallback: (checking: boolean) => {
-        const file = this.app.workspace.getActiveFile();
-        const ok = file instanceof TFile && !!this.syncEngine;
-        if (ok && !checking) new CompareModal(this.app, file.path, this.syncEngine!).open();
-        return ok;
-      },
+    registerFileEntryPoints({
+      app: this.app,
+      registerEvent: (ref) => this.registerEvent(ref),
+      addCommand: (command) => this.addCommand(command),
+      hasEngine: () => !!this.syncEngine,
+      openCompare: (file) => { new CompareModal(this.app, file.path, this.syncEngine!).open(); },
+      openVersionHistory: (file) => { void this.showVersionHistory(file); },
     });
 
     // Vault listeners must not be registered in `onload`: `create` fires once per file while the vault
@@ -154,58 +132,14 @@ export default class ObsidianNextcloudsync extends Plugin {
         void this.initSyncEngine();
       }
 
-      // Watch mode: single-file operations; full sync is left to manual Sync Now and the interval.
-      // Runs on every platform: on mobile it only fires in the foreground, and whatever it misses is
-      // found by the next full sync. "Wi-Fi only" is enforced inside each operation (docs/spec.md §5.7c).
-      const guard = (file: TAbstractFile): file is TFile =>
-        this.settings.watchOnChangeEnabled && file instanceof TFile;
-
-      // The plugin's own writes (atomic tmp-write -> rename) must not propagate back, or every download
-      // becomes a spurious upload/MOVE/DELETE storm. SyncEngine marks them in the LocalAdapter
-      // ignore list; tmp paths are always filtered.
-      const isOwnSyncEvent = (path: string): boolean =>
-        isSyncTmpPath(path) || (this.localAdapter?.shouldIgnore(path) ?? false);
-
-      // Batches paths over the debounce window so each keystroke does not cost a request.
-      const pendingUploads = new Set<string>();
-      const debouncedUpload = debounce(() => {
-        const paths = [...pendingUploads];
-        pendingUploads.clear();
-        for (const path of paths) {
-          void this.syncEngine?.syncSingleFile(path);
-        }
-      }, EDIT_WINDOW_MS, true);
-
-      this.registerEvent(this.app.vault.on('modify', (file: TAbstractFile) => {
-        if (!guard(file) || isOwnSyncEvent(file.path)) return;
-        this.lastLocalEdit.set(file.path, Date.now());
-        pendingUploads.add(file.path);
-        debouncedUpload();
-      }));
-      // Folders propagate immediately via single-folder ops; files use the debounced upload.
-      const watchOn = (): boolean => this.settings.watchOnChangeEnabled;
-      this.registerEvent(this.app.vault.on('create', (file: TAbstractFile) => {
-        if (!watchOn() || isOwnSyncEvent(file.path)) return;
-        if (file instanceof TFolder) { void this.syncEngine?.createSingleFolder(file.path); return; }
-        if (!(file instanceof TFile)) return;
-        pendingUploads.add(file.path);
-        debouncedUpload();
-      }));
-      this.registerEvent(this.app.vault.on('delete', (file: TAbstractFile) => {
-        if (!watchOn()) return;
-        pendingUploads.delete(file.path);
-        if (isOwnSyncEvent(file.path)) return; // e.g. atomic write replacing the old copy
-        if (file instanceof TFolder) { void this.syncEngine?.deleteSingleFolder(file.path); return; }
-        void this.syncEngine?.deleteSingleFile(file.path);
-      }));
-      this.registerEvent(this.app.vault.on('rename', (file: TAbstractFile, oldPath: string) => {
-        if (!watchOn()) return;
-        pendingUploads.delete(oldPath);
-        // tmp -> target renames are the tail of the plugin's own atomic writes.
-        if (isOwnSyncEvent(oldPath) || isOwnSyncEvent(file.path)) return;
-        if (file instanceof TFolder) { void this.syncEngine?.renameSingleFolder(oldPath, file.path); return; }
-        void this.syncEngine?.renameSingleFile(oldPath, file.path);
-      }));
+      registerVaultWatchers({
+        app: this.app,
+        registerEvent: (ref) => this.registerEvent(ref),
+        isWatchEnabled: () => this.settings.watchOnChangeEnabled,
+        getEngine: () => this.syncEngine,
+        shouldIgnore: (path) => this.localAdapter?.shouldIgnore(path) ?? false,
+        noteLocalEdit: (path) => { this.lastLocalEdit.set(path, Date.now()); },
+      }, EDIT_WINDOW_MS);
 
       // Sync on foreground resume, on every platform (docs/spec.md §5.8). The cooldown inside the
       // handler keeps a burst of app switches from becoming a burst of syncs.
@@ -618,15 +552,5 @@ export default class ObsidianNextcloudsync extends Plugin {
       const delayMs = this.settings.startupSyncDelaySeconds * 1000;
       window.setTimeout(() => { void this.syncEngine?.syncManual(); }, delayMs);
     }
-  }
-
-  private compareVersions(a: string, b: string): number {
-    const pa = a.split('.').map(Number);
-    const pb = b.split('.').map(Number);
-    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-      const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
-      if (diff !== 0) return diff;
-    }
-    return 0;
   }
 }

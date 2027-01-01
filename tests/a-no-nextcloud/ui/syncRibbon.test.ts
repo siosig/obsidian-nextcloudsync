@@ -1,3 +1,4 @@
+import { describe, it, expect } from '../../testkit';
 import {
   SYNC_RIBBON_ICON,
   SYNC_RIBBON_LABEL,
@@ -46,7 +47,7 @@ describe('registerSyncRibbon (feature 060 / issue #19)', () => {
     registerSyncRibbon(host);
 
     expect(syncNowCount()).toBe(0); // not called at registration time
-    // The wrapper ignores the event arg; jest's node env has no MouseEvent, so pass a dummy.
+    // The wrapper ignores the event arg; the Node test environment has no MouseEvent, so pass a dummy.
     calls[0].callback(undefined as unknown as MouseEvent);
     expect(syncNowCount()).toBe(1); // called once per click
   });

@@ -1,5 +1,5 @@
+import { describe, it, expect } from '../../testkit';
 import {
-  getFrontMatterInfo,
   parseYaml,
   stringifyYaml,
   parseFrontMatterStringArray,
@@ -8,49 +8,6 @@ import {
 // [SPEC:HFM-14] Verifies the layer-a Obsidian test double itself: merge tests built on it are
 // meaningless if it drifts from Obsidian's semantics.
 describe('[SPEC:HFM-14] Obsidian test double: frontmatter primitives', () => {
-  describe('[SPEC:HFM-14] getFrontMatterInfo', () => {
-    it('[SPEC:HFM-14] treats only the leading fence as frontmatter, not a body --- (thematic break)', () => {
-      const content = '---\ntags: [a]\n---\n# H\n---\nx';
-      const info = getFrontMatterInfo(content);
-      expect(info.exists).toBe(true);
-      // Obsidian keeps the line terminator that precedes the closing fence.
-      expect(info.frontmatter).toBe('tags: [a]\n');
-      // Offsets bound the inner YAML text exactly.
-      expect(content.slice(info.from, info.to)).toBe('tags: [a]\n');
-      // The body (starting at the first heading) still contains the trailing --- break.
-      const body = content.slice(info.contentStart);
-      expect(body).toBe('# H\n---\nx');
-      expect(body).toContain('---');
-    });
-
-    it('[SPEC:HFM-14] recognizes CRLF fences', () => {
-      const content = '---\r\ntags: [a]\r\n---\r\n\u672c\u6587';
-      const info = getFrontMatterInfo(content);
-      expect(info.exists).toBe(true);
-      expect(info.frontmatter).toBe('tags: [a]\r\n');
-      expect(content.slice(info.contentStart)).toBe('\u672c\u6587');
-    });
-
-    it('[SPEC:HFM-14] reports exists=false when the content does not open with a fence', () => {
-      const content = '# Heading\n---\ntags: [a]\n---\n';
-      const info = getFrontMatterInfo(content);
-      expect(info.exists).toBe(false);
-      expect(info.frontmatter).toBe('');
-    });
-
-    it('[SPEC:HFM-14] recognizes an empty frontmatter block', () => {
-      const info = getFrontMatterInfo('---\n---');
-      expect(info.exists).toBe(true);
-      expect(info.frontmatter).toBe('');
-      expect(info.from).toBe(info.to);
-    });
-
-    it('[SPEC:HFM-14] reports exists=false for an unterminated fence', () => {
-      const info = getFrontMatterInfo('---\ntags: [a]\nno closing fence');
-      expect(info.exists).toBe(false);
-    });
-  });
-
   describe('[SPEC:HFM-14] parseYaml / stringifyYaml', () => {
     it('[SPEC:HFM-14] round-trips an object losslessly', () => {
       const obj = { title: 'Note', tags: ['a', 'b'], count: 3, nested: { k: 'v' } };

@@ -2,6 +2,7 @@
 // This server returns 415 for sync-collection REPORT (the nginx layer rejects it) while PROPFIND works (207), so
 // getSyncToken yields null and the engine degrades to full-scan; CN-5 asserts graceful degradation and the
 // REPORT-dependent TK cases are skipped.
+import { it, expect, beforeAll, afterAll } from '../../testkit';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { describeLive } from '../support/env';
 import { makeSettings } from '../support/clientFactory';

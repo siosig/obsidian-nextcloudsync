@@ -2,6 +2,7 @@
 // record for it. D uploads first; M then syncs with its own local copy on disk. The incremental path must not classify
 // that as "remote changed only" and download over M's body (silent data loss): it resolves as a conflict, and for .md
 // both bodies survive the merge.
+import { it, expect, beforeAll, afterAll } from '../../testkit';
 import { describeLive } from '../support/env';
 import { setupWorkspace } from '../support/workspace';
 import { cleanupWorkspace, IsolatedWorkspace } from '../support/isolation';

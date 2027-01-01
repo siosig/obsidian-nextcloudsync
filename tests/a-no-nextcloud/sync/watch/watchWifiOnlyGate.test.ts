@@ -1,4 +1,5 @@
 // [SPEC:MWM-2] While "Wi-Fi only" blocks on cellular, every watch operation ends with zero side effects and one log line (docs/spec.md §5.7c).
+import { describe, it, expect, doubles, type Mock } from '../../../testkit';
 import { WatchOperations, WatchDeps } from '../../../../src/sync/watch/WatchOperations';
 import { SyncJournal } from '../../../../src/sync/session/SyncJournal';
 import { createMemoryCrashGuard } from '../../../../src/sync/session/CrashGuard';
@@ -8,9 +9,9 @@ import { noPluginPath } from '../../support/pluginPorts';
 interface Harness {
   watch: WatchOperations;
   deps: WatchDeps;
-  mocks: Record<string, jest.Mock>;
+  mocks: Record<string, Mock>;
   logs: string[];
-  client: Record<string, jest.Mock>;
+  client: Record<string, Mock>;
 }
 
 function build(opts: { blocked: boolean; running?: boolean }): Harness {
@@ -21,43 +22,43 @@ function build(opts: { blocked: boolean; running?: boolean }): Harness {
   };
 
   const client = {
-    statFile: jest.fn(async () => null),
-    createDirectory: jest.fn(async () => undefined),
-    deleteCollection: jest.fn(async () => undefined),
-    moveFile: jest.fn(async () => undefined),
+    statFile: doubles.fn(async () => null),
+    createDirectory: doubles.fn(async () => undefined),
+    deleteCollection: doubles.fn(async () => undefined),
+    moveFile: doubles.fn(async () => undefined),
   };
   const localAdapter = {
-    stat: jest.fn(async () => ({ size: 1, mtime: 2 })),
-    readBinary: jest.fn(async () => new TextEncoder().encode('z').buffer as ArrayBuffer),
+    stat: doubles.fn(async () => ({ size: 1, mtime: 2 })),
+    readBinary: doubles.fn(async () => new TextEncoder().encode('z').buffer as ArrayBuffer),
   };
   const stateDB = {
-    getFile: jest.fn(() => tracked),
-    deleteFile: jest.fn(),
-    getDir: jest.fn(() => ({ path: 'd', remoteFileId: null })),
-    setDir: jest.fn(),
-    deleteDir: jest.fn(),
-    requestSave: jest.fn(),
-    getLastSyncTime: jest.fn(() => 0),
+    getFile: doubles.fn(() => tracked),
+    deleteFile: doubles.fn(),
+    getDir: doubles.fn(() => ({ path: 'd', remoteFileId: null })),
+    setDir: doubles.fn(),
+    deleteDir: doubles.fn(),
+    requestSave: doubles.fn(),
+    getLastSyncTime: doubles.fn(() => 0),
   };
-  const historyStore = { save: jest.fn(async () => undefined) };
-  const statusBar = { setStatus: jest.fn() };
+  const historyStore = { save: doubles.fn(async () => undefined) };
+  const statusBar = { setStatus: doubles.fn() };
   const journal = new SyncJournal({});
-  const newSummary = jest.spyOn(journal, 'newSummary');
-  const recordError = jest.spyOn(journal, 'recordError');
-  const mergeBase = { record: jest.fn(), drop: jest.fn() };
-  const transfer = { uploadFile: jest.fn(async () => undefined) };
-  const deletion = { deleteLocallyMissing: jest.fn(async () => 'deleted') };
-  const resolution = { dropCleanSnapshot: jest.fn() };
-  const isSystemExcluded = jest.fn(() => false);
-  const connect = jest.fn(async () => ({ client, uploadStrategy: {} }));
-  const renameTracker = jest.fn(() => ({ applyLocalRename: jest.fn(async () => undefined) }));
-  const isSyncRunning = jest.fn(() => opts.running === true);
-  const isBlockedByWifiOnly = jest.fn(() => opts.blocked);
-  const processFile = jest.fn(async () => undefined);
-  const queueRetry = jest.fn();
-  const conflictEncounters = jest.fn(() => 0);
-  const logger = { log: jest.fn(async (m: string) => { logs.push(m); }) };
-  const notify = jest.fn();
+  const newSummary = doubles.spyOn(journal, 'newSummary');
+  const recordError = doubles.spyOn(journal, 'recordError');
+  const mergeBase = { record: doubles.fn(), drop: doubles.fn() };
+  const transfer = { uploadFile: doubles.fn(async () => undefined) };
+  const deletion = { deleteLocallyMissing: doubles.fn(async () => 'deleted') };
+  const resolution = { dropCleanSnapshot: doubles.fn() };
+  const isSystemExcluded = doubles.fn(() => false);
+  const connect = doubles.fn(async () => ({ client, uploadStrategy: {} }));
+  const renameTracker = doubles.fn(() => ({ applyLocalRename: doubles.fn(async () => undefined) }));
+  const isSyncRunning = doubles.fn(() => opts.running === true);
+  const isBlockedByWifiOnly = doubles.fn(() => opts.blocked);
+  const processFile = doubles.fn(async () => undefined);
+  const queueRetry = doubles.fn();
+  const conflictEncounters = doubles.fn(() => 0);
+  const logger = { log: doubles.fn(async (m: string) => { logs.push(m); }) };
+  const notify = doubles.fn();
 
   const deps = {
     localAdapter, stateDB, historyStore, statusBar, journal, mergeBase, transfer, deletion, resolution,
@@ -68,7 +69,7 @@ function build(opts: { blocked: boolean; running?: boolean }): Harness {
 
   // Every port that would leave a trace. isSystemExcluded, isBlockedByWifiOnly and logger.log are
   // left out on purpose: the gate itself is allowed (and required) to consult them.
-  const mocks: Record<string, jest.Mock> = {
+  const mocks: Record<string, Mock> = {
     statFile: client.statFile,
     createDirectory: client.createDirectory,
     deleteCollection: client.deleteCollection,
@@ -84,8 +85,8 @@ function build(opts: { blocked: boolean; running?: boolean }): Harness {
     getLastSyncTime: stateDB.getLastSyncTime,
     historySave: historyStore.save,
     setStatus: statusBar.setStatus,
-    newSummary: newSummary as unknown as jest.Mock,
-    recordError: recordError as unknown as jest.Mock,
+    newSummary: newSummary as unknown as Mock,
+    recordError: recordError as unknown as Mock,
     mergeBaseRecord: mergeBase.record,
     mergeBaseDrop: mergeBase.drop,
     uploadFile: transfer.uploadFile,
@@ -146,8 +147,8 @@ describe('[SPEC:MWM-2] watch mode honours "Wi-Fi only" on cellular', () => {
     const { watch, deps, mocks } = build({ blocked: true, running: true });
 
     await watch.syncSingleFile('a.md');
-    (deps.isBlockedByWifiOnly as jest.Mock).mockReturnValue(false);
-    (deps.isSyncRunning as jest.Mock).mockReturnValue(false);
+    (deps.isBlockedByWifiOnly as Mock).mockReturnValue(false);
+    (deps.isSyncRunning as Mock).mockReturnValue(false);
     await watch.drainPending();
 
     // Had the skip pushed the path into pendingPaths, the drain would now stat and connect.

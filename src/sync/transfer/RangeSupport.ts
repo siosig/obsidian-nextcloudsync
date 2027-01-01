@@ -8,7 +8,7 @@ import { exceedsRequestCeiling, isStrongEtag } from '../../util/limits';
 
 export interface RangeProbeCandidate { path: string; size: number }
 
-export interface RangeSupportProbeDeps {
+interface RangeSupportProbeDeps {
   /** Remote files the probe may use; the caller filters nothing. */
   candidates(): ReadonlyArray<RangeProbeCandidate>;
   logger?: Pick<FileLogger, 'log'>;

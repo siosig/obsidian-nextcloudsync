@@ -1,3 +1,4 @@
+import { describe, it, expect, doubles, type Mock } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { NetworkError, SyncErrorDetail, SyncSessionSummary } from '../../../src/types';
 
@@ -18,7 +19,7 @@ function makeSummary(errors: SyncErrorDetail[]): SyncSessionSummary {
 
 type Privates = { logSessionErrors: (s: SyncSessionSummary) => void };
 
-function buildEngine(logger?: { log: jest.Mock }) {
+function buildEngine(logger?: { log: Mock }) {
   const opts = {
     app: {}, settings: {}, localAdapter: {}, stateDB: {},
     statusBar: {}, webdavFactory: {}, pluginDir: '', configDir: '.obsidian',
@@ -29,7 +30,7 @@ function buildEngine(logger?: { log: jest.Mock }) {
 
 describe('[SPEC:URE-5] SyncEngine.logSessionErrors — every failure reaches the debug log', () => {
   it('writes one line per failed file, naming the path', () => {
-    const logger = { log: jest.fn() };
+    const logger = { log: doubles.fn() };
     buildEngine(logger).logSessionErrors(makeSummary([
       err('Directory Name/FileName.md', 'HTTP 404 (GET)'),
       err('This Is A Note.md', 'HTTP 404 (PUT)'),
@@ -46,7 +47,7 @@ describe('[SPEC:URE-5] SyncEngine.logSessionErrors — every failure reaches the
   // The reporter's real run produced 162 failures. A capped list would read as "these were all of
   // them" and send the next investigation down the same dead end, so the count must be exact.
   it('is uncapped — 162 failures produce 162 lines, each individually identifiable', () => {
-    const logger = { log: jest.fn() };
+    const logger = { log: doubles.fn() };
     const errors = Array.from({ length: 162 }, (_, i) => err(`Folder ${i}/note ${i}.md`, 'HTTP 404 (PROPFIND)'));
     buildEngine(logger).logSessionErrors(makeSummary(errors));
 
@@ -57,7 +58,7 @@ describe('[SPEC:URE-5] SyncEngine.logSessionErrors — every failure reaches the
   });
 
   it('emits nothing when the session had no failures', () => {
-    const logger = { log: jest.fn() };
+    const logger = { log: doubles.fn() };
     buildEngine(logger).logSessionErrors(makeSummary([]));
     expect(logger.log).not.toHaveBeenCalled();
   });
@@ -71,7 +72,7 @@ describe('[SPEC:URE-5] SyncEngine.logSessionErrors — every failure reaches the
   // headers, including Authorization — must never ride along. NetworkError already keeps the body
   // off `message`; this asserts the log inherits that property end to end.
   it('carries no credentials: the response body never reaches the log line', () => {
-    const logger = { log: jest.fn() };
+    const logger = { log: doubles.fn() };
     const netErr = new NetworkError(401, 'denied for Basic YWxpY2U6c3VwZXJzZWNyZXQ=', 'PROPFIND');
     buildEngine(logger).logSessionErrors(makeSummary([err('secret note.md', netErr.message)]));
 

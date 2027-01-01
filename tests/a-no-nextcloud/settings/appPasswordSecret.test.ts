@@ -1,6 +1,7 @@
 // [SPEC:DEP-2] [SPEC:DEP-3] The app-password SecretComponent stores the chosen secret ID, shows the
 // default ID when none is stored, and maps a cleared selection (null) to the unset value ''.
 import type { App } from 'obsidian';
+import { describe, it, expect, doubles } from '../../testkit';
 import { Setting, SecretComponent } from '../support/obsidian';
 import { NextcloudSyncSettingTab, loadAppPassword } from '../../../src/settings/SettingTab';
 import { DEFAULT_SETTINGS } from '../../../src/types';
@@ -10,11 +11,11 @@ const DEFAULT_ID = 'obsidian-nextcloudsync-password';
 function setup(stored = '') {
   const plugin = {
     settings: { ...DEFAULT_SETTINGS, passwordSecretId: stored },
-    saveSettings: jest.fn(async () => {}),
+    saveSettings: doubles.fn(async () => {}),
   };
   const app = {} as unknown as App;
   const tab = new NextcloudSyncSettingTab(app, plugin as never);
-  const update = jest.fn();
+  const update = doubles.fn();
   tab.update = update;
   const setting = new Setting(tab.containerEl);
   tab.renderAppPassword(setting as never);
@@ -23,8 +24,8 @@ function setup(stored = '') {
 }
 
 function makeFakeApp() {
-  const getSecret = jest.fn(() => 'pw');
-  const app = { secretStorage: { getSecret }, loadLocalStorage: jest.fn(() => null) } as unknown as App;
+  const getSecret = doubles.fn(() => 'pw');
+  const app = { secretStorage: { getSecret }, loadLocalStorage: doubles.fn(() => null) } as unknown as App;
   return { app, getSecret };
 }
 
@@ -94,7 +95,7 @@ describe('[SPEC:APW-4] a live reader keeps the legacy fallback order', () => {
     const secrets = new Map<string, string>();
     const app = {
       secretStorage: { getSecret: (id: string) => secrets.get(id) ?? null },
-      loadLocalStorage: jest.fn(() => 'legacy-pw'),
+      loadLocalStorage: doubles.fn(() => 'legacy-pw'),
     } as unknown as App;
     const settings = { passwordSecretId: 'my-secret' };
     const reader = () => loadAppPassword(app, settings.passwordSecretId);

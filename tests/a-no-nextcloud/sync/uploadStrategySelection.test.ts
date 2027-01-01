@@ -1,4 +1,5 @@
 import { Platform } from 'obsidian';
+import { describe, it, expect, afterEach, doubles } from '../../testkit';
 import { SyncEngine } from '../../../src/sync/SyncEngine';
 import { ChunkedUploadStrategy } from '../../../src/sync/upload/ChunkedUploadStrategy';
 import { SimpleUploadStrategy } from '../../../src/sync/upload/SimpleUploadStrategy';
@@ -13,13 +14,13 @@ function makeEngine(features: Partial<NextcloudFeatures>) {
     hasBulkUpload: false, hasAccountDav: true, syncToken: null, ...features,
   };
   const client = {
-    lockFile: jest.fn(async () => 'lock-token'),
-    unlockFile: jest.fn(async () => undefined),
+    lockFile: doubles.fn(async () => 'lock-token'),
+    unlockFile: doubles.fn(async () => undefined),
   };
   const engine = new SyncEngine({
     settings: { maxFileSizeMB: 0 },
-    webdavFactory: { createClient: jest.fn(async () => ({ client, features: feats })) },
-    onFeatures: jest.fn(),
+    webdavFactory: { createClient: doubles.fn(async () => ({ client, features: feats })) },
+    onFeatures: doubles.fn(),
   } as never);
   return { engine, client };
 }

@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync, statSync } from 'fs';
 import { join } from 'path';
+import { describe, it, expect } from '../../testkit';
 
 const REPO_ROOT = join(__dirname, '../../..');
 
@@ -48,14 +49,15 @@ describe('[SPEC:SWC-4] js-yaml is not a direct dependency; test doubles use yaml
   });
 
   it('[SPEC:SWC-4] the three Obsidian test doubles import yaml, not js-yaml', () => {
+    // The YAML part of the a-layer and live doubles lives in one shared module that both re-export.
     const doubles = [
-      'tests/a-no-nextcloud/support/obsidian.ts',
-      'tests/b1-nextcloud-headless/__mocks__/obsidian.ts',
-      'tests/b4-plain-webdav/__mocks__/obsidian.ts',
+      { rel: 'tests/a-no-nextcloud/support/obsidian.ts', yamlFrom: /from\s+['"]\.\.\/\.\.\/fixtures\/obsidianYaml['"]/ },
+      { rel: 'tests/fixtures/liveObsidian.ts', yamlFrom: /from\s+['"]\.\/obsidianYaml['"]/ },
+      { rel: 'tests/fixtures/obsidianYaml.ts', yamlFrom: /from\s+['"]yaml['"]/ },
     ];
-    for (const rel of doubles) {
+    for (const { rel, yamlFrom } of doubles) {
       const src = readFileSync(join(REPO_ROOT, rel), 'utf8');
-      expect(/from\s+['"]yaml['"]/.test(src)).toBe(true);
+      expect(yamlFrom.test(src)).toBe(true);
       expect(/from\s+['"]js-yaml['"]|require\(\s*['"]js-yaml['"]/.test(src)).toBe(false);
     }
   });

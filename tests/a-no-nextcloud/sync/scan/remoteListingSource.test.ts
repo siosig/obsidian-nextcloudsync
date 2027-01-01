@@ -1,6 +1,7 @@
 // Direct tests for RemoteListingSource; no [SPEC:...] tags (ES-1..ES-10 are claimed by
 // rootEtagShortcircuit.test.ts, which also proves the wiring). This file covers the State rebuild's own
 // shape and the checksum pass's batching.
+import { describe, it, expect, doubles, type Mock } from '../../../testkit';
 import { RemoteListingSource, RemoteListingDeps } from '../../../../src/sync/scan/RemoteListingSource';
 import { FileState, DirState, RemoteFileInfo } from '../../../../src/types';
 
@@ -73,14 +74,14 @@ describe('RemoteListingSource — rebuilding the listing from State', () => {
 });
 
 describe('RemoteListingSource.resolveRemoteChecksums', () => {
-  const client = (recalc: jest.Mock) => ({ recalcChecksum: recalc } as never);
+  const client = (recalc: Mock) => ({ recalcChecksum: recalc } as never);
 
   const remote = (path: string, checksum: string | null = null): RemoteFileInfo => ({
     path, fileId: null, checksum, etag: null, size: 1, lastModified: 0,
   });
 
   it('asks only for files that exist on both sides and still lack a checksum', async () => {
-    const recalc = jest.fn(async (_path: string) => 'sum');
+    const recalc = doubles.fn(async (_path: string) => 'sum');
     const { source } = build();
     const files = [remote('both.md'), remote('remote-only.md'), remote('has.md', 'already')];
     await source.resolveRemoteChecksums(client(recalc), files, new Map([
@@ -91,7 +92,7 @@ describe('RemoteListingSource.resolveRemoteChecksums', () => {
   });
 
   it('leaves the checksum null when the server declines, without failing the pass', async () => {
-    const recalc = jest.fn(async () => { throw new Error('unsupported'); });
+    const recalc = doubles.fn(async () => { throw new Error('unsupported'); });
     const { source } = build();
     const files = [remote('a.md')];
     await expect(
@@ -101,7 +102,7 @@ describe('RemoteListingSource.resolveRemoteChecksums', () => {
   });
 
   it('ignores an empty answer rather than storing it as a checksum', async () => {
-    const recalc = jest.fn(async () => '');
+    const recalc = doubles.fn(async () => '');
     const { source } = build();
     const files = [remote('a.md')];
     await source.resolveRemoteChecksums(client(recalc), files, new Map([['a.md', { size: 1, mtime: 1 }]]));
@@ -111,7 +112,7 @@ describe('RemoteListingSource.resolveRemoteChecksums', () => {
   it('runs in batches of the configured concurrency', async () => {
     let inFlight = 0;
     let peak = 0;
-    const recalc = jest.fn(async () => {
+    const recalc = doubles.fn(async () => {
       peak = Math.max(peak, ++inFlight);
       await Promise.resolve();
       inFlight--;
@@ -131,7 +132,7 @@ describe('RemoteListingSource.resolveRemoteChecksums', () => {
   it('terminates on a zero concurrency instead of looping forever', async () => {
     // The loop advances by this value. Its own floor is the only thing standing between a
     // misconfigured 0 and a hang, so it is asserted here rather than trusted to the caller.
-    const recalc = jest.fn(async () => 'sum');
+    const recalc = doubles.fn(async () => 'sum');
     const { source } = build({ networkConcurrency: () => 0 });
     await source.resolveRemoteChecksums(
       client(recalc), [remote('a.md')], new Map([['a.md', { size: 1, mtime: 1 }]]),
@@ -140,7 +141,7 @@ describe('RemoteListingSource.resolveRemoteChecksums', () => {
   });
 
   it('does nothing at all when no file qualifies', async () => {
-    const recalc = jest.fn(async () => 'sum');
+    const recalc = doubles.fn(async () => 'sum');
     const { source } = build();
     await source.resolveRemoteChecksums(client(recalc), [remote('remote-only.md')], new Map());
     expect(recalc).not.toHaveBeenCalled();

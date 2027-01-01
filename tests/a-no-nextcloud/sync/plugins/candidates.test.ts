@@ -1,3 +1,4 @@
+import { describe, it, expect, doubles } from '../../../testkit';
 import { remotePluginIdsFromDirs, mergePluginCandidates, collectCommunityPluginCandidates } from '../../../../src/sync/plugins/candidates';
 import type { PluginManifestInfo } from '../../../../src/sync/plugins/pluginCatalog';
 import type { RemoteDirInfo } from '../../../../src/types';
@@ -99,12 +100,12 @@ describe('[SPEC:CPS-11] plugin candidates', () => {
 
     function fakeLocal(ids: string[], manifests: Record<string, object> = {}, listThrows = false) {
       return {
-        list: jest.fn(async (_path: string) => {
+        list: doubles.fn(async (_path: string) => {
           if (listThrows) throw new Error('list failed');
           return { files: [], folders: ids.map((id) => `${CFG}/plugins/${id}`) };
         }),
-        exists: jest.fn(async (path: string) => ids.some((id) => path === `${CFG}/plugins/${id}/manifest.json` && id in manifests)),
-        read: jest.fn(async (path: string) => {
+        exists: doubles.fn(async (path: string) => ids.some((id) => path === `${CFG}/plugins/${id}/manifest.json` && id in manifests)),
+        read: doubles.fn(async (path: string) => {
           const id = path.split('/')[2];
           return JSON.stringify(manifests[id]);
         }),
@@ -113,8 +114,8 @@ describe('[SPEC:CPS-11] plugin candidates', () => {
 
     function fakeClient(remoteIds: string[], manifests: Record<string, object | Error> = {}) {
       return {
-        getDirectories: jest.fn(async () => remoteIds.map((id) => dir(`${CFG}/plugins/${id}`))),
-        downloadFile: jest.fn(async (path: string) => {
+        getDirectories: doubles.fn(async () => remoteIds.map((id) => dir(`${CFG}/plugins/${id}`))),
+        downloadFile: doubles.fn(async (path: string) => {
           const id = path.split('/')[2];
           const m = manifests[id];
           if (m instanceof Error || m === undefined) throw m ?? new Error('missing');
@@ -143,7 +144,7 @@ describe('[SPEC:CPS-11] plugin candidates', () => {
 
     it('marks the server unavailable and does not throw when getDirectories throws', async () => {
       const local = fakeLocal(['a'], { a: { name: 'A', version: '1.0.0' } });
-      const client = { getDirectories: jest.fn(async () => { throw new Error('offline'); }), downloadFile: jest.fn() };
+      const client = { getDirectories: doubles.fn(async () => { throw new Error('offline'); }), downloadFile: doubles.fn() };
       const result = await collectCommunityPluginCandidates(deps(local, client));
       expect(result.remoteAvailable).toBe(false);
       expect(result.candidates.map((c) => c.id)).toEqual(['a']);
@@ -182,8 +183,8 @@ describe('[SPEC:CPS-11] plugin candidates', () => {
       let inflight = 0;
       let peak = 0;
       const client = {
-        getDirectories: jest.fn(async () => ids.map((id) => dir(`${CFG}/plugins/${id}`))),
-        downloadFile: jest.fn(async () => {
+        getDirectories: doubles.fn(async () => ids.map((id) => dir(`${CFG}/plugins/${id}`))),
+        downloadFile: doubles.fn(async () => {
           inflight++;
           peak = Math.max(peak, inflight);
           await new Promise<void>((resolve) => setTimeout(resolve, 0));

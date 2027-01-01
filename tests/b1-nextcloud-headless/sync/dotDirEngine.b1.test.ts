@@ -3,6 +3,7 @@
 // repeated syncs without a deletion or a safety stop, and a local-only empty one is created on the server and then left
 // alone (docs/spec.md §8a.1). The FakeVault follows Obsidian's rule, so a sync that trusted the index alone would read
 // every such folder as "deleted locally" and remove it from the server.
+import { it, expect, beforeEach, afterEach } from '../../testkit';
 import { describeLive } from '../support/env';
 import { setupWorkspace } from '../support/workspace';
 import { cleanupWorkspace, IsolatedWorkspace } from '../support/isolation';

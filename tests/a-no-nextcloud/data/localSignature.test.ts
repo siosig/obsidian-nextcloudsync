@@ -1,6 +1,7 @@
 // docs/spec.md §5.3b: the stat signature stored next to a hash must come from a stat taken before the read that
 // produced that hash. withPreReadSignature stamps such a signature; withoutLocalSignature drops it so the next
 // sync re-reads and re-hashes the file. Both are pure and return new objects.
+import { describe, it, expect } from '../../testkit';
 import { withPreReadSignature, withoutLocalSignature } from '../../../src/data/localSignature';
 import { isLocallyUnchanged } from '../../../src/sync/policy';
 import type { FileState } from '../../../src/types';

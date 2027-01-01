@@ -13,7 +13,7 @@ export interface LiveWorkspace {
   client: NextcloudClient;
 }
 
-// MKCOLs the ancestors of `remoteFilePath`, tolerating the 423 only this harness provokes: jest runs files in separate
+// MKCOLs the ancestors of `remoteFilePath`, tolerating the 423 only this harness provokes: the test runner runs files in separate
 // processes that all MKCOL the shared SYNC_FOLDER root in the same second on a fresh server, and Nextcloud locks a
 // collection while creating it. The plugin's single-flight cache dedupes only within one client, and the 423 is
 // transient (the loser then gets 405), so a bounded retry is right. Later runs never enter this path.

@@ -3,13 +3,14 @@
 // propfind.test.ts); this is the client-level guarantee that getFiles / getDirectories / statFile / getChanges throw
 // RemoteListingUnreadableError instead of returning [] / null / an empty change set.
 import { requestUrl } from 'obsidian';
+import { describe, it, expect, beforeEach, afterAll, type Mock } from '../../testkit';
 import { NextcloudClient } from '../../../src/network/NextcloudClient';
 import { StandardWebDAVClient } from '../../../src/network/StandardWebDAVClient';
 import { IWebDAVClient } from '../../../src/network/IWebDAVClient';
 import { DEFAULT_SETTINGS, DavSyncSettings, NetworkError, RemoteListingUnreadableError } from '../../../src/types';
 import { installBrowserLikeDOMParser } from '../support/browserLikeDOMParser';
 
-const mockRequestUrl = requestUrl as unknown as jest.Mock;
+const mockRequestUrl = requestUrl as unknown as Mock;
 
 const res = (status: number, text = '') =>
   Promise.resolve({ status, text, json: {}, arrayBuffer: new ArrayBuffer(0), headers: {} });

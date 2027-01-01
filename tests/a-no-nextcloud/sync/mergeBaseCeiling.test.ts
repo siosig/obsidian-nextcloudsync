@@ -1,5 +1,6 @@
 // A body over the request size ceiling keeps no merge base: recording one drops any existing base
 // instead of storing it (docs/spec.md §9.4b). MergeBaseRecorder in isolation, both entry points.
+import { describe, it, expect, beforeEach, afterEach, doubles, type Mock } from '../../testkit';
 import { MergeBaseRecorder } from '../../../src/sync/session/MergeBaseRecorder';
 import { spec } from '../support/specRef';
 
@@ -8,12 +9,12 @@ const LIMIT_MB = 0.001;
 const AT_CEILING = 1048;
 const OVER_CEILING = 1049;
 
-let decodeSpy: jest.SpyInstance;
-let encodeSpy: jest.SpyInstance;
+let decodeSpy: Mock;
+let encodeSpy: Mock;
 
 beforeEach(() => {
-  decodeSpy = jest.spyOn(TextDecoder.prototype, 'decode');
-  encodeSpy = jest.spyOn(TextEncoder.prototype, 'encode');
+  decodeSpy = doubles.spyOn(TextDecoder.prototype, 'decode');
+  encodeSpy = doubles.spyOn(TextEncoder.prototype, 'encode');
 });
 
 afterEach(() => {
@@ -34,14 +35,14 @@ function makeRecorder(opts: {
 }): {
   rec: MergeBaseRecorder;
   map: Map<string, string>;
-  set: jest.Mock;
-  del: jest.Mock;
-  requestSave: jest.Mock;
+  set: Mock;
+  del: Mock;
+  requestSave: Mock;
 } {
   const map = new Map<string, string>();
-  const set = jest.fn((p: string, c: string) => { map.set(p, c); });
-  const del = jest.fn((p: string) => { map.delete(p); });
-  const requestSave = jest.fn();
+  const set = doubles.fn((p: string, c: string) => { map.set(p, c); });
+  const del = doubles.fn((p: string) => { map.delete(p); });
+  const requestSave = doubles.fn();
   const rec = new MergeBaseRecorder({
     ...(opts.withStore === false ? {} : { baseStore: { set, delete: del, requestSave } }),
     autoMergeFileTypes: opts.types ?? (() => ['txt']),

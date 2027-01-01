@@ -14,6 +14,7 @@
 // Row counts are hardcoded, not derived: a derivation that silently skips a row would produce a green
 // test asserting the wrong shape.
 import type { SettingDefinitionItem, SettingDefinitionGroup } from 'obsidian';
+import { describe, it, expect, doubles } from '../../testkit';
 import {
   buildSettingDefinitions,
   RENDER_ONLY_ROWS,
@@ -86,8 +87,8 @@ function makeHost(over: Partial<SettingDefinitionsHost> = {}): SettingDefinition
     startLoginFlow: () => undefined,
     addExcludedFolder: () => undefined,
     removeExcludedFolder: () => undefined,
-    openCommunityPluginPicker: jest.fn(),
-    removeSyncedCommunityPlugin: jest.fn(),
+    openCommunityPluginPicker: doubles.fn(),
+    removeSyncedCommunityPlugin: doubles.fn(),
     renderAppPassword: () => undefined,
     renderNumberSlider: () => undefined,
     renderReadOnly: () => undefined,
@@ -435,7 +436,7 @@ describe('[SPEC:RQC-2] "Maximum request size (MB)" row', () => {
 
   // Runs the row's `render` against a host whose renderNumberSlider records the options it receives.
   const renderedOptions = (host: SettingDefinitionsHost) => {
-    const renderNumberSlider = jest.fn();
+    const renderNumberSlider = doubles.fn();
     const hostWithSpy = { ...host, renderNumberSlider };
     rowIn(hostWithSpy).render({} as never);
     expect(renderNumberSlider).toHaveBeenCalledTimes(1);
