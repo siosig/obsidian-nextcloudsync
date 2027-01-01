@@ -11,6 +11,18 @@ and folded into the next stable entry.
 
 > A Japanese translation is available at [`CHANGELOG.ja.md`](CHANGELOG.ja.md).
 
+## [1.0.22] - 2027-01-01
+
+### Fixed
+- **Files outside the vault are no longer synced.** Opening, editing or deleting a file that is not part of the vault no longer causes sync errors and never sends it to the server. Server entries whose path points outside the vault are ignored. Copies that an earlier version uploaded stay on the server; delete them there if you do not want them.
+- **Body edits are no longer lost when the closing frontmatter fence has trailing spaces.** With Obsidian 1.15.1 or earlier, a note whose closing `---` was followed by a space or a tab was split differently from how the app reads it now, and merging such a note could drop body edits without showing a conflict. The plugin now splits frontmatter itself, the same way on every Obsidian version.
+- **A failed move to the trash is reported.** When Obsidian cannot move a file to the system trash, the plugin now counts it as an error and tries again at the next sync.
+
+### Changed
+- **Phone instructions match current Obsidian.** With Obsidian's **Native interface** on, there is no **Open menu**. Run **Sync now** or **Mirror from remote** from the command palette, or add them to the navigation bar.
+- **Updated dependencies.** Libraries and development tools, including those with published security advisories, were updated, and the plugin no longer ships `semver`.
+- **Internal cleanup.** The sync code was simplified: unused code is gone, duplicated code is shared, and the largest functions are split into smaller steps. Settings and stored data work as before, so there is nothing to change after the update.
+
 ## [1.0.21] - 2026-12-26
 
 ### Fixed
@@ -556,6 +568,7 @@ Initial public releases (0.2.0 – 0.2.1) of the Nextcloud-specific sync engine:
 - **Clearer conflict outcomes in the dry-run** — the first-sync preview now explains what conflict resolution will produce, and each conflicted file is clickable to preview the exact merged before/after result.
 - **Faster than generic WebDAV** — by diffing content hashes against Nextcloud's `sync-token`, each sync transfers only what actually changed instead of recursively walking the entire remote tree on every run, so syncs complete noticeably faster than modification-time-based WebDAV plugins.
 
+[1.0.22]: https://github.com/siosig/obsidian-nextcloudsync/releases/tag/1.0.22
 [1.0.21]: https://github.com/siosig/obsidian-nextcloudsync/releases/tag/1.0.21
 [1.0.20]: https://github.com/siosig/obsidian-nextcloudsync/releases/tag/1.0.20
 [1.0.19]: https://github.com/siosig/obsidian-nextcloudsync/releases/tag/1.0.19
